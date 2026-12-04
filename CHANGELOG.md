@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.4.2
+
+### Fixed
+
+- winch and the helper on each host are built with
+  `golang.org/x/crypto` v0.59.0. Security scanners report
+  CVE-2026-56855 and CVE-2026-78662 against v0.55.0, the version in
+  v0.4.1. Both are in the `ssh` package. winch does not use this
+  package, so v0.4.1 is not affected, but a scanner reads the module
+  version from the binary.
+- The next run of v0.4.2 against a host copies the new helper to
+  `/var/lib/winch/bin`. The helper of v0.4.1 stays there until 30 days
+  after its last use. To remove it at once, run this on the host after
+  that run:
+
+  ```
+  sudo find /var/lib/winch/bin -type f ! -newermt "-1 hour" -delete
+  ```
+
 ## v0.4.1
 
 ### Fixed
