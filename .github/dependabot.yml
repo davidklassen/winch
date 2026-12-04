@@ -4,3 +4,14 @@ updates:
     directory: /
     schedule:
       interval: monthly
+  # Without allow, Dependabot skips indirect modules, such as
+  # golang.org/x/crypto.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-type: all
+    groups:
+      go-modules:
+        patterns: ["*"]
