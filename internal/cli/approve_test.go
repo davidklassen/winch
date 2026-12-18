@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,6 +55,23 @@ func TestCheck(t *testing.T) {
 		want := "winch apply: the plan hash is " + planHash(t, r.out) + ", not " + hash + "; nothing changed\n"
 		if r.err != want {
 			t.Errorf("stderr = %q, want %q", r.err, want)
+		}
+	})
+	t.Run("an edit of a file with a dynamic name changes nothing", func(t *testing.T) {
+		dir := vmtest.WriteProject(t, map[string]string{
+			"winch.yaml":            "name: acme\ninventory: test\nvars:\n  conf: files/motd\n",
+			"inventories/test.yaml": "hosts:\n  web1: {}\n",
+			"pipelines/site.yaml":   "stages:\n  - name: base\n    hosts: all\n    steps:\n      - file:\n          path: /etc/motd\n          source: !expr vars.conf\n      - file:\n          path: /etc/other\n          content: x\n",
+			"pipelines/files/motd":  "a\n",
+		})
+		h := fakehost.New()
+		hash := planHash(t, winch(t, dir, h, false, "", "plan", "site").out)
+		if err := os.WriteFile(filepath.Join(dir, "pipelines", "files", "motd"), []byte("b\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := winch(t, dir, h, false, "", "apply", "site", "--check", hash)
+		if r.code != exitHash || h.Applies != 0 {
+			t.Errorf("exit %d, applies %d, stderr %q", r.code, h.Applies, r.err)
 		}
 	})
 	t.Run("a plan for another login user changes nothing", func(t *testing.T) {

@@ -169,7 +169,9 @@ var recipeTopic = doc.Topic{
 		doc.Heading("Templates and files"),
 		doc.Paragraph(`template, source, and the key of repo name a file by its path. A relative path starts at the directory of the file that holds the step: recipes/nginx/ for a step in recipes/nginx/recipe.yaml, and the project directory for a step in winch.yaml. A path can name a file outside the project, such as ../../../app/app.conf. An absolute path works too. winch does not expand ~. templates/ and files/ are ordinary directories.`),
 		doc.Paragraph(`A template file uses the language of !tpl. Run winch doc templates.`),
-		doc.Paragraph(`winch reads these files when it loads the project. For a computed name, it reads each file that the name can give. With a literal loop, these are the files that the elements name. Any other computed name gives the files that fit its text, below the directory that the text starts with: !tpl 'templates/{{ host.name }}.tmpl' gives each file below templates/ that ends in .tmpl. An !expr gives every file below the directory of the file that holds the step. So start a computed name with its directory as text.`),
+		doc.Paragraph(`A name is static when it is a literal, or a computed name with a literal loop that reads only item. winch reads a static file when it loads the project. So winch validate finds a missing file, a template that does not parse, and a variable that a template reads and that has no value.`),
+		doc.Paragraph(`Any other computed name is dynamic, such as !tpl 'templates/{{ host.name }}.tmpl' or !expr vars.repo_key. Its value is known only at plan, for each host. winch reads a dynamic file at plan, when the step names it. winch validate does not check the file. An error in it fails the plan of the host that names it: a missing file, a template that does not parse, a variable without a value, a wrong match() pattern. The warnings about its content also come at plan.`),
+		doc.Paragraph(`A project with a dynamic template name has two weaker checks, because winch cannot know at load what that template reads. The load does not report a variable that is set and that nothing reads. The plan reads the facts of every host of the inventory.`),
 		doc.Example(`# recipes/nginx/recipe.yaml
 require:
   - !expr facts.os.id in ["debian", "ubuntu"]
@@ -401,7 +403,7 @@ var templatesTopic = doc.Topic{
 		doc.Heading("Quoting"),
 		doc.Paragraph(`A value goes into a command as it is. Quote a value that must stay one word with quote: {{ quote(vars.map) }}. Quote a YAML value that starts with a quote, [, {, &, *, or !, or that contains ": " or " #". A template that starts with {{ needs quotes.`),
 		doc.Heading("When they run"),
-		doc.Paragraph(`winch evaluates templates on the machine that runs winch, during the plan. They cannot read the result of a step. winch checks each one when it loads the project: an unknown name, a syntax error, or a block that is not closed is an error with the line and column. An error while winch evaluates one for a host fails that host. The other hosts go on.`),
+		doc.Paragraph(`winch evaluates templates on the machine that runs winch, during the plan. They cannot read the result of a step. winch checks each one when it loads the project: an unknown name, a syntax error, or a block that is not closed is an error with the line and column. winch checks a template file with a dynamic name at plan: run winch doc recipe. An error while winch evaluates one for a host fails that host. The other hosts go on.`),
 		doc.Example(`# winch.yaml
 name: demo
 hosts:
@@ -585,7 +587,7 @@ var secretsTopic = doc.Topic{
 		doc.Paragraph(`A secret in a command does not show in the process list of the host. A program that the command starts with the secret as an argument, such as psql -c, does show it.`),
 		doc.Heading("Warnings and errors"),
 		doc.List(
-			`winch warns about text that looks like a private key or a token, and is not a !secret. It looks in the YAML files of the project and in the files that steps name.`,
+			`winch warns about text that looks like a private key or a token, and is not a !secret. It looks in the YAML files of the project and in the files that steps name. For a file with a dynamic name, the warning comes at plan.`,
 			`winch warns about a file step whose content reads a secret and whose mode is missing or lets others read it. Inside a range, only the fields of the element that the body reads count, such as .name.`,
 			`A !secret in a certbot hook is an error: certbot stores its hooks in a file that other users can read. A hook that reads a secret through match() fails the host.`,
 		),

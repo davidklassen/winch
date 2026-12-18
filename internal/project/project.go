@@ -53,6 +53,9 @@ type Project struct {
 	// values.
 	peers map[string]map[string]any
 	reach reach
+	// secretRead reports whether a value read of a template, such as "pw" or
+	// "users.hash", reads a secret.
+	secretRead func(string) bool
 	// sums are the SHA-256 of the project files by path.
 	sums     map[string]string
 	setFlags []string
@@ -242,11 +245,12 @@ type Step struct {
 	// notifyNames are the handler names as written.
 	notifyNames []nameAt
 	tmpl        *template
-	// tmpls are the templates that the step can name, and tmplReads the
-	// variables that they read by name.
+	// tmpls are the templates with a static name that the step names, and
+	// tmplReads the variables that they read by name.
 	tmpls     []*template
 	tmplReads []string
-	// named are the paths of the files that the step can name, in files.
+	// named are the paths of the files with a static name that the step
+	// names, in files.
 	named map[string]bool
 	files *stepFiles
 	// open is set for a file step whose mode lets others read the file. Its
@@ -341,7 +345,7 @@ func load(ctx context.Context, dir, inventory string, set []string, keys Keys, o
 	if err := l.unsealAll(ctx, keys, cfg.Recipients); err != nil {
 		return nil, err
 	}
-	secretWarnings, err := l.secretChecks(invs, []*Pipeline{pl})
+	secretWarnings, secretRead, err := l.secretChecks(invs, []*Pipeline{pl})
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +362,7 @@ func load(ctx context.Context, dir, inventory string, set []string, keys Keys, o
 		}
 	}
 	return &Project{Name: cfg.Name, SSHConfig: sshConfig, Inventory: invs[0], Pipeline: pl, others: others, othersErr: othersErr, lost: lost, Warnings: warnings, vars: l.order, defaults: l.vars, filter: keys.Filter, secrets: len(l.sealed) > 0,
-		set: setNames, peers: peerVars(invs[0], l.decls), reach: l.reach, sums: sums, setFlags: set}, nil
+		set: setNames, peers: peerVars(invs[0], l.decls), reach: l.reach, sums: sums, setFlags: set, secretRead: secretRead}, nil
 }
 
 // Sums returns the SHA-256 of each project file by its path.
@@ -466,7 +470,7 @@ func Validate(dir, inventory string, set []string) ([]*yamlx.Error, error) {
 	if err != nil {
 		return nil, err
 	}
-	secretWarnings, err := l.secretChecks(invs, pls)
+	secretWarnings, _, err := l.secretChecks(invs, pls)
 	if err != nil {
 		return nil, err
 	}
@@ -495,6 +499,8 @@ type loader struct {
 	warnings  []*yamlx.Error
 	reach     reach
 	stepFiles *stepFiles
+	// dynamicTemplate is true when a template argument has a dynamic name.
+	dynamicTemplate bool
 }
 
 // newLoader adds the defaults of winch.yaml and of every recipe, then
@@ -1222,7 +1228,7 @@ func (l *loader) loadStep(n *yamlx.Node, r *Recipe, kind stepKind) (Step, error)
 	if err := l.readFiles(&st, argsNode); err != nil {
 		return Step{}, err
 	}
-	warnings, err := st.fileData(args, true)
+	warnings, err := st.fileData(nil, args)
 	if err != nil {
 		return Step{}, err
 	}
@@ -1338,6 +1344,8 @@ func openContent(st Step, f *module.File, n *yamlx.Node, tmplValues []string) *r
 	return &readsAt{pos, reads}
 }
 
+const secretOpen = "the file holds a secret and others can read it; set mode"
+
 // hookReads returns the value reads of each computed hook of the certbot
 // step st.
 func hookReads(st Step, n *yamlx.Node) []readsAt {
@@ -1367,7 +1375,7 @@ func hookReads(st Step, n *yamlx.Node) []readsAt {
 // a recipe step reads a secret variable, also of another host. A read of a
 // field of the elements of a variable is secret when that field holds a
 // secret in an element.
-func (l *loader) secretChecks(invs []*Inventory, pls []*Pipeline) ([]*yamlx.Error, error) {
+func (l *loader) secretChecks(invs []*Inventory, pls []*Pipeline) ([]*yamlx.Error, func(string) bool, error) {
 	// whole is true for a secret variable whose secrets are not all in
 	// fields of its elements. fields are the secret fields of each secret
 	// variable.
@@ -1433,7 +1441,7 @@ func (l *loader) secretChecks(invs []*Inventory, pls []*Pipeline) ([]*yamlx.Erro
 	var errs []error
 	for _, st := range steps {
 		if st.open != nil && slices.ContainsFunc(st.open.reads, isSecret) {
-			out = append(out, yamlx.Errorf(st.open.pos, "the file holds a secret and others can read it; set mode"))
+			out = append(out, yamlx.Errorf(st.open.pos, "%s", secretOpen))
 		}
 		for _, h := range st.hooks {
 			if slices.ContainsFunc(h.reads, isSecret) {
@@ -1441,7 +1449,7 @@ func (l *loader) secretChecks(invs []*Inventory, pls []*Pipeline) ([]*yamlx.Erro
 			}
 		}
 	}
-	return out, errors.Join(errs...)
+	return out, isSecret, errors.Join(errs...)
 }
 
 // stepVars loads the vars of a recipe step: variables and their values, which
@@ -1879,7 +1887,7 @@ func (st Step) instance(e *Env, decode func(*yamlx.Node, any) error) (Step, any,
 			return Step{}, args, err
 		}
 		st.Args = m
-		if _, err := st.fileData(m, false); err != nil {
+		if _, err := st.fileData(e, m); err != nil {
 			return Step{}, args, err
 		}
 	}

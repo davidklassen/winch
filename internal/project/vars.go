@@ -173,6 +173,9 @@ func (l *loader) checkNames(sets []setValue, values bool) error {
 		}
 	}
 	read := l.readNames()
+	if l.dynamicTemplate {
+		read = nil
+	}
 	for _, v := range l.given {
 		if msg := unreadValue(v.name, read); msg != "" {
 			errs = append(errs, yamlx.Errorf(v.pos, "%s", msg))
@@ -187,11 +190,13 @@ func (l *loader) checkNames(sets []setValue, values bool) error {
 }
 
 // unreadValue returns the error for a value of the variable name, or "".
+// read is nil when a template has a dynamic name: winch does not know what it
+// reads.
 func unreadValue(name string, read map[string]bool) string {
 	switch {
 	case !varNameRe.MatchString(name):
 		return fmt.Sprintf("%q is not a variable name; a variable name has only lowercase letters, digits, and _", name)
-	case !read[name]:
+	case read != nil && !read[name]:
 		return fmt.Sprintf("vars.%s is set but nothing reads it%s", name, yamlx.Suggest(name, slices.Sorted(maps.Keys(read))))
 	}
 	return ""
@@ -410,6 +415,11 @@ type Env struct {
 	steps map[*Step]*Env
 	// others gives the data of the hosts of hosts and match().
 	others *others
+	// step is the recipe step of the data of a recipe step with vars.
+	step *Step
+	// files are the files with a dynamic name that the steps of the host
+	// name.
+	files *planFiles
 }
 
 // HostFacts are the facts of a host, or the error of their read.
@@ -726,7 +736,7 @@ func (c computedDefault) Error() string {
 // selection leaves out.
 func (p *Project) Start(h Host, f facts.Facts, all map[string]HostFacts) (*Env, error) {
 	e := &Env{host: h, facts: f, secrets: p.secrets, runs: map[string]*Stage{}, filter: p.filter,
-		steps: map[*Step]*Env{}, others: &others{p: p, host: h.Name, f: f, all: all, envs: map[string]*Env{}, failed: map[string]error{}}}
+		steps: map[*Step]*Env{}, files: &planFiles{byPath: map[string]*stepFile{}}, others: &others{p: p, host: h.Name, f: f, all: all, envs: map[string]*Env{}, failed: map[string]error{}}}
 	e.setHostValues()
 	for i := range p.Pipeline.Stages {
 		s := &p.Pipeline.Stages[i]
@@ -836,7 +846,7 @@ func (p *Project) stepEnv(e *Env, st *Step) (*Env, error) {
 		return nil, err
 	}
 	se := &Env{host: e.host, facts: e.facts, secrets: e.secrets, runs: e.runs, filter: e.filter,
-		parent: e, others: e.others}
+		parent: e, others: e.others, step: st, files: e.files}
 	se.setHostValues()
 	for _, v := range st.vars {
 		if p.set[v.Name] {

@@ -70,7 +70,7 @@ func TestUnitComputedErrors(t *testing.T) {
   - unit:
       name: !expr item
       source: !tpl 'files/{{ item }}'
-    loop: [` + tt.item + `]
+    loop: !expr '["` + tt.item + `"]'
 `,
 			})
 			plan := run.MakePlan(context.Background(), p, fakehost.New().Connector(), run.Options{})

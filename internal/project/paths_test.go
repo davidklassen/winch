@@ -38,6 +38,7 @@ func stepData(t *testing.T, dir string) string {
 	}
 	st := p.Pipeline.Stages[0].Steps[0]
 	if st.Recipe != nil {
+		env = env.For(&p.Pipeline.Stages[0].Steps[0])
 		st = st.Recipe.Steps[0]
 	}
 	steps, err := st.Eval(env)
@@ -118,11 +119,20 @@ func TestStepPath(t *testing.T) {
 			"winch.yaml":                   base["winch.yaml"] + "vars:\n  name: bad.tmpl\n",
 			"recipes/r/templates/bad.tmpl": "{{ if true }}\n",
 		}), "error: recipes/r/templates/bad.tmpl:1:1: unclosed if\n | {{ if true }}\n | ^"},
-		{"computed name gives a file that only another step can name", with(inRecipe("  - file:\n      path: /a\n      template: !tpl 'b/{{ vars.name }}'\n  - file:\n      path: /b\n      template: a/secret.tmpl\n"), map[string]string{
-			"winch.yaml":              base["winch.yaml"] + "vars:\n  name: ../a/secret.tmpl\n",
-			"recipes/r/a/secret.tmpl": "x\n",
-			"recipes/r/b/ok.tmpl":     "x\n",
-		}), "error: recipes/r/recipe.yaml:4:17: template: winch did not read recipes/r/a/secret.tmpl at load; a computed name gives only files below the directory that its text starts with, such as files/ for !tpl 'files/{{ item }}'"},
+		{"computed name gives a file that another step names", with(inRecipe("  - file:\n      path: /a\n      template: !tpl 'b/{{ vars.name }}'\n  - file:\n      path: /b\n      template: a/other.tmpl\n"), map[string]string{
+			"winch.yaml":             base["winch.yaml"] + "vars:\n  name: ../a/other.tmpl\n",
+			"recipes/r/a/other.tmpl": "{{ host.name }}\n",
+		}), "web1\n"},
+		{"computed source that starts with a variable leaves the project", with(inRecipe("  - file:\n      path: /a\n      source: !tpl '{{ vars.dir }}/app.conf'\n"), map[string]string{
+			"winch.yaml": base["winch.yaml"] + "vars:\n  dir: ../../../app\n",
+		}), "outside\n"},
+		{"computed template that starts with a variable leaves the project", with(inRecipe("  - file:\n      path: /a\n      template: !tpl '{{ vars.dir }}/app.tmpl'\n"), map[string]string{
+			"winch.yaml": base["winch.yaml"] + "vars:\n  dir: ../../../app\n",
+		}), "on web1\n"},
+		{"computed template does not exist", inRecipe(file("template: !tpl 'templates/{{ host.name }}.tmpl'")), "error: recipes/r/recipe.yaml:4:17: template: recipes/r/templates/web1.tmpl does not exist"},
+		{"computed source is a directory", with(inRecipe(file("source: !tpl 'files/{{ host.name }}'")), map[string]string{
+			"recipes/r/files/web1/x": "x\n",
+		}), "error: recipes/r/recipe.yaml:4:15: source: recipes/r/files/web1 is a directory"},
 		{"computed name of a file in files/ of the old layout", with(inRecipe("  - file:\n      path: /a\n      source: !tpl '{{ vars.name }}.conf'\n"), map[string]string{
 			"winch.yaml":               base["winch.yaml"] + "vars:\n  name: app\n",
 			"recipes/r/files/app.conf": "x\n",
@@ -131,6 +141,15 @@ func TestStepPath(t *testing.T) {
 		{"computed source in a literal loop", with(inRecipe("  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'files/{{ item }}.conf'\n    loop: [a, b]\n"), map[string]string{
 			"recipes/r/files/a.conf": "A\n", "recipes/r/files/b.conf": "B\n",
 		}), "A\nB\n"},
+		{"computed source in a literal loop does not exist", with(inRecipe("  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'files/{{ item }}.conf'\n    loop: [a, b]\n"), map[string]string{
+			"recipes/r/files/a.conf": "A\n",
+		}), "load error: recipes/r/recipe.yaml:4:15: source: recipes/r/files/b.conf does not exist"},
+		{"computed source in a literal loop is a directory", with(inRecipe("  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'files/{{ item }}'\n    loop: [a]\n"), map[string]string{
+			"recipes/r/files/a/x": "x\n",
+		}), "load error: recipes/r/recipe.yaml:4:15: source: recipes/r/files/a is a directory"},
+		{"computed template in a literal loop is in templates/ of the old layout", with(inRecipe("  - file:\n      path: !tpl /{{ item }}\n      template: !tpl '{{ item }}.tmpl'\n    loop: [a]\n"), map[string]string{
+			"recipes/r/templates/a.tmpl": "x\n",
+		}), "load error: recipes/r/recipe.yaml:4:17: template: recipes/r/a.tmpl does not exist; write templates/a.tmpl, a path from the directory of recipes/r/recipe.yaml"},
 		{"computed source outside the project", inRecipe("  - file:\n      path: /a\n      source: !tpl '../../../app/{{ host.name }}.conf'\n"), "for web1\n"},
 		{"computed template without a loop", with(inRecipe("  - file:\n      path: /a\n      template: !tpl 'templates/{{ host.name }}.tmpl'\n"), map[string]string{
 			"recipes/r/templates/web1.tmpl": "{{ host.name }}!\n",
@@ -138,7 +157,7 @@ func TestStepPath(t *testing.T) {
 		{"computed name leaves its directory", with(inRecipe("  - file:\n      path: /a\n      source: !tpl 'files/{{ vars.up }}/app.conf'\n"), map[string]string{
 			"winch.yaml":         base["winch.yaml"] + "vars:\n  up: ..\n",
 			"recipes/r/app.conf": "x\n",
-		}), "error: recipes/r/recipe.yaml:4:15: source: winch did not read recipes/r/app.conf at load; a computed name gives only files below the directory that its text starts with, such as files/ for !tpl 'files/{{ item }}'"},
+		}), "x\n"},
 		{"computed source by an expression", with(inRecipe(file("source: !expr vars.name")), map[string]string{
 			"winch.yaml":               base["winch.yaml"] + "vars:\n  name: files/app.conf\n",
 			"recipes/r/files/app.conf": "by expr\n",
@@ -214,7 +233,7 @@ func TestStepPathMoved(t *testing.T) {
 	}
 }
 
-// spec: Recipes (computed template names)
+// spec: Recipes (static and dynamic names)
 func TestStepPathReadsOnlyNamedFiles(t *testing.T) {
 	const broken = "{{ if true }}\n"
 	all := []string{"recipes/r/templates/ok.tmpl", "recipes/r/templates/web1.tmpl", "recipes/r/templates/sub/broken.conf", "recipes/r/other/x.tmpl"}
@@ -229,13 +248,14 @@ func TestStepPathReadsOnlyNamedFiles(t *testing.T) {
 		{"a literal loop", "  - file:\n      path: !tpl /{{ item }}\n      template: !tpl 'templates/{{ item }}.tmpl'\n    loop: [ok]\n", all[:1], ""},
 		{"a literal loop by an expression", "  - file:\n      path: !tpl /{{ item }}\n      template: !expr '\"templates/\" + item + \".tmpl\"'\n    loop: [ok, web1]\n", all[:2], ""},
 		{"a literal loop names the broken file", "  - file:\n      path: !tpl /{{ item }}\n      template: !tpl 'templates/sub/{{ item }}.conf'\n    loop: [broken]\n", nil, "recipes/r/templates/sub/broken.conf:1:1: unclosed if"},
-		{"a computed name", "  - file:\n      path: /a\n      template: !tpl 'templates/{{ host.name }}.tmpl'\n", all[:2], ""},
-		{"a computed name that the broken file fits", "  - file:\n      path: /a\n      template: !tpl 'templates/{{ host.name }}.conf'\n", all[2:3], ""},
-		{"a computed name in a computed loop", "  - file:\n      path: !tpl /{{ item }}\n      template: !tpl 'templates/sub/{{ item }}'\n    loop: !expr '[\"x\"]'\n", all[2:3], ""},
-		{"a computed source that the broken file fits", "  - file:\n      path: /a\n      source: !tpl 'templates/{{ host.name }}.conf'\n", all[2:3], ""},
-		{"a computed name without a directory", "  - file:\n      path: /a\n      template: !tpl '{{ host.name }}.tmpl'\n", []string{all[0], all[1], all[3]}, ""},
-		{"a computed name with text after the directory", "  - file:\n      path: /a\n      source: !tpl 'templates/w{{ vars.x }}.tmpl'\n", all[1:2], ""},
-		{"a literal loop and a variable", "  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'templates/{{ item }}{{ vars.x }}.tmpl'\n    loop: [ok]\n", all[:2], ""},
+		{"a computed name", "  - file:\n      path: /a\n      template: !tpl 'templates/{{ host.name }}.tmpl'\n", nil, ""},
+		{"a computed name that the broken file fits", "  - file:\n      path: /a\n      template: !tpl 'templates/{{ host.name }}.conf'\n", nil, ""},
+		{"a computed name in a computed loop", "  - file:\n      path: !tpl /{{ item }}\n      template: !tpl 'templates/sub/{{ item }}'\n    loop: !expr '[\"x\"]'\n", nil, ""},
+		{"a computed source that the broken file fits", "  - file:\n      path: /a\n      source: !tpl 'templates/{{ host.name }}.conf'\n", nil, ""},
+		{"a computed name without a directory", "  - file:\n      path: /a\n      template: !tpl '{{ host.name }}.tmpl'\n", nil, ""},
+		{"a name by an expression", "  - file:\n      path: /a\n      template: !expr vars.x\n", nil, ""},
+		{"a computed name with text after the directory", "  - file:\n      path: /a\n      source: !tpl 'templates/w{{ vars.x }}.tmpl'\n", nil, ""},
+		{"a literal loop and a variable", "  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'templates/{{ item }}{{ vars.x }}.tmpl'\n    loop: [ok]\n", nil, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -283,10 +303,12 @@ func TestStepPathSumsAndScan(t *testing.T) {
 		"recipes/r/recipe.yaml": recipe("  - file:\n      path: /a\n      source: ../../../app/id.pem\n" +
 			"  - file:\n      path: /abs\n      source: " + abs + "\n" +
 			"  - file:\n      path: /b\n      template: ../../../app/key.tmpl\n      mode: \"0600\"\n" +
-			"  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'files/{{ item }}.pem'\n    loop: !expr '[\"a\"]'\n"),
-		"recipes/r/files/a.pem":      key,
-		"recipes/r/files/unused.txt": key,
-		"recipes/r/unused.pem":       key,
+			"  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'files/{{ item }}.pem'\n    loop: [a]\n" +
+			"  - file:\n      path: !tpl /{{ item }}\n      source: !tpl 'files/{{ item }}.pem'\n    loop: !expr '[\"dynamic\"]'\n"),
+		"recipes/r/files/a.pem":       key,
+		"recipes/r/files/dynamic.pem": key,
+		"recipes/r/files/unused.txt":  key,
+		"recipes/r/unused.pem":        key,
 	})
 	writeOutside(t, dir, "app/id.pem", key)
 	writeOutside(t, dir, "app/key.tmpl", "# {{ host.name }}\n"+key)
@@ -314,9 +336,9 @@ func TestStepPathSumsAndScan(t *testing.T) {
 			t.Errorf("the sums have no %s: %v", file, sums)
 		}
 	}
-	for _, file := range []string{"../app/unused.pem", "recipes/r/files/unused.txt", "recipes/r/unused.pem"} {
+	for _, file := range []string{"../app/unused.pem", "recipes/r/files/unused.txt", "recipes/r/unused.pem", "recipes/r/files/dynamic.pem"} {
 		if sums[file] != "" {
-			t.Errorf("the sums have %s, which no step names", file)
+			t.Errorf("the sums have %s, which no static name gives", file)
 		}
 	}
 	before := sums["../app/id.pem"]
@@ -360,5 +382,174 @@ func TestStepPathTemplateMatch(t *testing.T) {
 				t.Errorf("Load: %v, want one error with %s", err, want)
 			}
 		})
+	}
+}
+
+// spec: Recipes (static and dynamic names)
+func TestDynamicKeyInOneFileProject(t *testing.T) {
+	key := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(fakeSecret(t, "key_line.txt")+"\n", 3) + "-----END PRIVATE KEY-----\n"
+	dir := writeProject(t, map[string]string{
+		"winch.yaml":            strings.Replace(oneFile, "key_content: KEY", "key: !expr vars.k", 1) + "vars:\n  k: keys/vendor.asc\n",
+		"inventories/test.yaml": "",
+		"pipelines/site.yaml":   "",
+		"keys/vendor.asc":       string(readTestKey(t)),
+		".git/id.pem":           key,
+		"notes.txt":             "x\n",
+	})
+	p, err := Load(t.Context(), dir, "test", "site", nil, Keys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Warnings) != 0 {
+		t.Errorf("warnings: %v", p.Warnings)
+	}
+	if sums := p.Sums(); len(sums) != 1 || sums["winch.yaml"] == "" {
+		t.Errorf("the load read more than winch.yaml: %v", sums)
+	}
+	env, err := p.Start(p.Inventory.Hosts[0], debian13, onDebian13(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps, err := p.Pipeline.Stages[0].Steps[0].Recipe.Steps[1].Eval(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := steps[0].Args.(*module.Repo); string(r.KeyData) != string(readTestKey(t)) {
+		t.Errorf("key data: %q", r.KeyData)
+	}
+}
+
+// spec: Recipes (static and dynamic names)
+func TestDynamicTemplate(t *testing.T) {
+	step := "  - file:\n      path: /a\n      template: !tpl 'templates/{{ vars.name }}.tmpl'\n"
+	tests := []struct {
+		name, tmpl string
+		files      map[string]string
+		want       string
+	}{
+		{"reads a variable of the inventory that nothing else reads", "{{ vars.only }}\n", map[string]string{
+			"inventories/test.yaml": "hosts:\n  web1:\n    vars:\n      only: here\n",
+		}, "here\n"},
+		{"reads a variable that only a recipe step sets", "{{ vars.only }}\n", map[string]string{
+			"pipelines/site.yaml": stage("      - recipe: r\n        vars:\n          only: from the step\n"),
+		}, "from the step\n"},
+		{"reads a computed default that nothing else reads", "{{ vars.r_greeting }}\n", map[string]string{
+			"recipes/r/recipe.yaml": "vars:\n  r_greeting: !tpl 'hello {{ host.name }}'\n" + recipe(step),
+		}, "hello web1\n"},
+		{"reads a default through host.vars in a recipe step with vars", "{{ host.vars.r_greeting }} {{ vars.r_other }}\n", map[string]string{
+			"pipelines/site.yaml":   stage("      - recipe: r\n        vars:\n          r_other: set\n"),
+			"recipes/r/recipe.yaml": "vars:\n  r_other: unset\n  r_greeting: !tpl 'hello {{ host.name }}'\n" + recipe(step),
+		}, "hello web1 set\n"},
+		{"reads a variable without a value", "{{ vars.nosuch }}\n", nil,
+			"error: recipes/r/recipe.yaml:4:17: vars.nosuch has no value on host web1; set it in the inventory for this host, or give it a default"},
+		{"reads the other hosts", "{{ for h in hosts }}{{ h.name }} {{ end }}\n", map[string]string{
+			"inventories/test.yaml": "hosts:\n  web1: {}\n  db1: {}\n",
+		}, "web1 db1 \n"},
+		{"has a wrong match() pattern", "{{ match(\"nosuch\")[0].name }}\n", nil,
+			`error: recipes/r/templates/app.tmpl:1:4: match("nosuch"): unknown host or group "nosuch" in inventories/test.yaml`},
+		{"reads item outside a loop", "{{ item }}\n", nil,
+			"error: recipes/r/recipe.yaml:4:17: template: recipes/r/templates/app.tmpl reads item; item is defined only in a step with loop"},
+		{"does not parse", "{{ if true }}\n", nil,
+			"error: recipes/r/templates/app.tmpl:1:1: unclosed if\n | {{ if true }}\n | ^"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{
+				"winch.yaml":                   base["winch.yaml"] + "vars:\n  name: app\n",
+				"inventories/test.yaml":        "hosts:\n  web1: {}\n",
+				"pipelines/site.yaml":          stage("      - recipe: r\n"),
+				"recipes/r/recipe.yaml":        recipe(step),
+				"recipes/r/templates/app.tmpl": tt.tmpl,
+			}
+			for k, v := range tt.files {
+				files[k] = v
+			}
+			dir := writeProject(t, files)
+			if _, err := Validate(dir, "", nil); err != nil {
+				t.Errorf("validate: %v", err)
+			}
+			got := stepData(t, dir)
+			if strings.HasPrefix(tt.want, "error: ") {
+				// The error ends with the snippet of the expression.
+				got = got[:min(len(got), len(tt.want))]
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// spec: Recipes (static and dynamic names)
+func TestDynamicTemplateReachesEveryHost(t *testing.T) {
+	for _, tt := range []struct {
+		name, arg string
+		want      int
+	}{
+		{"a dynamic template", "template: !tpl 'templates/{{ host.name }}.tmpl'", 2},
+		{"a dynamic source", "source: !tpl 'templates/{{ host.name }}.tmpl'", 0},
+		{"a static template in a literal loop", "template: !tpl 'templates/{{ item }}.tmpl'\n    loop: [web1]", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeProject(t, map[string]string{
+				"pipelines/site.yaml":           "stages:\n  - name: web\n    hosts: web1\n    steps:\n      - recipe: r\n",
+				"recipes/r/recipe.yaml":         recipe("  - file:\n      path: /a\n      " + tt.arg + "\n"),
+				"recipes/r/templates/web1.tmpl": "x\n",
+			})
+			p, err := Load(t.Context(), dir, "", "site", nil, Keys{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := len(p.Reach()); got != tt.want {
+				t.Errorf("the plan reads the facts of %d hosts, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+// spec: Recipes (static and dynamic names)
+func TestDynamicSourceKeepsUnreadCheck(t *testing.T) {
+	dir := writeProject(t, map[string]string{
+		"winch.yaml":               base["winch.yaml"] + "vars:\n  name: files/app.conf\n",
+		"inventories/test.yaml":    "hosts:\n  web1:\n    vars:\n      unread: x\n",
+		"pipelines/site.yaml":      stage("      - recipe: r\n"),
+		"recipes/r/recipe.yaml":    recipe("  - file:\n      path: /a\n      source: !expr vars.name\n" + repoStep("  ", "!expr vars.name")),
+		"recipes/r/files/app.conf": "x\n",
+	})
+	const want = "inventories/test.yaml:4:7: vars.unread is set but nothing reads it"
+	if _, err := Validate(dir, "", nil); err == nil || err.Error() != want {
+		t.Errorf("validate: %v, want %s", err, want)
+	}
+}
+
+// spec: Recipes (static and dynamic names); Modules/repo
+func TestDynamicKeyWarnsAtPlan(t *testing.T) {
+	expired, err := os.ReadFile(filepath.Join("..", "module", "testdata", "expiring.asc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := writeProject(t, map[string]string{
+		"winch.yaml":            base["winch.yaml"] + "vars:\n  k: files/a.asc\n",
+		"pipelines/site.yaml":   stage("      - recipe: r\n"),
+		"recipes/r/recipe.yaml": recipe(repoStep("  ", "!expr vars.k")),
+		"recipes/r/files/a.asc": string(readTestKey(t)) + string(expired),
+	})
+	p, err := Load(t.Context(), dir, "", "site", nil, Keys{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Warnings) != 0 {
+		t.Errorf("load warnings: %v", p.Warnings)
+	}
+	env, err := p.Start(p.Inventory.Hosts[0], debian13, onDebian13(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Pipeline.Stages[0].Steps[0].Recipe.Steps[0].Eval(env); err != nil {
+		t.Fatal(err)
+	}
+	const want = "recipes/r/recipe.yaml:7:12: key: recipes/r/files/a.asc: the key 98E68808D2F3430CFF79D49BADF72694C8CF341E expired on 2024-12-31"
+	if _, warnings := env.PlanFiles(); len(warnings) != 1 || warnings[0].Error() != want {
+		t.Errorf("plan warnings: %v, want %s", warnings, want)
 	}
 }
