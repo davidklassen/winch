@@ -174,12 +174,15 @@ func sudoersPath(p string) bool {
 
 // Saved is the state of a path before a step changed it. A restore removes a
 // Missing path, puts back the owner, group, and mode of a Dir, or replaces
-// the path with the tree in the tar file Archive.
+// the path with the tree in the tar file Archive. The rollback store sets
+// Untested on a Missing path whose change an earlier run left with no access
+// check.
 type Saved struct {
-	Path    string `json:"path"`
-	Missing bool   `json:"missing,omitempty"`
-	Dir     *Attrs `json:"dir,omitempty"`
-	Archive string `json:"archive,omitempty"`
+	Path     string `json:"path"`
+	Missing  bool   `json:"missing,omitempty"`
+	Untested bool   `json:"untested,omitempty"`
+	Dir      *Attrs `json:"dir,omitempty"`
+	Archive  string `json:"archive,omitempty"`
 }
 
 type Attrs struct {
