@@ -497,16 +497,20 @@ func checkRepoFile(p string, content []byte) (repoFile, []string, error) {
 // sourceFields are the fields of a source file that winch writes.
 var sourceFields = []string{"Types", "URIs", "Suites", "Components", "Signed-By"}
 
-// sourceChanges describes how the source file p changes from old to new, per
-// field when old is one stanza of the fields that winch writes.
+// sourceChanges describes how the source file p changes from old to new: per
+// field when old is one stanza of the fields that winch writes, else as a
+// rewrite with a diff line for each field that goes or changes.
 func sourceChanges(p string, old, new []byte) []string {
+	rewrite := func() []string {
+		return append([]string{"rewrite " + p}, fieldDiff(string(old), string(new))...)
+	}
 	o, n := stanzas(string(old)), stanzas(string(new))[0]
 	if len(o) != 1 {
-		return []string{"rewrite " + p}
+		return rewrite()
 	}
 	for k := range o[0] {
 		if !slices.ContainsFunc(sourceFields, func(f string) bool { return strings.EqualFold(f, k) }) {
-			return []string{"rewrite " + p}
+			return rewrite()
 		}
 	}
 	var lines []string
@@ -519,7 +523,78 @@ func sourceChanges(p string, old, new []byte) []string {
 		lines = append(lines, fmt.Sprintf("%s: %s %s → %s", p, field, orNone(a), orNone(b)))
 	}
 	if len(lines) == 0 {
-		return []string{"rewrite " + p}
+		return rewrite()
+	}
+	return lines
+}
+
+// debField is a field of deb822 text: its name in lower case, its value, and
+// its lines as the text has them.
+type debField struct {
+	key, value string
+	lines      []string
+}
+
+func debFields(data string) []debField {
+	var out []debField
+	open := false
+	for line := range strings.SplitSeq(data, "\n") {
+		switch {
+		case strings.HasPrefix(line, "#"):
+		case strings.TrimSpace(line) == "":
+			open = false
+		case line[0] == ' ' || line[0] == '\t':
+			if open {
+				f := &out[len(out)-1]
+				f.value += " " + strings.TrimSpace(line)
+				f.lines = append(f.lines, line)
+			}
+		default:
+			if k, v, ok := strings.Cut(line, ":"); ok {
+				out = append(out, debField{strings.ToLower(strings.TrimSpace(k)), strings.TrimSpace(v), []string{line}})
+				open = true
+			}
+		}
+	}
+	return out
+}
+
+// fieldDiff returns a "-" line for each line of a field of old that new does
+// not have or gives another value, and a "+" line for each field of new that
+// old does not have with that value. White space in a value does not count.
+func fieldDiff(old, new string) []string {
+	news, byKey := debFields(new), map[string]debField{}
+	for _, f := range news {
+		byKey[f.key] = f
+	}
+	same := func(f debField) bool {
+		n, ok := byKey[f.key]
+		return ok && slices.Equal(strings.Fields(f.value), strings.Fields(n.value))
+	}
+	olds := debFields(old)
+	has := map[string]bool{}
+	for _, f := range olds {
+		if same(f) {
+			has[f.key] = true
+		}
+	}
+	var lines []string
+	for _, f := range olds {
+		if same(f) {
+			continue
+		}
+		for _, l := range f.lines {
+			lines = append(lines, "-"+l)
+		}
+		if n, ok := byKey[f.key]; ok && !has[f.key] {
+			lines = append(lines, "+"+n.lines[0])
+			has[f.key] = true
+		}
+	}
+	for _, f := range news {
+		if !has[f.key] {
+			lines = append(lines, "+"+f.lines[0])
+		}
 	}
 	return lines
 }
