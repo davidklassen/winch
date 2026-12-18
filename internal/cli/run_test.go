@@ -135,6 +135,7 @@ func TestRunArgs(t *testing.T) {
 		{"assert", []string{"all", "assert", "command=systemctl is-active nginx", "message=down"}, `winch run: unknown module "assert"`},
 		{"a service step without an action", []string{"web1", "service", "name=nginx"}, "winch run: service: a service step needs running, enabled, reloaded, or restarted"},
 		{"unit source", []string{"web1", "unit", "name=app.service", "source=app.service"}, "winch run: source=app.service: works only in a file of the project"},
+		{"dir source", []string{"web1", "dir", "path=/x", "source=a"}, "winch run: source=a: works only in a file of the project"},
 		{"unknown host", []string{"web9", "pkg", "name=htop"}, `winch run: unknown host or group "web9" in inventories/test.yaml; did you mean "web1"?`},
 		{"no host", []string{"none", "pkg", "name=htop"}, `winch run: the host pattern "none" matches no host in inventories/test.yaml`},
 		{"a YAML error", []string{"web1", "file", "path=/x", "content=[a"}, `winch run: content=[a: YAML reads [ at the start as the start of a list; quote it: 'content="[a"'`},

@@ -11,7 +11,7 @@ import (
 // before it sends a step, and the fields that the helper sets.
 var controllerOnly = map[string][]string{
 	"certbot":  {"PendingHooks"},
-	"dir":      {"ModePos"},
+	"dir":      {"ModePos", "Source", "SourcePos", "Exclude"},
 	"download": {"Recorded"},
 	"file":     {"Content", "Template", "TemplatePos", "Source", "SourcePos"},
 	"repo":     {"URLPos", "SuitePos", "Key", "KeyPos", "KeyContent", "KeyContentPos"},

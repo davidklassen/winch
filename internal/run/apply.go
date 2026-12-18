@@ -679,14 +679,16 @@ func (a *hostApply) steps(ctx context.Context, stage *project.Stage, h *project.
 		}
 		tev := ev
 		tev.Step, tev.Module, tev.Then, tev.ThenPending = "", "", secret.PrintableLines(p.Step.Shown().Then), pending
-		thenLabel := l
-		if p.Step.Loops() {
+		switch {
+		case p.Step.Loops():
 			ev.Step = secret.PrintableLines(stepHead(p.Step))
 			if p.Step.Name == "" {
 				ev.Step += " (loop)"
 			}
-			thenLabel = oneLine(ev.label())
+		case p.Step.Tree != nil:
+			ev.Step = label(*p.Step.Tree)
 		}
+		thenLabel := oneLine(ev.label())
 		a.progress.Busy(a.host, ev.scope()+": "+thenLabel+": then")
 		if err := a.conn.Command(context.WithoutCancel(ctx), p.Step.Then, *t); err != nil {
 			err = maskError(err, p.hostText)

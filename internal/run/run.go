@@ -1600,7 +1600,7 @@ func evaluate(stage *project.Stage, hr *hostRun) ([]Planned, error) {
 		}
 		then := thenRecord(steps, place)
 		for i, s := range steps {
-			out = append(out, Planned{Step: s, In: in, Last: i == len(steps)-1, Notify: notify, Then: then, Address: address(addr, st, i)})
+			out = append(out, Planned{Step: s, In: in, Last: i == len(steps)-1, Notify: notify, Then: then, Address: address(addr, s, i)})
 		}
 		return nil
 	}
@@ -1684,9 +1684,9 @@ func (hr *hostRun) keep(steps []project.Step) error {
 	return nil
 }
 
-// address is the address of the element i of the step st at addr.
+// address is the address of st, the element i of the step at addr.
 func address(addr string, st project.Step, i int) string {
-	if st.Loops() {
+	if st.Loops() || st.Tree != nil {
 		return fmt.Sprintf("%s[%d]", addr, i)
 	}
 	return addr
@@ -1711,7 +1711,7 @@ func handlerSlot(h *project.Handler, env *project.Env, in *project.Step, hr *hos
 		addr := fmt.Sprintf("%s#%d", h.FullName(), j+1)
 		then := thenRecord(steps, place)
 		for i, s := range steps {
-			slot.Steps = append(slot.Steps, Planned{Step: s, In: in, Last: i == len(steps)-1, Then: then, Address: address(addr, hs, i)})
+			slot.Steps = append(slot.Steps, Planned{Step: s, In: in, Last: i == len(steps)-1, Then: then, Address: address(addr, s, i)})
 		}
 	}
 	return slot, nil
@@ -1754,6 +1754,11 @@ func thenRecord(steps []project.Step, place protocol.Check) *protocol.Then {
 	}
 	t := &protocol.Then{Recipe: place.Recipe, Pipeline: place.Pipeline, Stage: place.Stage, Handler: place.Handler, Module: steps[0].Module}
 	for _, st := range steps {
+		// The path of a dir step with source stands for its steps: the record
+		// goes to the host with each of them.
+		if st.Tree != nil && st.Args.Main() != st.Tree.Args.Main() {
+			continue
+		}
 		t.Mains = append(t.Mains, sum(st.Args.Main()))
 	}
 	return t

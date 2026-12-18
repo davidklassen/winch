@@ -26,8 +26,11 @@ type Dir struct {
 	Recurse      bool           `yaml:"recurse" json:"recurse,omitempty" line:"owner and group for the whole tree" doc:"Owner and group for the whole tree. The mode stays the mode of the directory alone. The plan fails when another step gives a path in the tree another owner or group; a file with content and no owner counts as root."`
 	Absent       bool           `yaml:"absent" json:"absent,omitempty" line:"remove it with its content" doc:"Remove it with its content."`
 	Replace      bool           `yaml:"replace" json:"replace,omitempty" line:"remove another kind of thing at path first" doc:"Remove another kind of thing at path first, such as a file or a link. Without it, such a thing fails the check."`
-	Purge        bool           `yaml:"purge" json:"purge,omitempty" line:"remove entries that nothing declares" doc:"Remove entries that nothing declares. Purge looks only at the direct entries. It keeps an entry that a package owns, or that a step for the host writes. Each removal is a change."`
+	Purge        bool           `yaml:"purge" json:"purge,omitempty" line:"remove entries that nothing declares" doc:"Remove entries that nothing declares. Purge looks only at the direct entries. It keeps an entry that a package owns, or that a step for the host writes. With source, purge also removes the entries of each directory below path that the source directory does not have. Each removal is a change."`
 	KeepPatterns []string       `yaml:"keep" json:"keep_patterns,omitempty" line:"name patterns that purge keeps" doc:"Name patterns that purge keeps, such as *.db. They are glob patterns. keep needs purge."`
+	Source       string         `yaml:"source" json:"-" line:"path of a directory to deploy" doc:"Path of a directory, relative to the directory of the file that holds the step, or absolute. Each file in it, at any depth, is a file step at the same place under path, with its diff in the plan. Each directory in it is a dir step. winch follows symbolic links. owner and group apply to each file and directory. A directory gets mode. A file gets 0755 when the source file has an execute bit, and 0644 when not. An empty directory is an error."`
+	SourcePos    yamlx.Pos      `json:"-"`
+	Exclude      []string       `yaml:"exclude" json:"-" line:"name patterns that source skips" doc:"Name patterns that source skips, such as *.pyc. They are glob patterns. winch skips each file and each directory of the source directory, at any depth, whose name fits one. Purge keeps the names that fit one. exclude needs source."`
 	// Keep are the paths below Path that steps for the host write. The
 	// controller sets them.
 	Keep []string `json:"keep,omitempty"`
@@ -42,12 +45,15 @@ func (d *Dir) Main() string { return d.Path }
 
 func (d *Dir) Validate() error {
 	if d.Absent {
-		return absentTakesNone(arg{"owner", d.Owner != ""}, arg{"group", d.Group != ""}, arg{"mode", d.Mode != ""}, arg{"recurse", d.Recurse}, arg{"replace", d.Replace}, arg{"purge", d.Purge}, arg{"keep", d.KeepPatterns != nil})
+		return absentTakesNone(arg{"owner", d.Owner != ""}, arg{"group", d.Group != ""}, arg{"mode", d.Mode != ""}, arg{"recurse", d.Recurse}, arg{"replace", d.Replace}, arg{"purge", d.Purge}, arg{"keep", d.KeepPatterns != nil}, arg{"source", d.Source != ""}, arg{"exclude", d.Exclude != nil})
 	}
 	if d.KeepPatterns != nil && !d.Purge {
 		return &yamlx.FieldError{Field: "keep", Msg: "needs purge: true"}
 	}
-	return nil
+	if d.Source == "" {
+		return takesNone("needs source", arg{"exclude", d.Exclude != nil})
+	}
+	return takesNone("not with source", arg{"recurse", d.Recurse}, arg{"replace", d.Replace})
 }
 
 func (d *Dir) CheckField(key string) error {
@@ -55,23 +61,34 @@ func (d *Dir) CheckField(key string) error {
 	case "path":
 		return checkPath(d.Path)
 	case "keep":
-		for _, pattern := range d.KeepPatterns {
-			if pattern == "" {
-				return &yamlx.FieldError{Field: "keep", Msg: "a pattern is empty"}
-			}
-			if strings.Contains(pattern, "/") {
-				return &yamlx.FieldError{Field: "keep", Msg: fmt.Sprintf("pattern %q has a /; keep matches names in the directory", pattern)}
-			}
-			if _, err := path.Match(pattern, ""); err != nil {
-				return &yamlx.FieldError{Field: "keep", Msg: fmt.Sprintf("invalid glob pattern %q: %s", pattern, err)}
-			}
+		return checkNamePatterns("keep", d.KeepPatterns, "the directory")
+	case "source":
+		if d.Source == "" {
+			return &yamlx.FieldError{Field: "source", Msg: "is empty"}
 		}
+	case "exclude":
+		return checkNamePatterns("exclude", d.Exclude, "the source directory")
 	case "owner":
 		return checkOwner("owner", d.Owner)
 	case "group":
 		return checkOwner("group", d.Group)
 	case "mode":
 		return checkMode(d.Mode, "0755")
+	}
+	return nil
+}
+
+func checkNamePatterns(field string, patterns []string, where string) error {
+	for _, pattern := range patterns {
+		if pattern == "" {
+			return &yamlx.FieldError{Field: field, Msg: "a pattern is empty"}
+		}
+		if strings.Contains(pattern, "/") {
+			return &yamlx.FieldError{Field: field, Msg: fmt.Sprintf("pattern %q has a /; %s matches names in %s", pattern, field, where)}
+		}
+		if _, err := path.Match(pattern, ""); err != nil {
+			return &yamlx.FieldError{Field: field, Msg: fmt.Sprintf("invalid glob pattern %q: %s", pattern, err)}
+		}
 	}
 	return nil
 }
