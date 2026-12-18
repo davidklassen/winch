@@ -123,10 +123,12 @@ func (r *rollbacks) sshd() records {
 	return records{dir: filepath.Join(r.dir, r.project), project: "sshd", what: "untested sshd files"}
 }
 
-// notifiedStep is a line of the notified handlers.
+// notifiedStep is a line of the notified handlers. Dirs holds the directories
+// that the step creates without content, as module.NewDirs returns them.
 type notifiedStep struct {
 	Handler string   `json:"handler"`
 	Paths   []string `json:"paths,omitempty"`
+	Dirs    []string `json:"dirs,omitempty"`
 }
 
 // untestedFile is a line of the untested sshd files: Store names a store as
@@ -574,7 +576,7 @@ func (r *rollbacks) end(ctx context.Context, handlers, thens records) ([]protoco
 		return nil, errors.Join(append(errs, err)...)
 	}
 	var order []string
-	paths := map[string][]string{}
+	paths, dirs := map[string][]string{}, map[string][]string{}
 	for _, line := range lines {
 		var n notifiedStep
 		if err := json.Unmarshal([]byte(line), &n); err != nil {
@@ -583,19 +585,27 @@ func (r *rollbacks) end(ctx context.Context, handlers, thens records) ([]protoco
 		if !slices.Contains(pending, n.Handler) {
 			continue
 		}
-		if _, ok := paths[n.Handler]; !ok {
+		if !slices.Contains(order, n.Handler) {
 			order = append(order, n.Handler)
 		}
 		paths[n.Handler] = append(paths[n.Handler], n.Paths...)
+		dirs[n.Handler] = append(dirs[n.Handler], n.Dirs...)
 	}
 	var back []protocol.PutBack
 	var drop []string
 	for _, h := range order {
 		saved, err := readIndex(r.handlerStore(h))
-		// A tree can follow the attributes of its directory.
-		saved = slices.DeleteFunc(saved, func(s module.Saved) bool { return !slices.Contains(paths[h], s.Path) })
+		// A tree can follow the attributes of its directory. A new directory
+		// of one step stays out, also when a later step changed it again.
+		saved = slices.DeleteFunc(saved, func(s module.Saved) bool {
+			return !slices.Contains(paths[h], s.Path) || slices.Contains(dirs[h], s.Path)
+		})
 		if err == nil {
 			err = restore(ctx, r.downloads, saved)
+		}
+		var gone []string
+		if err == nil {
+			gone, err = removeEmpty(dirs[h])
 		}
 		if err != nil {
 			name := h
@@ -612,11 +622,34 @@ func (r *rollbacks) end(ctx context.Context, handlers, thens records) ([]protoco
 				shown = append(shown, s.Path)
 			}
 		}
+		for _, d := range gone {
+			if slices.Contains(paths[h], d) && !slices.Contains(shown, d) {
+				shown = append(shown, d)
+			}
+		}
 		if len(shown) > 0 {
 			back = append(back, protocol.PutBack{Handler: h, Paths: shown})
 		}
 	}
 	return back, errors.Join(append(errs, handlers.remove(drop...))...)
+}
+
+// removeEmpty removes the directories that the notifying steps created, each
+// only when it is empty. It returns the directories that are gone.
+func removeEmpty(dirs []string) ([]string, error) {
+	// A directory sorts before the paths below it.
+	dirs = slices.Sorted(slices.Values(dirs))
+	var gone []string
+	for _, d := range slices.Backward(slices.Compact(dirs)) {
+		ok, err := module.RemoveEmptyDir(d)
+		if err != nil {
+			return nil, fmt.Errorf("remove %s: %w", d, err)
+		}
+		if ok {
+			gone = append(gone, d)
+		}
+	}
+	return gone, nil
 }
 
 // tested drops the lines of the untested sshd files that the store in dir

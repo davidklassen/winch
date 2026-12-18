@@ -522,3 +522,58 @@ func TestSSHDConfig(t *testing.T) {
 		}
 	}
 }
+
+// spec: Running a pipeline/Lockout protection (the files of the recipe's
+// other steps stay, also in a directory that the run created)
+func TestNewDirs(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := func(rel string) string { return filepath.Join(root, rel) }
+	for _, tt := range []struct {
+		name string
+		m    Module
+		want []string
+	}{
+		{"file in an existing directory", &File{Path: p("f")}, nil},
+		{"new file in an existing directory", &File{Path: p("g")}, nil},
+		{"file with missing parents", &File{Path: p("a/b/g")}, []string{p("a"), p("a/b")}},
+		{"existing directory", &Dir{Path: root}, nil},
+		{"missing directory", &Dir{Path: p("a")}, []string{p("a")}},
+		{"missing directory with recurse", &Dir{Path: p("a"), Recurse: true}, []string{p("a")}},
+		{"missing directory with missing parents", &Dir{Path: p("a/b")}, []string{p("a"), p("a/b")}},
+		{"command with two paths", &Cmd{Changes: []string{p("a/x"), p("a/b/y")}}, []string{p("a"), p("a/b")}},
+		{"command with a path and a path below it", &Cmd{Changes: []string{p("a/b"), p("a/b/y")}}, []string{p("a")}},
+	} {
+		got, err := NewDirs(tt.m)
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("%s: NewDirs = %v, %v; want %v", tt.name, got, err, tt.want)
+		}
+	}
+}
+
+func TestRemoveEmptyDir(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"empty", "full"} {
+		if err := os.Mkdir(filepath.Join(root, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"file", "full/x"} {
+		if err := os.WriteFile(filepath.Join(root, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, want := range map[string]bool{"empty": true, "full": false, "file": false, "none": true, "none/sub": true} {
+		got, err := RemoveEmptyDir(filepath.Join(root, name))
+		if err != nil || got != want {
+			t.Errorf("%s: RemoveEmptyDir = %v, %v; want %v", name, got, err, want)
+		}
+		if _, err := os.Lstat(filepath.Join(root, name)); name == "full" || name == "file" {
+			if err != nil {
+				t.Errorf("%s is gone: %v", name, err)
+			}
+		}
+	}
+}

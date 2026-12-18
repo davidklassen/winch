@@ -547,11 +547,17 @@ func step(ctx context.Context, params json.RawMessage, apply bool, login module.
 	var deadline time.Time
 	var notifiedLines []string
 	touches := rb.touches(m)
+	var newDirs []string
+	if len(s.Guard.Handlers) > 0 {
+		if newDirs, err = module.NewDirs(m); err != nil {
+			return out, errors.Join(err, handlers.remove(notified...), thens.remove(thenLines...))
+		}
+	}
 	for _, h := range s.Guard.Handlers {
 		if _, _, err := rb.save(rb.handlerStore(h), m); err != nil {
 			return out, errors.Join(err, handlers.remove(notified...), thens.remove(thenLines...))
 		}
-		n := notifiedStep{Handler: h}
+		n := notifiedStep{Handler: h, Dirs: newDirs}
 		for _, t := range touches {
 			n.Paths = append(n.Paths, t.Path)
 		}

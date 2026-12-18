@@ -80,6 +80,34 @@ func Touches(m Module) []Touch {
 	return nil
 }
 
+// NewDirs returns the directories that the checked step m creates without
+// content: the missing directories above its paths, and the missing path of a
+// dir step. Other steps can write into them.
+func NewDirs(m Module) ([]string, error) {
+	touches := Touches(m)
+	d, isDir := m.(*Dir)
+	isDir = isDir && !d.Absent
+	var out []string
+	for _, t := range touches {
+		dir, missing, err := openParent(t.Path)
+		if err != nil {
+			return nil, err
+		}
+		_, err = dir.Lstat(path.Base(t.Path))
+		dir.Close()
+		if isDir && t.Path == d.Path && (len(missing) > 0 || errors.Is(err, fs.ErrNotExist)) {
+			missing = append(missing, t.Path)
+		}
+		for _, p := range missing {
+			own := slices.ContainsFunc(touches, func(t Touch) bool { return t.Path == p })
+			if (!own || isDir && p == d.Path) && !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out, nil
+}
+
 // Login is the login user of a session, as Guard needs it.
 type Login struct{ entry passwdEntry }
 
@@ -369,6 +397,33 @@ func restore(s Saved) error {
 		return restoreDir(dir, name, *s.Dir)
 	}
 	return extract(dir, name, s.Archive)
+}
+
+// RemoveEmptyDir removes the directory p when it is empty. It reports whether
+// p is gone, also when it was gone before.
+func RemoveEmptyDir(p string) (bool, error) {
+	dir, missing, err := openParent(p)
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	if len(missing) > 0 {
+		return true, nil
+	}
+	name := path.Base(p)
+	fi, err := dir.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+	if err != nil || !fi.IsDir() {
+		return false, err
+	}
+	err = dir.Remove(name)
+	// Linux reports ENOTEMPTY, other systems also EEXIST.
+	if errors.Is(err, syscall.ENOTEMPTY) || errors.Is(err, syscall.EEXIST) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // restoreDir puts back the owner, group, and mode of the directory name.
