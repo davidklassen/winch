@@ -26,6 +26,7 @@ type Var struct {
 	recipe string
 	// computed is the value when it holds tagged values.
 	computed *value
+	reads    []varRead
 }
 
 var varNameRe = regexp.MustCompile(`^[a-z0-9_]+$`)
@@ -77,9 +78,11 @@ func (l *loader) compileDefaults() error {
 		inDefault: true,
 	}
 	for _, v := range l.decls {
+		start := len(l.reads)
 		c, err := compileValue(v.node, sc)
 		errs = append(errs, err)
 		v.computed = c
+		v.reads = slices.Clone(l.reads[start:])
 	}
 	const (
 		visiting = 1
@@ -149,13 +152,14 @@ func (l *loader) parseSets(set []string) ([]setValue, error) {
 	return out, errors.Join(errs...)
 }
 
-// checkNames checks, with values, that each read names a variable with a
-// default or a value, in some inventory, a recipe step, or sets. It checks
-// that each value of the loaded inventories, of a recipe step, and of sets is
-// for a variable with a default or a read.
-func (l *loader) checkNames(sets []setValue, values bool) error {
+// checkNames checks that each read in checked names a variable with a default
+// or a value, in some inventory, a recipe step, or sets. A nil checked is
+// each read of the project. It checks that each value of the loaded
+// inventories, of a recipe step, and of sets is for a variable with a default
+// or a read.
+func (l *loader) checkNames(sets []setValue, checked map[varRead]bool) error {
 	var errs []error
-	if values {
+	if checked == nil || len(checked) > 0 {
 		given := l.inventoryNames()
 		for name := range l.vars {
 			given[name] = true
@@ -166,10 +170,14 @@ func (l *loader) checkNames(sets []setValue, values bool) error {
 		for _, s := range sets {
 			given[s.name] = true
 		}
+		// Each step that names a template logs the reads of the template.
+		seen := map[varRead]bool{}
 		for _, r := range l.reads {
-			if !given[r.name] {
-				errs = append(errs, yamlx.Errorf(r.pos, "vars.%s has no value: set it in the inventory, or give it a default%s%s", r.name, yamlx.Suggest(r.name, slices.Sorted(maps.Keys(given))), r.snippet))
+			if given[r.name] || seen[r] || checked != nil && !checked[r] {
+				continue
 			}
+			seen[r] = true
+			errs = append(errs, yamlx.Errorf(r.pos, "vars.%s has no value: set it in the inventory, or give it a default%s%s", r.name, yamlx.Suggest(r.name, slices.Sorted(maps.Keys(given))), r.snippet))
 		}
 	}
 	read := l.readNames()
@@ -187,6 +195,35 @@ func (l *loader) checkNames(sets []setValue, values bool) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// pipelineReads returns the reads of pl, of its recipes, and of the defaults
+// that those reads name.
+func (l *loader) pipelineReads(pl *Pipeline) map[varRead]bool {
+	out := map[varRead]bool{}
+	need := map[string]bool{}
+	add := func(reads []varRead) {
+		for _, r := range reads {
+			out[r] = true
+			need[r.name] = true
+		}
+	}
+	add(pl.reads)
+	for _, s := range pl.Stages {
+		for _, st := range s.Steps {
+			if st.Recipe != nil {
+				add(st.Recipe.reads)
+			}
+		}
+	}
+	// In reverse evaluation order, a default comes before the defaults that
+	// it reads.
+	for _, v := range slices.Backward(l.order) {
+		if need[v.Name] {
+			add(v.reads)
+		}
+	}
+	return out
 }
 
 // unreadValue returns the error for a value of the variable name, or "".

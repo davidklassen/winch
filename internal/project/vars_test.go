@@ -1568,3 +1568,84 @@ func TestDescribeValueKinds(t *testing.T) {
 		t.Errorf("a struct: got %s", got)
 	}
 }
+
+// spec: Variables (a variable without a value)
+func TestPipelineReads(t *testing.T) {
+	step := func(content string) string {
+		return "hosts: all\nsteps:\n  - file:\n      path: /etc/x\n      " + content + "\n"
+	}
+	const recipeStep = "hosts: all\nsteps:\n  - recipe: r\n"
+	tmpl := []string{"pipelines/templates/t.tmpl:1:9: vars.release"}
+	tests := []struct {
+		name                  string
+		files                 map[string]string
+		site, other, validate []string
+	}{
+		{name: "a step of the other pipeline", files: map[string]string{
+			"pipelines/other.yaml": step("content: !expr vars.release"),
+		}, other: []string{"pipelines/other.yaml:5:16: vars.release"}, validate: []string{"pipelines/other.yaml:5:16: vars.release"}},
+		{name: "a recipe of the other pipeline", files: map[string]string{
+			"pipelines/other.yaml":  recipeStep,
+			"recipes/r/recipe.yaml": "vars:\n  r_url: !expr vars.domain\nsteps:\n  - file:\n      path: /etc/r\n      content: !expr vars.release + vars.r_url\n",
+		}, other: []string{"recipes/r/recipe.yaml:2:10: vars.domain", "recipes/r/recipe.yaml:6:16: vars.release"},
+			validate: []string{"recipes/r/recipe.yaml:2:10: vars.domain", "recipes/r/recipe.yaml:6:16: vars.release"}},
+		{name: "a recipe of no pipeline", files: map[string]string{
+			"recipes/r/recipe.yaml": "steps:\n  - file:\n      path: /etc/r\n      content: !expr vars.release\n",
+		}, validate: []string{"recipes/r/recipe.yaml:4:16: vars.release"}},
+		{name: "a default that a default of the pipeline reads", files: map[string]string{
+			"winch.yaml":            base["winch.yaml"] + "vars:\n  url: !expr vars.part\n  part: !expr vars.domain\n  unread: !expr vars.release\n",
+			"pipelines/site.yaml":   step("content: !expr vars.url"),
+			"pipelines/other.yaml":  recipeStep,
+			"recipes/r/recipe.yaml": "vars:\n  r_url: !expr vars.zone\nsteps:\n  - file:\n      path: /etc/r\n      content: !expr vars.unread\n",
+		}, site: []string{"winch.yaml:5:9: vars.domain"}, other: []string{"winch.yaml:6:11: vars.release"},
+			validate: []string{"winch.yaml:5:9: vars.domain", "winch.yaml:6:11: vars.release", "recipes/r/recipe.yaml:2:10: vars.zone"}},
+		{name: "a default of a recipe that the pipeline does not use", files: map[string]string{
+			"pipelines/site.yaml":   step("content: !expr vars.r_url"),
+			"recipes/r/recipe.yaml": "vars:\n  r_url: !expr vars.domain\nsteps:\n  - file:\n      path: /etc/r\n      content: !expr vars.release\n",
+		}, site: []string{"recipes/r/recipe.yaml:2:10: vars.domain"},
+			validate: []string{"recipes/r/recipe.yaml:2:10: vars.domain", "recipes/r/recipe.yaml:6:16: vars.release"}},
+		{name: "a template of two pipelines", files: map[string]string{
+			"pipelines/site.yaml":        step("template: templates/t.tmpl"),
+			"pipelines/other.yaml":       step("template: templates/t.tmpl"),
+			"pipelines/templates/t.tmpl": "{{ vars.release }}\n",
+		}, site: tmpl, other: tmpl, validate: tmpl},
+		{name: "a template of a recipe and a pipeline", files: map[string]string{
+			"pipelines/site.yaml":        step("template: templates/t.tmpl"),
+			"pipelines/templates/t.tmpl": "{{ vars.release }}\n",
+			"recipes/r/recipe.yaml":      "steps:\n  - file:\n      path: /etc/r\n      template: ../../pipelines/templates/t.tmpl\n",
+		}, site: tmpl, validate: tmpl},
+		{name: "handlers, and a recipe in the second stage", files: map[string]string{
+			"pipelines/site.yaml": "stages:\n  - name: a\n    hosts: all\n    handlers:\n      reload:\n        - file:\n            path: /etc/h\n            content: !expr vars.release\n" +
+				"    steps:\n      - file:\n          path: /etc/x\n          content: x\n        notify: reload\n  - name: b\n    hosts: all\n    steps:\n      - recipe: r\n",
+			"recipes/r/recipe.yaml": "handlers:\n  reload:\n    - file:\n        path: /etc/rh\n        content: !expr vars.domain\nsteps:\n  - file:\n      path: /etc/r\n      content: r\n    notify: reload\n",
+		}, site: []string{"recipes/r/recipe.yaml:5:18: vars.domain", "pipelines/site.yaml:8:22: vars.release"},
+			validate: []string{"recipes/r/recipe.yaml:5:18: vars.domain", "pipelines/site.yaml:8:22: vars.release"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := writeProject(t, tt.files)
+			check := func(what string, err error, want []string) {
+				t.Helper()
+				var got []string
+				for line := range strings.SplitSeq(errText(err), "\n") {
+					if read, ok := strings.CutSuffix(line, " has no value: set it in the inventory, or give it a default"); ok {
+						got = append(got, read)
+					}
+				}
+				if !slices.Equal(got, want) || (err != nil) != (want != nil) {
+					t.Errorf("%s: got %v, want the reads %q", what, err, want)
+				}
+			}
+			_, err := Load(t.Context(), dir, "", "site", nil, Keys{})
+			check("site", err, tt.site)
+			if tt.files["pipelines/other.yaml"] != "" {
+				_, err = Load(t.Context(), dir, "", "other", nil, Keys{})
+				check("other", err, tt.other)
+			}
+			_, err = LoadCommand(t.Context(), dir, "", Keys{}, Command{Name: "run", Pattern: "web1", Module: "pkg", Args: []string{"name=htop"}})
+			check("run", err, nil)
+			_, err = Validate(dir, "", nil)
+			check("validate", err, tt.validate)
+		})
+	}
+}

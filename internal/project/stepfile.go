@@ -37,6 +37,7 @@ type stepFile struct {
 	tmpl       *template
 	err        error
 	reported   bool
+	reads      []varRead
 }
 
 // stepFiles are the files with a static name, by path: from the project
@@ -225,8 +226,9 @@ func (l *loader) readFiles(st *Step, n *yamlx.Node) error {
 			case "template":
 				if !f.asTemplate {
 					f.asTemplate = true
-					f.tmpl, f.err = parseTemplate(path, f.data, scope{reads: &l.reads, reach: &l.reach})
+					f.tmpl, f.err = parseTemplate(path, f.data, scope{reads: &f.reads, reach: &l.reach})
 				}
+				l.reads = append(l.reads, f.reads...)
 				if f.err != nil && !f.reported {
 					f.reported = true
 					errs = append(errs, f.err)
