@@ -1,6 +1,7 @@
 package module
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -69,7 +70,7 @@ func TestExecCommand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := execLimit(t.Context(), tt.command, commandLimit, time.Second)
+			got, err := execLimit(t.Context(), tt.command, commandLimit, time.Second, nil, nil, nil)
 			if err != nil || got != tt.want {
 				t.Errorf("exec = %+v, %v, want %+v", got, err, tt.want)
 			}
@@ -80,7 +81,7 @@ func TestExecCommand(t *testing.T) {
 // spec: CLI (winch exec)
 func TestExecNoColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
-	got, err := execLimit(t.Context(), "echo $NO_COLOR", commandLimit, time.Second)
+	got, err := execLimit(t.Context(), "echo $NO_COLOR", commandLimit, time.Second, nil, nil, nil)
 	if err != nil || got.Output != "1\n" {
 		t.Errorf("exec = %+v, %v, want NO_COLOR=1", got, err)
 	}
@@ -104,7 +105,7 @@ func TestExecLongOutput(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := execLimit(t.Context(), tt.command, commandLimit, time.Second)
+			got, err := execLimit(t.Context(), tt.command, commandLimit, time.Second, nil, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,7 +168,7 @@ func TestExecInterrupt(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			ready := filepath.Join(t.TempDir(), "ready")
-			got, err := execLimit(cancelWhenReady(t, ready), "R="+ready+"; "+tt.command, commandLimit, tt.delay)
+			got, err := execLimit(cancelWhenReady(t, ready), "R="+ready+"; "+tt.command, commandLimit, tt.delay, nil, nil, nil)
 			if err != nil || got != tt.want {
 				t.Errorf("exec = %+v, %v, want %+v", got, err, tt.want)
 			}
@@ -178,7 +179,7 @@ func TestExecInterrupt(t *testing.T) {
 // spec: Modules (time limit)
 func TestExecTimeLimitSendsSIGTERM(t *testing.T) {
 	t.Parallel()
-	_, err := execLimit(t.Context(), "trap 'echo term; exit 1' TERM; sleep 30 & wait", time.Second, time.Second)
+	_, err := execLimit(t.Context(), "trap 'echo term; exit 1' TERM; sleep 30 & wait", time.Second, time.Second, nil, nil, nil)
 	if err == nil || !strings.HasSuffix(err.Error(), "stopped after 1s; set --timeout for a longer limit: term") {
 		t.Errorf("error = %v, want SIGTERM at the time limit", err)
 	}
@@ -187,7 +188,7 @@ func TestExecTimeLimitSendsSIGTERM(t *testing.T) {
 // spec: Modules (time limit)
 func TestExecTimeLimit(t *testing.T) {
 	t.Parallel()
-	_, err := execLimit(t.Context(), "echo started; sleep 30", time.Second, time.Second)
+	_, err := execLimit(t.Context(), "echo started; sleep 30", time.Second, time.Second, nil, nil, nil)
 	if err == nil || !strings.HasSuffix(err.Error(), "stopped after 1s; set --timeout for a longer limit: started") {
 		t.Errorf("error = %v, want the time limit with the output", err)
 	}
@@ -449,4 +450,29 @@ func TestSayAfter(t *testing.T) {
 			t.Errorf("progress = %q, want none", said)
 		}
 	})
+}
+
+// spec: CLI (winch exec on one host; stdin)
+func TestExecStreamAndStdin(t *testing.T) {
+	t.Parallel()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	if _, err := w.WriteString("in\xff\n"); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	began := time.Now()
+	// The command ends while its stdin stays open.
+	got, err := execLimit(t.Context(), "head -n 1; head -c 2097152 /dev/zero; echo warn >&2; exit 2", commandLimit, 10*time.Second, r, &stdout, &stderr)
+	want := append([]byte("in\xff\n"), make([]byte, 2<<20)...)
+	if err != nil || got != (ExecResult{ExitCode: 2}) || !bytes.Equal(stdout.Bytes(), want) || stderr.String() != "warn\n" {
+		t.Errorf("exec = %+v, %v, stdout %.20q (%d bytes), stderr %q", got, err, stdout.Bytes(), stdout.Len(), stderr.String())
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("exec took %s", took)
+	}
 }

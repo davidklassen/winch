@@ -1276,3 +1276,147 @@ func TestSSHConfig(t *testing.T) {
 		})
 	}
 }
+
+// spec: CLI (winch exec on one host; stdin)
+func TestExecStreamAndStdin(t *testing.T) {
+	fakeBin(t, "aarch64", "0", goodSudo)
+	// The helper sends back each request line as a part of stdout.
+	helper := helperbin.New("arm64", []byte(`#!/bin/sh
+back() { printf '{"id":2,"stdout":"%s"}\n' "$(printf '%s\n' "$1" | base64 | tr -d '\n')"; }
+read -r line
+echo '{"id":1,"result":{}}'
+read -r line
+back "$line"
+echo '{"id":2,"stderr":"d2Fybgo="}'
+read -r line
+back "$line"
+echo '{"id":2,"ack":true}'
+read -r line
+back "$line"
+echo '{"id":2,"ack":true}'
+echo '{"id":2,"result":{"exit_code":3}}'
+cat >/dev/null
+`))
+	var progress bytes.Buffer
+	s, err := Open(context.Background(), Config{
+		Host: "web1", Address: "web1", Dir: stateDir,
+		Binaries: []helperbin.Binary{helper},
+		Hello:    protocol.Hello{Run: "r1"}, Progress: plain(&progress),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	stdin := make(chan []byte, 1)
+	stdin <- []byte("hi\xff")
+	close(stdin)
+	var stdout, stderr bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := s.Exec(ctx, protocol.Exec{Command: "psql"}, stdin, &stdout, &stderr)
+	want := `{"id":2,"method":"exec","params":{"command":"psql","stream":true,"stdin":true}}
+{"id":2,"method":"stdin","params":{"data":"aGn/"}}
+{"id":2,"method":"stdin","params":{"eof":true}}
+`
+	if err != nil || res != (module.ExecResult{ExitCode: 3}) || stdout.String() != want || stderr.String() != "warn\n" {
+		t.Errorf("exec = %+v, %v\nstdout %s\nstderr %q", res, err, stdout.String(), stderr.String())
+	}
+}
+
+// execSession opens a session with a helper that answers hello and then runs
+// script.
+func execSession(t *testing.T, script string) *Session {
+	t.Helper()
+	fakeBin(t, "aarch64", "0", goodSudo)
+	helper := helperbin.New("arm64", []byte("#!/bin/sh\nread -r line\necho '{\"id\":1,\"result\":{}}'\nread -r line\n"+script+"\ncat >/dev/null\n"))
+	var progress bytes.Buffer
+	s, err := Open(context.Background(), Config{
+		Host: "web1", Address: "web1", Dir: stateDir,
+		Binaries: []helperbin.Binary{helper},
+		Hello:    protocol.Hello{Run: "r1"}, Progress: plain(&progress),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+// spec: CLI (winch exec, stdin)
+func TestExecStdinWindow(t *testing.T) {
+	// The helper sends one ack for each part, and counts the parts.
+	s := execSession(t, `n=0
+while read -r line; do
+  echo '{"id":2,"ack":true}'
+  case $line in *eof*) break ;; esac
+  n=$((n+1))
+done
+echo "{\"id\":2,\"result\":{\"exit_code\":$n}}"`)
+	const parts = 5 * protocol.StdinWindow
+	stdin := make(chan []byte, parts)
+	for range parts {
+		stdin <- []byte("x")
+	}
+	close(stdin)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if res, err := s.Exec(ctx, protocol.Exec{Command: "wc"}, stdin, nil, nil); err != nil || res.ExitCode != parts {
+		t.Errorf("exec = %+v, %v, want %d parts", res, err, parts)
+	}
+}
+
+// spec: CLI (winch exec, stdin)
+func TestExecStdinStaysOpen(t *testing.T) {
+	for _, tt := range []struct {
+		name, script string
+		parts        int
+	}{
+		{"no part comes", `echo '{"id":2,"result":{}}'`, 0},
+		// The helper sends no ack, so the sender waits at a full window.
+		{"the window is full", `n=0
+while [ $n -lt 16 ]; do read -r line; n=$((n+1)); done
+sleep 0.5
+echo '{"id":2,"result":{}}'`, 3 * protocol.StdinWindow},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := execSession(t, tt.script)
+			stdin := make(chan []byte, tt.parts)
+			for range tt.parts {
+				stdin <- []byte("x")
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := s.Exec(context.Background(), protocol.Exec{Command: "uptime"}, stdin, nil, nil)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("exec did not end")
+			}
+		})
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// spec: CLI (winch exec on one host)
+func TestExecOutputWriteFails(t *testing.T) {
+	// The helper sends the result when its input closes.
+	s := execSession(t, `echo '{"id":2,"stdout":"YQo="}'
+echo '{"id":2,"stdout":"Ygo="}'
+while read -r line; do :; done
+echo '{"id":2,"result":{"exit_code":130,"signal":2}}'`)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	began := time.Now()
+	_, err := s.Exec(ctx, protocol.Exec{Command: "cat big"}, nil, failWriter{}, failWriter{})
+	if err == nil || err.Error() != "write the output: no space left on device" || time.Since(began) > 10*time.Second {
+		t.Errorf("exec = %v after %s", err, time.Since(began))
+	}
+}

@@ -96,10 +96,18 @@ func forms(exact string) []string {
 // count. A Mark shows in the part where its match starts.
 func (f *Filter) Parts(parts []string) []string {
 	s := strings.Join(parts, "")
+	marked, set := f.mark(s)
+	keyBlocks(s, false, set)
+	return split(s, marked, parts)
+}
+
+// mark marks the bytes of s that a value or a token matches. set marks more
+// bytes.
+func (f *Filter) mark(s string) (marked []bool, set func(from, to int)) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	marked := match(s, maps.Keys(f.values))
-	set := func(from, to int) {
+	marked = match(s, maps.Keys(f.values))
+	f.mu.Unlock()
+	set = func(from, to int) {
 		for i := from; i < to; i++ {
 			marked[i] = true
 		}
@@ -109,8 +117,7 @@ func (f *Filter) Parts(parts []string) []string {
 			set(m[0], m[1])
 		}
 	}
-	keyBlocks(s, set)
-	return split(s, marked, parts)
+	return marked, set
 }
 
 // Hide returns s with each of parts as Mark, like Filter.Parts: in the forms
@@ -193,9 +200,10 @@ func split(s string, marked []bool, parts []string) []string {
 }
 
 // keyBlocks marks each private key block: from its header to its footer, or
-// to the end of s. A line inside a block keeps its leading white space.
-func keyBlocks(s string, set func(from, to int)) {
-	inKey := false
+// to the end of s. A line inside a block keeps its leading white space. With
+// inKey, s starts inside a block. keyBlocks reports whether s ends inside
+// one.
+func keyBlocks(s string, inKey bool, set func(from, to int)) bool {
 	for ls := 0; ls < len(s); {
 		le := strings.IndexByte(s[ls:], '\n')
 		if le < 0 {
@@ -231,6 +239,7 @@ func keyBlocks(s string, set func(from, to int)) {
 		}
 		ls = le + 1
 	}
+	return inKey
 }
 
 // Unprintable reports whether r is a control, format, or line separator

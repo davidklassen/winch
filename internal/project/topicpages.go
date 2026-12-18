@@ -782,6 +782,12 @@ winch apply site --batch
 		doc.Paragraph(`Nothing comes from the login session, such as the TMPDIR that libpam-tmpdir sets.`),
 		doc.Paragraph(`The commands of cmd, unless, validate, then, health, and the certbot hooks run through sh -e, with stdin from /dev/null. A command of several lines stops at its first failed line.`),
 		doc.Paragraph(`A cmd with dir runs in that directory, and so does its unless. A cmd with user runs as that user, and so does its unless, with the home of that user as HOME, and its name as USER and LOGNAME. It starts no login session: PAM does not run, so the login umask and limits of the user do not apply.`),
+		doc.Paragraph(`winch exec runs its command through sh -c. When its pattern gives one host, the output passes while the command runs, with no host name: stdout to stdout, and stderr to stderr. With several hosts, each host shows one block. When stdin is not a terminal, the command on each host reads it; else the command reads /dev/null.`),
+		doc.Code(`winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
+winch exec db1 -- psql < fix.sql
+winch exec db1 -- pg_dump app | gzip > app.sql.gz
+`),
+		doc.Paragraph(`Your shell handles <, >, and |, so the files are on the machine that runs winch.`),
 		doc.Heading("The time limit"),
 		doc.Paragraph(`A command stops after 10 minutes, after the timeout of a cmd step in seconds, or after the --timeout of winch exec. The helper sends SIGTERM to the command and its child processes, and SIGKILL 10 seconds later to those that still run. The step fails. The error of a failed command shows its output, up to the last 64 KiB. apt-get in pkg, repo, and upgrade has no time limit.`),
 		doc.Paragraph(`When the session ends, the helper lets the running command finish within its limit, and then exits. A package install is not cut off in the middle. winch exec is different: on Ctrl-C, or when its session breaks, its command gets SIGINT, and SIGKILL after 10 seconds.`),

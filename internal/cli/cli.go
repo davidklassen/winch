@@ -55,6 +55,9 @@ type Env struct {
 	Out, Err io.Writer
 	// Terminal is true when stdin and stderr are terminals.
 	Terminal bool
+	// OutTerminal and ErrTerminal are true when stdout and stderr are
+	// terminals.
+	OutTerminal, ErrTerminal bool
 	// ColorOut and ColorErr turn on color on stdout and stderr.
 	ColorOut, ColorErr bool
 	// Connect returns the function that opens sessions. ssh reads sshConfig,
@@ -81,8 +84,10 @@ type Env struct {
 	// stdout and stderr are Out and Err through Filter. Main sets them and
 	// clears Out and Err.
 	stdout, stderr *color.Writer
-	// plainOut is Out without Filter. Only secret decrypt gets it.
-	plainOut io.Writer
+	// plainOut and plainErr are Out and Err without Filter. Only secret
+	// decrypt gets plainOut. Only exec gets both, and writes to them through
+	// a stream of Filter.
+	plainOut, plainErr io.Writer
 	// name is the name of the command, such as plan or secret init.
 	name string
 }
@@ -125,7 +130,7 @@ type flags struct {
 func Main(ctx context.Context, args []string, env Env) int {
 	env.stdout = color.NewWriter(env.Out, env.Filter.Parts, env.ColorOut)
 	env.stderr = color.NewWriter(env.Err, env.Filter.Parts, env.ColorErr)
-	out := env.Out
+	out, errOut := env.Out, env.Err
 	env.Out, env.Err = nil, nil
 	if len(args) == 0 {
 		writeHelp(env.stderr, mainCommand)
@@ -160,8 +165,11 @@ func Main(ctx context.Context, args []string, env Env) int {
 		return exitInvalid
 	}
 	env.name = name
-	if name == "secret decrypt" {
+	switch name {
+	case "secret decrypt":
 		env.plainOut = out
+	case "exec":
+		env.plainOut, env.plainErr = out, errOut
 	}
 	var f flags
 	flagArgs := args[1:]
@@ -542,8 +550,20 @@ func execCommand(ctx context.Context, env Env, f *flags, args []string) int {
 		return o.end(exitInvalid, summary{})
 	}
 	connect, opts := o.sessions(f, p.SSHConfig)
-	results := run.Exec(ctx, p.Name, p.Pipeline.Stages[0].Targets, protocol.Exec{Command: f.command, Timeout: timeout}, connect, opts)
-	if o.ev != nil {
+	hosts, e := p.Pipeline.Stages[0].Targets, protocol.Exec{Command: f.command, Timeout: timeout}
+	var in io.Reader
+	if file, ok := env.In.(*os.File); !env.Terminal && (!ok || !IsTerminal(file)) {
+		in = env.In
+	}
+	var results []run.ExecResult
+	if o.ev == nil && len(hosts) == 1 {
+		stdout, stderr := env.Filter.Stream(env.plainOut, env.OutTerminal), env.Filter.Stream(env.plainErr, env.ErrTerminal)
+		results = run.Exec(ctx, p.Name, hosts, e, in, stdout, stderr, connect, opts)
+		if err := errors.Join(stdout.Close(), stderr.Close()); err != nil && results[0].Err == nil {
+			results[0].Err = fmt.Errorf("write the output: %w", err)
+		}
+		run.WriteExecEnd(env.stderr, results[0])
+	} else if results = run.Exec(ctx, p.Name, hosts, e, in, nil, nil, connect, opts); o.ev != nil {
 		o.ev.Exec(results)
 	} else {
 		run.WriteExec(env.stdout, env.stderr, results)

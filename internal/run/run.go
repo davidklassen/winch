@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"path"
@@ -71,7 +72,11 @@ type Conn interface {
 	Command(ctx context.Context, command string, then protocol.Then) error
 	// Health runs a health gate, and then removes its record.
 	Health(ctx context.Context, h protocol.Health) error
-	Exec(ctx context.Context, e protocol.Exec) (module.ExecResult, error)
+	// Exec runs a command of winch exec. A nil stdin is /dev/null; else the
+	// command reads the parts of stdin until it closes. With stdout and
+	// stderr, the output goes there while the command runs, and the result
+	// has none.
+	Exec(ctx context.Context, e protocol.Exec, stdin <-chan []byte, stdout, stderr io.Writer) (module.ExecResult, error)
 	Close() error
 }
 

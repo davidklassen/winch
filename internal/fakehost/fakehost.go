@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"reflect"
 	"slices"
@@ -63,6 +64,8 @@ type Hosts struct {
 	answers  map[string]string
 	results  map[string]module.Result
 	execs    map[string]module.ExecResult
+	// execErrs holds what the exec command of a host writes to stderr.
+	execErrs map[string]string
 	// failExec holds the hosts whose exec fails, and failClose the error text
 	// of the hosts whose close fails.
 	failExec  map[string]bool
@@ -75,6 +78,11 @@ type Hosts struct {
 	// OnConnect runs before each connect, OnExec in each exec, and OnAccess
 	// before each access check.
 	OnConnect, OnExec, OnAccess func(host string)
+	// ExecReads makes each exec command read its stdin to the end. ExecPart
+	// is the size of the parts of the output of an exec that streams, or 0
+	// for parts of 1 MiB.
+	ExecReads bool
+	ExecPart  int
 	// Batch lists the batch mode of each ConnectorFor call, and SSHConfig its
 	// SSH config file.
 	Batch     []bool
@@ -143,6 +151,7 @@ func New() *Hosts {
 		Log:          map[string][]string{},
 		results:      map[string]module.Result{},
 		execs:        map[string]module.ExecResult{},
+		execErrs:     map[string]string{},
 		failExec:     map[string]bool{},
 		failClose:    map[string]string{},
 		failPending:  map[string]string{},
@@ -1290,9 +1299,19 @@ func (h *Hosts) SetExec(host string, res module.ExecResult) {
 	h.execs[host] = res
 }
 
+// SetExecStderr sets what the exec command writes to stderr on host.
+func (h *Hosts) SetExecStderr(host, text string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.execErrs[host] = text
+}
+
 // Exec records the command in Log, with its timeout when it has one, and
-// returns the result that SetExec set.
-func (c *Conn) Exec(ctx context.Context, e protocol.Exec) (module.ExecResult, error) {
+// returns the result that SetExec set. With ExecReads, the command reads its
+// stdin to the end, and the Log entry shows what it read. With stdout, the
+// output goes to stdout and stderr in parts of ExecPart bytes, not into the
+// result.
+func (c *Conn) Exec(ctx context.Context, e protocol.Exec, stdin <-chan []byte, stdout, stderr io.Writer) (module.ExecResult, error) {
 	if err := c.dead(); err != nil {
 		return module.ExecResult{}, err
 	}
@@ -1302,15 +1321,42 @@ func (c *Conn) Exec(ctx context.Context, e protocol.Exec) (module.ExecResult, er
 	if c.hosts.OnExec != nil {
 		c.hosts.OnExec(c.host)
 	}
-	c.hosts.mu.Lock()
-	defer c.hosts.mu.Unlock()
 	entry := "exec " + e.Command
 	if e.Timeout != 0 {
 		entry += " (timeout " + module.Seconds(e.Timeout) + ")"
 	}
+	if c.hosts.ExecReads {
+		var read []byte
+		for open := stdin != nil; open; {
+			select {
+			case part, ok := <-stdin:
+				read, open = append(read, part...), ok
+			case <-ctx.Done():
+				open = false
+			}
+		}
+		entry += fmt.Sprintf(" (stdin %q)", read)
+	}
+	c.hosts.mu.Lock()
+	defer c.hosts.mu.Unlock()
 	c.hosts.Log[c.host] = append(c.hosts.Log[c.host], entry)
 	if c.hosts.failExec[c.host] {
 		return module.ExecResult{}, errors.New("the session ended without an error message")
 	}
-	return c.hosts.execs[c.host], nil
+	res := c.hosts.execs[c.host]
+	if stdout == nil {
+		return res, nil
+	}
+	for _, o := range []struct {
+		w    io.Writer
+		text string
+	}{{stdout, res.Output}, {stderr, c.hosts.execErrs[c.host]}} {
+		for part := range slices.Chunk([]byte(o.text), cmp.Or(c.hosts.ExecPart, 1<<20)) {
+			if _, err := o.w.Write(part); err != nil {
+				return module.ExecResult{}, err
+			}
+		}
+	}
+	res.Output = ""
+	return res, nil
 }

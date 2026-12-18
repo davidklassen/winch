@@ -28,6 +28,12 @@ type Response struct {
 	Note     string `json:"note,omitempty"`
 	Warning  string `json:"warning,omitempty"`
 	Progress string `json:"progress,omitempty"`
+	// Stdout and Stderr are parts of the output of an exec command that
+	// streams. Ack tells that the helper took one stdin request. A response
+	// with one of them is not the answer either.
+	Stdout []byte `json:"stdout,omitempty"`
+	Stderr []byte `json:"stderr,omitempty"`
+	Ack    bool   `json:"ack,omitempty"`
 }
 
 // Hello is the first request of a session. The helper writes it into the
@@ -183,7 +189,30 @@ type Command struct {
 type Exec struct {
 	Command string        `json:"command"`
 	Timeout time.Duration `json:"timeout,omitempty"`
+	// Stream makes the helper send the output while the command runs, in
+	// stdout and stderr responses, with no limit of size. The result then has
+	// no output.
+	Stream bool `json:"stream,omitempty"`
+	// Stdin gives the command the data of the stdin requests as its stdin.
+	// Without it, the command reads /dev/null.
+	Stdin bool `json:"stdin,omitempty"`
 }
+
+// Stdin is the params of stdin: the next part of the stdin of the running
+// exec command, or its end. It has the ID of the exec request and gets no
+// answer but an ack. The helper drops it when no such command runs.
+type Stdin struct {
+	Data []byte `json:"data,omitempty"`
+	EOF  bool   `json:"eof,omitempty"`
+}
+
+const (
+	// StdinPart is the most data of one stdin request.
+	StdinPart = 32 << 10
+	// StdinWindow is the most stdin requests without an ack. The helper holds
+	// at most that many, so it always reads its input and sees its end.
+	StdinWindow = 16
+)
 
 // Check is a record of a pending health gate: its pipeline and stage. A record
 // with a recipe, a handler, or a step is of an assert, a module that winch no

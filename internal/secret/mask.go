@@ -423,7 +423,7 @@ func keyLines(lines []string) []string {
 	}
 	s := strings.Join(heads, "")
 	marked := make([]bool, len(s))
-	keyBlocks(s, func(from, to int) {
+	keyBlocks(s, false, func(from, to int) {
 		for i := from; i < to; i++ {
 			marked[i] = true
 		}
