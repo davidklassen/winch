@@ -22,6 +22,14 @@ linters:
         - os.RemoveAll
         - (net.Listener).Close
         - (*net/http.Server).Close
+  exclusions:
+    rules:
+      # winch makes and accepts classic age keys by choice. A
+      # post-quantum key adds about 2100 characters per recipient to
+      # each secret.
+      - linters:
+          - staticcheck
+        text: 'SA1019: filippo\.io/age\.(GenerateX25519Identity|ParseRecipients) is deprecated'
 formatters:
   enable:
     - gofmt
