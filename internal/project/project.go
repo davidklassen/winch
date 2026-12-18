@@ -228,6 +228,9 @@ type Step struct {
 	// from a secret, and the lines of a multi-line part that count on their
 	// own, after Eval.
 	Parts []string
+	// Tree is the dir step of the path, in each step that a dir step with
+	// source gives.
+	Tree *Step
 	// in is the recipe that holds the step, or nil in a stage.
 	in *Recipe
 	// masked is the copy of the step that the output shows, set after Eval
@@ -253,6 +256,9 @@ type Step struct {
 	// names, in files.
 	named map[string]bool
 	files *stepFiles
+	// sources are the entries of each source directory with a static name
+	// that a dir step names, by the path of the directory.
+	sources map[string][]sourceEntry
 	// open is set for a file step whose mode lets others read the file. Its
 	// reads are those of the content.
 	open *readsAt
@@ -1220,7 +1226,7 @@ func (l *loader) loadStep(n *yamlx.Node, r *Recipe, kind stepKind) (Step, error)
 	}
 	if kind == runStep {
 		for _, p := range argsNode.Pairs {
-			if slices.Contains(fileArgs[st.Module], p.Key) {
+			if slices.Contains(fileArgs[st.Module], p.Key) || st.Module == "dir" && p.Key == "source" {
 				return Step{}, yamlx.Errorf(p.Value.Pos, "works only in a file of the project")
 			}
 		}
@@ -1234,6 +1240,9 @@ func (l *loader) loadStep(n *yamlx.Node, r *Recipe, kind stepKind) (Step, error)
 	}
 	l.warnings = append(l.warnings, warnings...)
 	if d, ok := args.(*module.Dir); ok {
+		if err := l.readSourceDir(&st, argsNode, d.Exclude); err != nil {
+			return Step{}, err
+		}
 		if w := d.ModeWarning(); w != "" {
 			l.warnings = append(l.warnings, yamlx.Errorf(d.ModePos, "mode: %s", w))
 		}
@@ -1672,7 +1681,8 @@ func (st Step) runs(e *Env) (bool, error) {
 }
 
 // Eval returns a module step for the host of e: none when when is false, one
-// per element with loop, else one. Each step that reads a secret gets a
+// per element with loop, else one. A dir step with source gives a step for
+// each file and directory. Each step that reads a secret gets a
 // masked copy. An error shows each part that comes from a secret as
 // secret.Mark.
 func (st Step) Eval(e *Env) ([]Step, error) {
@@ -1818,6 +1828,14 @@ func (st Step) eval(e *Env) ([]Step, error) {
 			if s.masked != nil {
 				s.Parts = s.masked.Parts
 			}
+		}
+		if d, ok := s.Args.(*module.Dir); ok && d.Source != "" {
+			tree, err := st.sourceSteps(ie, s)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, tree...)
+			continue
 		}
 		out = append(out, s)
 	}

@@ -293,6 +293,18 @@ func TestDirModule(t *testing.T) {
 			WantErr: "/tmp/w/l is a symbolic link to a file; add replace: true to remove it",
 		},
 		{
+			Name:    "a link to a file fails a step of a source directory",
+			Setup:   `touch /tmp/w/f && ln -s f /tmp/w/l`,
+			Args:    &module.Dir{Path: "/tmp/w/l", Sourced: true},
+			WantErr: "/tmp/w/l is a symbolic link to a file; a dir step with source does not replace it: remove it on the host",
+		},
+		{
+			Name:    "a link loop fails a step of a source directory",
+			Setup:   `ln -s m /tmp/w/l && ln -s l /tmp/w/m`,
+			Args:    &module.Dir{Path: "/tmp/w/l", Sourced: true},
+			WantErr: "/tmp/w/l is a loop of symbolic links; a dir step with source does not replace it: remove it on the host",
+		},
+		{
 			Name:    "a link to a link to a named pipe fails",
 			Setup:   `mkfifo /tmp/w/p && ln -s p /tmp/w/m && ln -s m /tmp/w/l`,
 			Args:    &module.Dir{Path: "/tmp/w/l"},

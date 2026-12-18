@@ -50,6 +50,8 @@ type File struct {
 	Validation *string        `yaml:"validate" json:"validate,omitempty" line:"check command for the new file" doc:"Check command for the new file. The command names the real path, or checks the whole config: nginx -t. It has no placeholder such as %s. winch puts the new file in place and runs the command. When the command fails, the old file comes back and the step fails."`
 	Absent     bool           `yaml:"absent" json:"absent,omitempty" doc:"Remove the file. A path of another kind fails the check."`
 	Replace    bool           `yaml:"replace" json:"replace,omitempty" line:"remove another kind of thing at path first" doc:"Remove another kind of thing at path first, such as a directory. Without it, such a thing fails the check."`
+	// Sourced is set on a step of the source directory of a dir step.
+	Sourced bool `json:"sourced,omitempty"`
 }
 
 func (*File) Noun() string { return "a file step" }
@@ -317,7 +319,7 @@ func (f *File) Check(ctx context.Context, st *State, _ Say) (Result, error) {
 		res.Changes = slices.Concat([]string{"replace the symbolic link to " + secret.Printable(target)}, content, []string{want})
 		return withNew(hc, res)
 	case fi.IsDir():
-		line, err := checkReplace(dir, name, f.Path, fi, f.Replace)
+		line, err := checkReplace(dir, name, f.Path, fi, f.Replace, f.Sourced)
 		if err != nil {
 			return Result{}, err
 		}
