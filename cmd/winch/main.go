@@ -49,14 +49,16 @@ func main() {
 	info, _ := debug.ReadBuildInfo()
 	end := display.Start()
 	code := cli.Main(ctx, os.Args[1:], cli.Env{
-		Dir:      ".",
-		In:       os.Stdin,
-		Out:      stdout,
-		Err:      errOut,
-		Terminal: cli.IsTerminal(os.Stdin) && cli.IsTerminal(os.Stderr),
-		Asking:   &asking,
-		ColorOut: cli.UseColor(cli.IsTerminal(os.Stdout), os.Getenv),
-		ColorErr: cli.UseColor(cli.IsTerminal(os.Stderr), os.Getenv),
+		Dir:         ".",
+		In:          os.Stdin,
+		Out:         stdout,
+		Err:         errOut,
+		Terminal:    cli.IsTerminal(os.Stdin) && cli.IsTerminal(os.Stderr),
+		Asking:      &asking,
+		OutTerminal: cli.IsTerminal(os.Stdout),
+		ErrTerminal: cli.IsTerminal(os.Stderr),
+		ColorOut:    cli.UseColor(cli.IsTerminal(os.Stdout), os.Getenv),
+		ColorErr:    cli.UseColor(cli.IsTerminal(os.Stderr), os.Getenv),
 		Connect: func(sshConfig string, batch bool, note func(run.Note)) run.Connect {
 			return connect(sessions, stderr, display, sshConfig, batch, note)
 		},

@@ -2,7 +2,10 @@ package integration
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"syscall"
 	"testing"
@@ -45,7 +48,7 @@ func TestExec(t *testing.T) {
 
 	t.Run("the command runs as every host command runs", func(t *testing.T) {
 		r := lab.Winch(t, dir, "exec", "exec-a", "--", `pwd; id -u; echo "$HOME $LC_ALL $PATH"; umask; cat`)
-		want := "exec-a\n  /\n  0\n  /root C.UTF-8 /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n  0022\n\n"
+		want := "/\n0\n/root C.UTF-8 /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n0022\n"
 		if r.Code != 0 || r.Stdout != want {
 			t.Errorf("exit %d, stdout %q, want %q", r.Code, r.Stdout, want)
 		}
@@ -77,8 +80,62 @@ func TestExec(t *testing.T) {
 
 	t.Run("--timeout stops the command at its limit", func(t *testing.T) {
 		r := lab.Winch(t, dir, "exec", "exec-a", "--timeout", "1", "--", "echo started; sleep 30")
-		if r.Code != 1 || r.Stdout != "" || !strings.Contains(r.Stderr, "stopped after 1s; set --timeout for a longer limit: started") {
+		if r.Code != 1 || r.Stdout != "started\n" || !strings.Contains(r.Stderr, "stopped after 1s; set --timeout for a longer limit\n") {
 			t.Errorf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
+		}
+		r = lab.Winch(t, dir, "exec", "all", "--timeout", "1", "--", "echo started; sleep 30")
+		if r.Code != 1 || r.Stdout != "" || strings.Count(r.Stderr, "stopped after 1s; set --timeout for a longer limit: started") != 2 {
+			t.Errorf("two hosts: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
+		}
+	})
+
+	t.Run("one host gives the bytes of the command", func(t *testing.T) {
+		// Without ":", no bytes look like a password in a URL to the secret filter.
+		hash := strings.Fields(vms[0].MustRun(t, "tr -d : < /dev/urandom | head -c 2097152 > /root/blob; sha256sum /root/blob"))[0]
+		r := lab.Winch(t, dir, "exec", "exec-a", "--", "cat /root/blob; echo warn >&2")
+		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(r.Stdout))); r.Code != 0 || got != hash || !strings.HasSuffix(r.Stderr, "warn\n") {
+			t.Errorf("exit %d, stdout has %d bytes with the hash %s, want %s; stderr %q", r.Code, len(r.Stdout), got, hash, r.Stderr)
+		}
+	})
+
+	t.Run("one host reads a script on stdin", func(t *testing.T) {
+		script := "echo from-script\ncat /root/name\necho warn >&2\nexit 4\n"
+		r := lab.WinchStdin(t, dir, strings.NewReader(script), "exec", "exec-b", "--", "sh")
+		if r.Code != 1 || r.Stdout != "from-script\nb\n" || !strings.HasSuffix(r.Stderr, "warn\nexit status 4\n") {
+			t.Errorf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
+		}
+	})
+
+	t.Run("one host reads 1 MiB of stdin and gives it back", func(t *testing.T) {
+		in := strings.Repeat("0123456789abcde\n", 1<<16)
+		r := lab.WinchStdin(t, dir, strings.NewReader(in), "exec", "exec-a", "--", "cat")
+		if r.Code != 0 || r.Stdout != in {
+			t.Errorf("exit %d, stdout has %d bytes, want the %d bytes of stdin; stderr %q", r.Code, len(r.Stdout), len(in), r.Stderr)
+		}
+	})
+
+	t.Run("each host reads all of stdin", func(t *testing.T) {
+		in := strings.Repeat("0123456789abcde\n", 1<<16)
+		r := lab.WinchStdin(t, dir, strings.NewReader(in), "exec", "all", "--", "sha256sum; cat /root/name")
+		sum := fmt.Sprintf("%x  -", sha256.Sum256([]byte(in)))
+		if want := "exec-a\n  " + sum + "\n  a\n\nexec-b\n  " + sum + "\n  b\n\n"; r.Code != 0 || r.Stdout != want {
+			t.Errorf("exit %d, stdout %q, want %q", r.Code, r.Stdout, want)
+		}
+	})
+
+	t.Run("a command that reads nothing ends while stdin stays open", func(t *testing.T) {
+		in, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		defer w.Close()
+		for _, pattern := range []string{"exec-a", "all"} {
+			began := time.Now()
+			r := lab.WinchStdin(t, dir, in, "exec", pattern, "--", "echo up")
+			if r.Code != 0 || !strings.Contains(r.Stdout, "up\n") || time.Since(began) > 30*time.Second {
+				t.Errorf("%s: exit %d after %s, stdout %q, stderr %q", pattern, r.Code, time.Since(began), r.Stdout, r.Stderr)
+			}
 		}
 	})
 }
@@ -115,8 +172,8 @@ func TestExecInterrupt(t *testing.T) {
 		if took := time.Since(began); took > 5*time.Second {
 			t.Errorf("winch ended after %s", took)
 		}
-		if out := w.cmd.Stdout.(*bytes.Buffer).String(); code != 1 || out != "exec-int\n  killed by signal 2\n\n" {
-			t.Errorf("exit %d, stdout %q", code, out)
+		if out := w.cmd.Stdout.(*bytes.Buffer).String(); code != 1 || out != "" || !strings.HasSuffix(w.stderr.String(), "killed by signal 2\n") {
+			t.Errorf("exit %d, stdout %q, stderr %q", code, out, w.stderr.String())
 		}
 		freed(t)
 	})
@@ -129,8 +186,8 @@ func TestExecInterrupt(t *testing.T) {
 		if took := time.Since(began); took < 10*time.Second || took > 20*time.Second {
 			t.Errorf("winch ended after %s, want 10s", took)
 		}
-		if out := w.cmd.Stdout.(*bytes.Buffer).String(); code != 1 || out != "exec-int\n  killed by signal 9\n\n" {
-			t.Errorf("exit %d, stdout %q", code, out)
+		if out := w.cmd.Stdout.(*bytes.Buffer).String(); code != 1 || out != "" || !strings.HasSuffix(w.stderr.String(), "killed by signal 9\n") {
+			t.Errorf("exit %d, stdout %q, stderr %q", code, out, w.stderr.String())
 		}
 		freed(t)
 	})

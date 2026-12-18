@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -27,14 +28,39 @@ type ExecResult struct {
 // Exec runs the command of e on the hosts at the same time. With opts.Serial, the
 // sessions start one at a time. Each session closes after its command. When
 // ctx ends, the commands stop.
-func Exec(ctx context.Context, proj string, hosts []project.Host, e protocol.Exec, connect Connect, opts Options) []ExecResult {
+//
+// A nil in gives the commands /dev/null as stdin. Else Exec reads in while
+// the commands run, and the command on each host reads all of it. Exec does
+// not wait for the end of in.
+func Exec(ctx context.Context, proj string, hosts []project.Host, e protocol.Exec, in io.Reader, stdout, stderr io.Writer, connect Connect, opts Options) []ExecResult {
 	results := make([]ExecResult, len(hosts))
-	open := func(h project.Host) (Conn, error) { return connect.Open(context.WithoutCancel(ctx), proj, h, nil) }
+	var feeds map[string]feed
+	if in != nil {
+		feeds = map[string]feed{}
+		for _, h := range hosts {
+			feeds[h.Name] = feed{make(chan []byte), make(chan struct{})}
+		}
+		feedCtx, stop := context.WithCancel(ctx)
+		defer stop()
+		go feedAll(feedCtx, in, feeds)
+	}
+	open := func(h project.Host) (Conn, error) {
+		c, err := connect.Open(context.WithoutCancel(ctx), proj, h, nil)
+		if err != nil && feeds != nil {
+			close(feeds[h.Name].done)
+		}
+		return c, err
+	}
 	errs := rollout(ctx, "exec", hosts, 0, nil, opts, open, func(i int, c Conn) error {
+		var stdin <-chan []byte
+		if f, ok := feeds[hosts[i].Name]; ok {
+			defer close(f.done)
+			stdin = f.parts
+		}
 		if ctx.Err() != nil {
 			return errors.Join(ErrInterrupted, c.Close())
 		}
-		res, err := c.Exec(ctx, e)
+		res, err := c.Exec(ctx, e, stdin, stdout, stderr)
 		// The command can fail to start when the interrupt comes first.
 		if err != nil && ctx.Err() != nil {
 			err = ErrInterrupted
@@ -49,6 +75,39 @@ func Exec(ctx context.Context, proj string, hosts []project.Host, e protocol.Exe
 		results[i].Host, results[i].Err = h.Name, errs[i]
 	}
 	return results
+}
+
+// feed gives one host the stdin of winch exec in parts. parts closes at the
+// end of stdin. done closes when the host takes no more parts.
+type feed struct {
+	parts chan []byte
+	done  chan struct{}
+}
+
+// feedAll reads in and gives each part to each host that still takes parts,
+// until ctx ends. A host that is not connected yet holds back the next read,
+// so every host gets all of in.
+func feedAll(ctx context.Context, in io.Reader, feeds map[string]feed) {
+	for ctx.Err() == nil {
+		part := make([]byte, protocol.StdinPart)
+		n, err := in.Read(part)
+		if n > 0 {
+			for _, f := range feeds {
+				select {
+				case f.parts <- part[:n]:
+				case <-f.done:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+		if err != nil {
+			for _, f := range feeds {
+				close(f.parts)
+			}
+			return
+		}
+	}
 }
 
 // WriteExec prints a block per output: the hosts, the output, and the exit
@@ -92,6 +151,20 @@ func WriteExec(out, errOut *color.Writer, results []ExecResult) {
 		if r.Err != nil {
 			hostError(errOut, r.Host, r.Err.Error())
 		}
+	}
+}
+
+// WriteExecEnd prints how the command of r ended when it failed, and the
+// error of the host. It is for a command whose output went out while it ran.
+func WriteExecEnd(errOut *color.Writer, r ExecResult) {
+	switch {
+	case r.Signal != 0:
+		color.Fprint(errOut, color.Text{{Style: color.Red, Text: fmt.Sprintf("killed by signal %d\n", r.Signal)}})
+	case r.ExitCode != 0:
+		color.Fprint(errOut, color.Text{{Style: color.Red, Text: fmt.Sprintf("exit status %d\n", r.ExitCode)}})
+	}
+	if r.Err != nil {
+		hostError(errOut, r.Host, r.Err.Error())
 	}
 }
 

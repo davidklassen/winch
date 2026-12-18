@@ -56,7 +56,7 @@ func TestHostNamesNotUTF8(t *testing.T) {
 
 	vm.MustRun(t, `touch "/etc/wn/$(printf 'caf\351')"`)
 	r = lab.Winch(t, dir, "exec", "all", "--", "ls /etc/wn")
-	if r.Code != 0 || r.Stdout != "hosttext\n  caf�\n\n" {
+	if r.Code != 0 || r.Stdout != "caf\xe9\n" {
 		t.Errorf("exec: exit %d, stdout %q", r.Code, r.Stdout)
 	}
 	r = lab.Winch(t, dir, "exec", "all", "--json", "--", "ls /etc/wn")

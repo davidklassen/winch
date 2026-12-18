@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,6 +71,10 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, dir, self string, l
 				return nil
 			}
 			return fmt.Errorf("read request: %w", readErr)
+		}
+		// The command that this part of stdin is for has ended.
+		if req.Method == "stdin" {
+			continue
 		}
 		markErr := lock.mark(false)
 		var result any
@@ -154,7 +159,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer, dir, self string, l
 		case req.Method == "dropthen":
 			err = dropThen(req.Params, thens)
 		case req.Method == "exec":
-			result, err = execCommand(inCtx, req.Params)
+			result, err = execCommand(inCtx, req, reqs, enc)
 		case req.Method == "health":
 			err = runHealth(ctx, req.Params, checks)
 		case req.Method == "check":
@@ -862,10 +867,94 @@ func removeThens(thens records, drop func(protocol.Then) bool) error {
 	return thens.remove(gone...)
 }
 
-func execCommand(ctx context.Context, params json.RawMessage) (module.ExecResult, error) {
+// execCommand runs the command of an exec request. While the command runs,
+// it takes the stdin requests from reqs and answers each with an ack.
+func execCommand(ctx context.Context, req protocol.Request, reqs <-chan protocol.Request, enc *json.Encoder) (module.ExecResult, error) {
 	var e protocol.Exec
-	if err := json.Unmarshal(params, &e); err != nil {
+	if err := json.Unmarshal(req.Params, &e); err != nil {
 		return module.ExecResult{}, fmt.Errorf("decode exec: %w", err)
 	}
-	return module.Exec(ctx, e.Command, e.Timeout)
+	var mu sync.Mutex
+	send := func(resp protocol.Response) error {
+		resp.ID = req.ID
+		mu.Lock()
+		defer mu.Unlock()
+		return enc.Encode(resp)
+	}
+	var stdout, stderr io.Writer
+	if e.Stream {
+		stdout = writerFunc(func(p []byte) error { return send(protocol.Response{Stdout: p}) })
+		stderr = writerFunc(func(p []byte) error { return send(protocol.Response{Stderr: p}) })
+	}
+	var stdin *os.File
+	parts := make(chan protocol.Stdin, protocol.StdinWindow)
+	written := make(chan struct{})
+	if e.Stdin {
+		r, w, err := os.Pipe()
+		if err != nil {
+			return module.ExecResult{}, err
+		}
+		stdin = r
+		defer func() {
+			// The close ends a write that waits for the command to read.
+			r.Close()
+			w.Close()
+			close(parts)
+			<-written
+		}()
+		go func() {
+			defer close(written)
+			open := true
+			for p := range parts {
+				// A command that has closed its stdin takes no more parts.
+				if open {
+					if _, err := w.Write(p.Data); err != nil || p.EOF {
+						w.Close()
+						open = false
+					}
+				}
+				_ = send(protocol.Response{Ack: true})
+			}
+		}()
+	}
+	type result struct {
+		res module.ExecResult
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		res, err := module.Exec(ctx, e.Command, e.Timeout, stdin, stdout, stderr)
+		done <- result{res, err}
+	}()
+	for {
+		select {
+		case d := <-done:
+			return d.res, d.err
+		case in, ok := <-reqs:
+			if !ok {
+				// The input closed, so ctx ends and the command stops.
+				reqs = nil
+				continue
+			}
+			var p protocol.Stdin
+			if !e.Stdin || in.Method != "stdin" || json.Unmarshal(in.Params, &p) != nil {
+				continue
+			}
+			// parts has room while the controller keeps to the window.
+			select {
+			case parts <- p:
+			case d := <-done:
+				return d.res, d.err
+			}
+		}
+	}
+}
+
+type writerFunc func(p []byte) error
+
+func (f writerFunc) Write(p []byte) (int, error) {
+	if err := f(p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }

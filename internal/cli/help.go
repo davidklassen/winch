@@ -335,6 +335,9 @@ and winch connects to them in parallel. The apply question stays.`,
 			{"show the uptime of every host", "winch exec all -- uptime"},
 			{"show the last 50 log lines of the app container on the web hosts", "winch exec web -- docker logs app --tail 50"},
 			{"check nginx on the web hosts without web3, as JSON", "winch exec 'web & !web3' --json -- systemctl is-active nginx"},
+			{"save a file of one host", "winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt"},
+			{"run a local SQL file on one host", "winch exec db1 -- psql < fix.sql"},
+			{"save a compressed dump of one host", "winch exec db1 -- pg_dump app | gzip > app.sql.gz"},
 		},
 		usage: []string{"winch exec <pattern> [flags] -- <command ...>"},
 		description: []string{
@@ -343,15 +346,28 @@ shows its output. It makes no plan and asks no question.`,
 			`A host pattern is a group or a host, with "," for union, "&" for
 intersection, and "!" for exclusion.`,
 			`winch joins the words after -- with spaces and runs them through sh -c
-as root, in /, with stdin from /dev/null and with NO_COLOR=1.`,
+as root, in /, with NO_COLOR=1.`,
 			`When the project has secrets, exec needs the age key. It decrypts the
 secrets, so that its output hides them.`,
-			`Each host shows one block: the host name, then the output. Hosts with
-the same output and exit code share one block. A command that exits
-non-zero adds "exit status N" to its block. winch exits with code 1
-when the command fails on a host. A control character in the output
-shows as "?".`,
-			"With --json, each host gives one exec event with output and exit_code.",
+			`When the pattern gives one host, exec works as ssh does. The stdout
+of the command goes to stdout, and its stderr to stderr, while the
+command runs. winch adds no host name and no indent, and the output
+has no limit of size. Each byte passes as it is; a control character
+shows as "?" only on a terminal. A command that exits non-zero adds
+"exit status N" on stderr.`,
+			`When the pattern gives several hosts, each host shows one block: the
+host name, then the output. Hosts with the same output and exit code
+share one block. A command that exits non-zero adds "exit status N" to
+its block. A block keeps the last 1 MiB of the output, and a control
+character shows as "?".`,
+			`When stdin is not a terminal, the command on each host reads it.
+winch does not wait for the end of stdin: it ends when the commands
+end. When stdin is a terminal, the command reads /dev/null.`,
+			`Your shell handles <, >, and |, so the files are on the machine that
+runs winch.`,
+			`winch exits with code 1 when the command fails on a host.`,
+			`With --json, each host gives one exec event with output and exit_code,
+also when the pattern gives one host.`,
 			`The command stops after 600 seconds, or after --timeout. Each host
 then sends SIGTERM to the command, and SIGKILL 10 seconds later.`,
 			`Ctrl-C stops the commands. Each host sends SIGINT to the command, and

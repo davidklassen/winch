@@ -589,7 +589,7 @@ func (s *Session) call(method string, params, result any) error {
 	if err := s.send(method, params); err != nil {
 		return err
 	}
-	return s.receive(result)
+	return s.receive(result, nil)
 }
 
 func (s *Session) send(method string, params any) error {
@@ -608,7 +608,10 @@ func (s *Session) send(method string, params any) error {
 	return nil
 }
 
-func (s *Session) receive(result any) error {
+// receive reads the answer to the last request. part is nil, or takes each
+// response of an exec command that is not the answer: a part of the output,
+// or an ack.
+func (s *Session) receive(result any, part func(protocol.Response)) error {
 	var resp protocol.Response
 	for {
 		line, err := s.stdout.ReadBytes('\n')
@@ -621,6 +624,10 @@ func (s *Session) receive(result any) error {
 		}
 		if resp.ID != s.id {
 			return fmt.Errorf("response %d to request %d", resp.ID, s.id)
+		}
+		if part != nil && (resp.Stdout != nil || resp.Stderr != nil || resp.Ack) {
+			part(resp)
+			continue
 		}
 		if resp.Note == "" && resp.Warning == "" && resp.Progress == "" {
 			break
@@ -899,14 +906,76 @@ func (s *Session) Health(ctx context.Context, h protocol.Health) error {
 
 // Exec runs a command of winch exec as root on the host. When ctx ends, it
 // closes the input of the helper, and the helper stops the command.
-func (s *Session) Exec(ctx context.Context, e protocol.Exec) (module.ExecResult, error) {
+//
+// Exec does not wait for the end of stdin: it returns when the command ends.
+// When a write of the output fails, the command stops.
+func (s *Session) Exec(ctx context.Context, e protocol.Exec, stdin <-chan []byte, stdout, stderr io.Writer) (module.ExecResult, error) {
 	var res module.ExecResult
+	e.Stream, e.Stdin = stdout != nil, stdin != nil
 	if err := s.send("exec", e); err != nil {
 		return res, err
 	}
 	defer context.AfterFunc(ctx, func() { s.stdin.Close() })()
-	err := s.receive(&res)
+	// window holds one value for each stdin request without an ack.
+	window := make(chan struct{}, protocol.StdinWindow)
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		if stdin != nil {
+			s.sendStdin(stdin, window, stop)
+		}
+	}()
+	var writeErr error
+	write := func(w io.Writer, p []byte) {
+		if writeErr != nil || len(p) == 0 {
+			return
+		}
+		if _, writeErr = w.Write(p); writeErr != nil {
+			s.stdin.Close()
+		}
+	}
+	err := s.receive(&res, func(resp protocol.Response) {
+		write(stdout, resp.Stdout)
+		write(stderr, resp.Stderr)
+		if resp.Ack {
+			select {
+			case <-window:
+			default:
+			}
+		}
+	})
+	close(stop)
+	<-stopped
+	if err == nil && writeErr != nil {
+		err = fmt.Errorf("write the output: %w", writeErr)
+	}
 	return res, err
+}
+
+// sendStdin sends the parts of stdin, and then its end, as stdin requests of
+// the last request. It keeps to the window, and returns when stop closes.
+func (s *Session) sendStdin(stdin <-chan []byte, window chan<- struct{}, stop <-chan struct{}) {
+	for {
+		var p protocol.Stdin
+		select {
+		case data, ok := <-stdin:
+			p = protocol.Stdin{Data: data, EOF: !ok}
+		case <-stop:
+			return
+		}
+		select {
+		case window <- struct{}{}:
+		case <-stop:
+			return
+		}
+		params, _ := json.Marshal(p)
+		req, _ := json.Marshal(protocol.Request{ID: s.id, Method: "stdin", Params: params})
+		// A failed write means that the session ended: the read of the
+		// answer returns its error.
+		if _, err := s.stdin.Write(append(req, '\n')); err != nil || p.EOF {
+			return
+		}
+	}
 }
 
 // step sends the step with the arguments m, and updates st.

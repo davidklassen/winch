@@ -139,7 +139,7 @@ func shellLimit(ctx context.Context, command, dir string, env []string, as *runA
 	if stderr != nil {
 		errOut = stderr
 	}
-	if err := shell(ctx, "-ec", command, dir, env, as, limit, key, killDelay, out, errOut); err != nil {
+	if err := shell(ctx, "-ec", command, dir, env, as, nil, limit, key, killDelay, out, errOut); err != nil {
 		shown := string(out.tail())
 		if stderr != nil {
 			shown += string(stderr.tail())
@@ -151,12 +151,12 @@ func shellLimit(ctx context.Context, command, dir string, env []string, as *runA
 
 // shell runs command in dir, with env added to the environment, and with its
 // output in stdout and stderr. With as, it runs as that user, with the user's
-// HOME, USER, and LOGNAME.
+// HOME, USER, and LOGNAME. A nil stdin is /dev/null.
 //
 // sh reads the command from a pipe on fd 3, as every local user can read
 // the arguments of a process. A script file does not work for a user other
 // than root: the file would have to be readable by that user.
-func shell(ctx context.Context, options, command, dir string, env []string, as *runAs, limit time.Duration, key string, killDelay time.Duration, stdout, stderr io.Writer) error {
+func shell(ctx context.Context, options, command, dir string, env []string, as *runAs, stdin *os.File, limit time.Duration, key string, killDelay time.Duration, stdout, stderr io.Writer) error {
 	stop := noResult(limit)
 	if key != "" {
 		stop = fmt.Errorf("%w; set %s for a longer limit", stop, key)
@@ -177,6 +177,9 @@ func shell(ctx context.Context, options, command, dir string, env []string, as *
 	cmd := exec.CommandContext(ctx, "sh", options, `eval "$(cat <&3)" 3<&-`)
 	cmd.ExtraFiles = []*os.File{r}
 	cmd.Dir = dir
+	if stdin != nil {
+		cmd.Stdin = stdin
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.Env = append(cmd.Environ(), env...)
 	if as != nil {
@@ -258,17 +261,22 @@ type ExecResult struct {
 }
 
 // Exec runs a command of winch exec through sh -c, with the time limit
-// limit. A zero limit is the limit of every host command.
-func Exec(ctx context.Context, command string, limit time.Duration) (ExecResult, error) {
-	return execLimit(ctx, command, cmp.Or(limit, commandLimit), KillDelay)
+// limit. A zero limit is the limit of every host command. A nil stdin is
+// /dev/null. With stdout and stderr, the output goes there while the command
+// runs. Without them, the result holds the last 1 MiB of both.
+func Exec(ctx context.Context, command string, limit time.Duration, stdin *os.File, stdout, stderr io.Writer) (ExecResult, error) {
+	return execLimit(ctx, command, cmp.Or(limit, commandLimit), KillDelay, stdin, stdout, stderr)
 }
 
 // execLimit is Exec with the kill delay killDelay. Exit codes and signals are
 // results; the time limit is an error.
-func execLimit(ctx context.Context, command string, limit, killDelay time.Duration) (ExecResult, error) {
+func execLimit(ctx context.Context, command string, limit, killDelay time.Duration, stdin *os.File, stdout, stderr io.Writer) (ExecResult, error) {
 	const shown = 1 << 20
 	out := &tailBuffer{max: shown + 1}
-	err := shell(ctx, "-c", command, "/", []string{"NO_COLOR=1"}, nil, limit, "--timeout", killDelay, out, out)
+	if stdout == nil {
+		stdout, stderr = out, out
+	}
+	err := shell(ctx, "-c", command, "/", []string{"NO_COLOR=1"}, nil, stdin, limit, "--timeout", killDelay, stdout, stderr)
 	tail := string(out.tail())
 	if err != nil && !errors.As(err, new(*exec.ExitError)) {
 		return ExecResult{}, failure(command, err, tail)
