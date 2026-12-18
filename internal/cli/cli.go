@@ -386,6 +386,9 @@ func (o *output) loadWith(f *flags, load func(project.Keys) (*project.Project, e
 		return nil, false
 	}
 	o.warn(p.Warnings)
+	if p.Note != "" {
+		o.loadNote(p.Note)
+	}
 	if err := p.Select(project.Selection{Hosts: f.hosts, Stages: f.stages, Users: f.users}); err != nil {
 		o.fail(usage("%v", err))
 		return nil, false

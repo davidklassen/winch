@@ -473,6 +473,27 @@ func TestLoadWarning(t *testing.T) {
 	}
 }
 
+// spec: Variables/Secrets in output (text filter); CLI/Messages
+func TestPlainSecretNote(t *testing.T) {
+	identity, id := newIdentity(t)
+	dir := secretProject(t, id)
+	setPassword(t, dir, encrypt(t, dir, "/etc"))
+	const note = "a secret value is also plain text in the project, and output hides that text; remove !secret from a value that is not a secret"
+	for _, args := range [][]string{{"plan", "site"}, {"apply", "site", "--yes"}} {
+		r := winchWith(t, dir, "", identity, "", fakehost.New(), false, "", args...)
+		if r.code != exitOK || !strings.HasSuffix(r.err, "\nnote: "+note+"\n") || strings.Count(r.err, "note: ") != 1 {
+			t.Errorf("%v: exit %d, stderr %q, want the note once", args, r.code, r.err)
+		}
+		if !strings.Contains(r.out, "(secret)/pw") {
+			t.Errorf("%v: stdout %q, want the path with (secret)", args, r.out)
+		}
+	}
+	r := winchWith(t, dir, "", identity, "", fakehost.New(), false, "", "plan", "site", "--json")
+	if want := `"severity":"note","message":"` + note + `"}`; r.code != exitOK || strings.Count(r.out, want) != 1 || r.err != "" {
+		t.Errorf("plan --json: exit %d, stdout %q, stderr %q, want the event %s once", r.code, r.out, r.err, want)
+	}
+}
+
 // spec: Variables/Secrets/Secrets in output; CLI/Output
 func TestKeyInDiff(t *testing.T) {
 	oldKey, newKey := fakeSecret(t, "rsa.txt"), fakeSecret(t, "pkcs8.txt")

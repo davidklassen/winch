@@ -38,6 +38,8 @@ type Project struct {
 	othersErr error
 	lost      bool
 	Warnings  []*yamlx.Error
+	// Note is empty, or a note about the project as a whole.
+	Note string
 	// vars are the defaults in the order in which they evaluate, and defaults
 	// the same by name.
 	vars     []*Var
@@ -345,6 +347,12 @@ func load(ctx context.Context, dir, inventory string, set []string, keys Keys, o
 	if err := l.unsealAll(ctx, keys, cfg.Recipients); err != nil {
 		return nil, err
 	}
+	// The note names no secret: the hidden text in the output would then show
+	// its value.
+	var note string
+	if len(l.sealed) > 0 && keys.Filter.HidesPlain() {
+		note = "a secret value is also plain text in the project, and output hides that text; remove !secret from a value that is not a secret"
+	}
 	secretWarnings, secretRead, err := l.secretChecks(invs, []*Pipeline{pl})
 	if err != nil {
 		return nil, err
@@ -361,7 +369,7 @@ func load(ctx context.Context, dir, inventory string, set []string, keys Keys, o
 			return nil, fmt.Errorf("ssh_config: %w", err)
 		}
 	}
-	return &Project{Name: cfg.Name, SSHConfig: sshConfig, Inventory: invs[0], Pipeline: pl, others: others, othersErr: othersErr, lost: lost, Warnings: warnings, vars: l.order, defaults: l.vars, filter: keys.Filter, secrets: len(l.sealed) > 0,
+	return &Project{Name: cfg.Name, SSHConfig: sshConfig, Inventory: invs[0], Pipeline: pl, others: others, othersErr: othersErr, lost: lost, Warnings: warnings, Note: note, vars: l.order, defaults: l.vars, filter: keys.Filter, secrets: len(l.sealed) > 0,
 		set: setNames, peers: peerVars(invs[0], l.decls), reach: l.reach, sums: sums, setFlags: set, secretRead: secretRead}, nil
 }
 

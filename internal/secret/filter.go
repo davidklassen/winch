@@ -24,6 +24,8 @@ type Filter struct {
 	// plain holds the lines of plain project text, without the white space
 	// around them.
 	plain map[string]bool
+	// text holds the plain project text as whole files.
+	text [][]byte
 }
 
 func NewFilter() *Filter {
@@ -268,7 +270,22 @@ func (f *Filter) Plain(text []byte) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.text = append(f.text, text)
 	for line := range bytes.Lines(text) {
 		f.plain[string(bytes.TrimSpace(line))] = true
 	}
+}
+
+// HidesPlain reports whether plain project text holds a value of Add.
+func (f *Filter) HidesPlain() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for v := range f.values {
+		for _, text := range f.text {
+			if bytes.Contains(text, []byte(v)) {
+				return true
+			}
+		}
+	}
+	return false
 }

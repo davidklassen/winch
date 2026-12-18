@@ -104,6 +104,15 @@ func (o *output) warn(warnings []*yamlx.Error) {
 	}
 }
 
+// loadNote shows a note about the project.
+func (o *output) loadNote(text string) {
+	if o.ev == nil {
+		fmt.Fprintf(o.env.stderr, "note: %s\n", text)
+		return
+	}
+	o.ev.Write("diagnostic", diagnostic{Severity: "note", Message: text})
+}
+
 // plan writes the plan: the text, or the planned and host events.
 func (o *output) plan(pl *run.Plan) {
 	o.warn(pl.Warnings)
