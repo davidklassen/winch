@@ -155,6 +155,17 @@ func TestDocFailedCommandOutput(t *testing.T) {
 	}
 }
 
+// spec: Remote execution/Helper
+func TestDocOldHelpers(t *testing.T) {
+	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "remote")
+	out := strings.Join(strings.Fields(r.out), " ")
+	for _, want := range []string{"deletes every other helper", "7 days after its last use", "the helpers that have started on the host"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("winch doc remote lacks %q:\n%s", want, r.out)
+		}
+	}
+}
+
 // spec: Running a pipeline/Lockout protection
 func TestDocConfirmAccessHandlerDidNotRun(t *testing.T) {
 	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "step.confirm_access")

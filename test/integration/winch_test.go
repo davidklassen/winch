@@ -43,7 +43,7 @@ func TestWinch(t *testing.T) {
 
 	t.Run("apply, then plan shows no changes", func(t *testing.T) {
 		// Ubuntu has no /etc/motd.
-		vm.MustRun(t, "mkdir -p /var/lib/winch/bin && touch -d '31 days ago' /var/lib/winch/bin/old && echo stock > /etc/motd")
+		vm.MustRun(t, "mkdir -p /var/lib/winch/bin && touch /var/lib/winch/bin/old && echo stock > /etc/motd")
 		r := lab.Winch(t, dir, "plan", "site")
 		if r.Code != 0 || !strings.Contains(r.Stdout, "~ file /etc/motd") {
 			t.Fatalf("plan: exit %d", r.Code)
@@ -92,11 +92,17 @@ func TestWinch(t *testing.T) {
 		if r := lab.WinchBin(t, other, dir, nil, "plan", "site"); r.Code != 0 || !strings.Contains(r.Stderr, sending) {
 			t.Errorf("plan with the other winch: exit %d, did not send its helper", r.Code)
 		}
-		if r := lab.Winch(t, dir, "plan", "site"); r.Code != 0 || strings.Contains(r.Stderr, sending) {
-			t.Errorf("plan after the other winch: exit %d, sent the helper again", r.Code)
+		if out := vm.MustRun(t, "ls /var/lib/winch/bin"); len(strings.Fields(out)) != 1 {
+			t.Errorf("/var/lib/winch/bin holds %q after a new helper, want one helper", out)
+		}
+		if r := lab.Winch(t, dir, "plan", "site"); r.Code != 0 || !strings.Contains(r.Stderr, sending) {
+			t.Errorf("plan after the other winch: exit %d, did not send its helper once more", r.Code)
 		}
 		if r := lab.WinchBin(t, other, dir, nil, "plan", "site"); r.Code != 0 || strings.Contains(r.Stderr, sending) {
 			t.Errorf("second plan with the other winch: exit %d, sent the helper again", r.Code)
+		}
+		if r := lab.Winch(t, dir, "plan", "site"); r.Code != 0 || strings.Contains(r.Stderr, sending) {
+			t.Errorf("third plan: exit %d, sent the helper again", r.Code)
 		}
 		if out := vm.MustRun(t, "ls /var/lib/winch/bin"); len(strings.Fields(out)) != 2 {
 			t.Errorf("/var/lib/winch/bin holds %q, want two helpers", out)

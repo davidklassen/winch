@@ -268,7 +268,7 @@ func takeLock(ctx context.Context, h protocol.Hello, dir, self string) (_ *lockF
 	if err := f.Truncate(int64(len(data))); err != nil {
 		return nil, fmt.Errorf("write lock: %w", err)
 	}
-	if err := deleteOld(filepath.Join(dir, "bin"), self); err != nil {
+	if err := deleteOld(dir, self); err != nil {
 		return nil, err
 	}
 	if err := os.RemoveAll(filepath.Join(dir, module.FetchedDir)); err != nil {
@@ -375,9 +375,11 @@ func checkTree(dir string, owner uint32) error {
 	})
 }
 
-// deleteOld keeps the helpers of other winch versions in use, and their
-// uploads in progress. An upload renames its file when it ends.
-func deleteOld(bin, self string) error {
+// deleteOld deletes every other helper when this helper is new on the host,
+// else only the files that no session used for 7 days: two winch versions in
+// use keep their helpers.
+func deleteOld(dir, self string) error {
+	bin := filepath.Join(dir, "bin")
 	entries, err := os.ReadDir(bin)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -385,10 +387,17 @@ func deleteOld(bin, self string) error {
 	if err != nil {
 		return err
 	}
+	name := filepath.Base(self)
+	record := records{dir: dir, project: "helpers", what: "helpers"}
+	started, err := record.read()
+	if err != nil {
+		return err
+	}
+	known := slices.Contains(started, name)
 	now := time.Now()
 	for _, e := range entries {
 		p := filepath.Join(bin, e.Name())
-		if e.Name() == filepath.Base(self) {
+		if e.Name() == name {
 			if err := os.Chtimes(p, now, now); err != nil {
 				return fmt.Errorf("touch helper: %w", err)
 			}
@@ -401,14 +410,19 @@ func deleteOld(bin, self string) error {
 		if err != nil {
 			return err
 		}
-		if now.Sub(info.ModTime()) <= 30*24*time.Hour {
+		// The start script names an upload in progress <hash>.<pid>.
+		upload := strings.Contains(e.Name(), ".")
+		if (known || upload) && now.Sub(info.ModTime()) <= 7*24*time.Hour {
 			continue
 		}
 		if err := os.Remove(p); err != nil {
 			return fmt.Errorf("delete old helper: %w", err)
 		}
 	}
-	return nil
+	if known {
+		return nil
+	}
+	return record.write(append(started, name))
 }
 
 // sayer sends the lines of a step as responses before the answer to request
