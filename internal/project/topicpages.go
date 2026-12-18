@@ -782,8 +782,9 @@ winch apply site --batch
 		doc.Paragraph(`Nothing comes from the login session, such as the TMPDIR that libpam-tmpdir sets.`),
 		doc.Paragraph(`The commands of cmd, unless, validate, then, health, and the certbot hooks run through sh -e, with stdin from /dev/null. A command of several lines stops at its first failed line.`),
 		doc.Paragraph(`A cmd with dir runs in that directory, and so does its unless. A cmd with user runs as that user, and so does its unless, with the home of that user as HOME, and its name as USER and LOGNAME. It starts no login session: PAM does not run, so the login umask and limits of the user do not apply.`),
-		doc.Paragraph(`winch exec runs its command through sh -c. When its pattern gives one host, the output passes while the command runs, with no host name: stdout to stdout, and stderr to stderr. With several hosts, each host shows one block. When stdin is not a terminal, the command on each host reads it; else the command reads /dev/null.`),
-		doc.Code(`winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
+		doc.Paragraph(`winch exec joins the words after -- with spaces and runs them through sh -c, as ssh does. Quote a command with ; or && to keep it whole. When its pattern gives one host, the output passes while the command runs, with no host name: stdout to stdout, and stderr to stderr. With several hosts, each host shows one block. When stdin is not a terminal, the command on each host reads it; else the command reads /dev/null.`),
+		doc.Code(`winch exec web1 -- 'systemctl status nginx; journalctl -n 5'
+winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
 winch exec db1 -- psql < fix.sql
 winch exec db1 -- pg_dump app | gzip > app.sql.gz
 `),

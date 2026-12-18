@@ -69,6 +69,15 @@ func TestDocServiceDaemonReload(t *testing.T) {
 	}
 }
 
+// spec: Modules/service and unit
+func TestDocServiceNotifyReady(t *testing.T) {
+	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "service")
+	want := "A start or restart of a unit of type notify, notify-reload, dbus, or oneshot waits until the unit reports that it is ready, as systemctl start does."
+	if out := strings.Join(strings.Fields(r.out), " "); !strings.Contains(out, want) {
+		t.Errorf("winch doc service lacks %q:\n%s", want, r.out)
+	}
+}
+
 // spec: Modules/user and group
 func TestDocUserSystem(t *testing.T) {
 	tests := []struct{ arg, want string }{
@@ -174,6 +183,17 @@ func TestDocFailedCommandOutput(t *testing.T) {
 	want := "The error of a failed command shows its output, up to the last 64 KiB."
 	if out := strings.Join(strings.Fields(r.out), " "); !strings.Contains(out, want) {
 		t.Errorf("winch doc remote lacks %q:\n%s", want, r.out)
+	}
+}
+
+// spec: CLI (winch exec)
+func TestDocExecJoinsWords(t *testing.T) {
+	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "remote")
+	out := strings.Join(strings.Fields(r.out), " ")
+	for _, want := range []string{"winch exec joins the words after -- with spaces and runs them through sh -c", "winch exec web1 -- 'systemctl status nginx; journalctl -n 5'"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("winch doc remote lacks %q:\n%s", want, r.out)
+		}
 	}
 }
 
