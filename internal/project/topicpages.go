@@ -304,6 +304,26 @@ handlers:
 
 # A new app binary restarts app after the last step of the recipe.
 `),
+		doc.Heading("A command in a handler"),
+		doc.Paragraph(`A cmd step without creates or unless checks as unknown in every plan. Put a command such as docker compose up in a handler. It then runs only after a step that notifies it changes something.`),
+		doc.Code(`# recipes/blog/recipe.yaml
+steps:
+  - file:
+      path: /srv/blog/compose.yaml
+      content: |
+        services:
+          blog:
+            image: ghcr.io/example/blog:1.4.2
+            ports: ["127.0.0.1:8080:8080"]
+    notify: up
+handlers:
+  up:
+    - cmd:
+        command: docker compose up --detach
+        dir: /srv/blog
+
+# After the first apply, the plan is empty until compose.yaml changes.
+`),
 		doc.Heading("When a handler runs"),
 		doc.List(
 			`A handler runs at most once per recipe run on a host. A handler of a stage runs at most once per stage run.`,

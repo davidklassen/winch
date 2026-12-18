@@ -132,6 +132,28 @@ func TestDocCmdUnless(t *testing.T) {
 	}
 }
 
+// spec: Modules/cmd
+func TestDocCommandAfterChange(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"doc", "handlers"}, "Put a command such as docker compose up in a handler. It then runs only after a step that notifies it changes something."},
+		{[]string{"doc", "handlers"}, "command: docker compose up --detach"},
+		{[]string{"doc", "cmd"}, "A command in a handler runs only after a change. Run winch doc handlers."},
+		{[]string{"doc", "cmd.unless"}, "Every other exit status runs the step, also 126 or 127, when sh cannot find or run the check command."},
+		{[]string{"validate", "--help"}, "The plan finds what depends on the host, such as two steps of one host that manage the same path with different arguments."},
+	}
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			r := winch(t, t.TempDir(), fakehost.New(), false, "", tt.args...)
+			if out := strings.Join(strings.Fields(r.out), " "); !strings.Contains(out, tt.want) {
+				t.Errorf("winch %s lacks %q:\n%s", strings.Join(tt.args, " "), tt.want, r.out)
+			}
+		})
+	}
+}
+
 // spec: Templates and expressions
 func TestDocTemplateLoops(t *testing.T) {
 	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "templates")
