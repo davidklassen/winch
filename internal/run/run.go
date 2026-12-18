@@ -156,7 +156,8 @@ type Plan struct {
 	// parts are the secret parts of the evaluated steps of each host.
 	parts map[string][]string
 	hash  string
-	// sums are the SHA-256 of the project files, and set the --set flags.
+	// sums are the SHA-256 of the project files, also of each file with a
+	// dynamic name that a step of the plan names, and set the --set flags.
 	sums map[string]string
 	set  []string
 	opts Options
@@ -450,7 +451,7 @@ func (p *Plan) rollsBack(host string) bool {
 // evaluation. A host that fails stops there.
 func MakePlan(ctx context.Context, p *project.Project, connect Connect, opts Options) *Plan {
 	plan := &Plan{Project: p.Name, pipeline: p.Pipeline.Name, Failed: map[string]error{}, Pending: map[string]protocol.Pending{}, Destinations: map[string]protocol.Destination{}, opts: opts,
-		sums: p.Sums(), set: p.SetFlags()}
+		sums: maps.Clone(p.Sums()), set: p.SetFlags()}
 	runs := map[string]*hostRun{}
 	open := func(h project.Host) (Conn, error) {
 		hr := runs[h.Name]
@@ -599,6 +600,21 @@ func MakePlan(ctx context.Context, p *project.Project, connect Connect, opts Opt
 	plan.suppressMissingUnitFiles()
 	plan.sshdStores()
 	plan.Warnings = append(plan.sshdWarnings(), plan.publicWarnings()...)
+	for _, h := range plan.Hosts {
+		hr := runs[h.Name]
+		if hr == nil || hr.env == nil {
+			continue
+		}
+		sums, warnings := hr.env.PlanFiles()
+		maps.Copy(plan.sums, sums)
+		for _, w := range warnings {
+			w = &yamlx.Error{Pos: w.Pos, Msg: hr.hide(w.Msg)}
+			w.Pos.File = hr.hide(w.Pos.File)
+			if !slices.ContainsFunc(plan.Warnings, func(o *yamlx.Error) bool { return *o == *w }) {
+				plan.Warnings = append(plan.Warnings, w)
+			}
+		}
+	}
 	plan.hash = sumBytes(plan.HashInput())[:16]
 	return plan
 }

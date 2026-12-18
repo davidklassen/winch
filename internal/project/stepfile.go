@@ -1,18 +1,17 @@
 package project
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
 	"time"
-
-	tpl "github.com/davidklassen/expr-template"
 
 	"github.com/davidklassen/winch/internal/module"
 	"github.com/davidklassen/winch/internal/yamlx"
@@ -25,24 +24,42 @@ var fileArgs = map[string][]string{
 	"unit": {"source"},
 }
 
-// stepFile is a file that a step names or can name, read at load.
+// stepFile is a file that a step names.
 type stepFile struct {
 	data       []byte
 	executable bool
-	// asTemplate is true when a template argument can name the file. Then
-	// tmpl is its template, or err says why it does not parse. reported is
-	// true when the load returned err.
+	// asTemplate is true when a template argument names the file. Then tmpl
+	// is its template, or err says why it does not parse. reported is true
+	// when the load returned err.
 	asTemplate bool
 	tmpl       *template
 	err        error
 	reported   bool
 }
 
-// stepFiles are the files that the steps name or can name, by path: from the
-// project directory, or absolute. Nothing adds a file after load.
+// stepFiles are the files with a static name, by path: from the project
+// directory, or absolute. Nothing adds a file after load.
 type stepFiles struct {
 	dir    string
 	byPath map[string]*stepFile
+}
+
+// planFiles are the files with a dynamic name that the steps of one host
+// name, by path, and the warnings about them.
+type planFiles struct {
+	byPath   map[string]*stepFile
+	warnings []*yamlx.Error
+}
+
+// PlanFiles returns the SHA-256 of each file with a dynamic name that the
+// steps of the host named, by path, and the warnings about these files.
+func (e *Env) PlanFiles() (map[string]string, []*yamlx.Error) {
+	sums := map[string]string{}
+	for path, f := range e.files.byPath {
+		sum := sha256.Sum256(f.data)
+		sums[path] = hex.EncodeToString(sum[:])
+	}
+	return sums, e.files.warnings
 }
 
 // stepPath returns the path of name, which a step in the file from names:
@@ -70,7 +87,7 @@ func readRegular(path string) ([]byte, bool, error) {
 }
 
 // read reads the file at path once. It returns nil for a file that it cannot
-// read; get reports the cause.
+// read; file reports the cause.
 func (s *stepFiles) read(path string) *stepFile {
 	if f, ok := s.byPath[path]; ok {
 		return f
@@ -84,30 +101,53 @@ func (s *stepFiles) read(path string) *stepFile {
 	return f
 }
 
-// file returns the file name that the step names, as read at load. A step
-// gets only a file that its own arguments can name.
-func (st *Step) file(name string, asTemplate bool) (*stepFile, error) {
+// file returns the file name that the argument arg of the step names. A file
+// with a static name comes from the load. The plan reads a file with a
+// dynamic name once for the host of e, and dynamic is true. e is nil at load,
+// where only a file that the load could not read comes here.
+func (st *Step) file(e *Env, arg, name string) (f *stepFile, dynamic bool, err error) {
 	s, from := st.files, st.Pos.File
 	path := stepPath(from, name)
 	if st.named[path] {
-		return s.byPath[path], nil
+		return s.byPath[path], false, nil
 	}
-	_, _, err := readRegular(projectPath(s.dir, path))
-	switch {
-	case err == nil:
-		return nil, fmt.Errorf("winch did not read %s at load; a computed name gives only files below the directory that its text starts with, such as files/ for !tpl 'files/{{ item }}'", path)
-	case errors.Is(err, fs.ErrNotExist) && !filepath.IsAbs(name):
-		// Before a path started at the directory of its file, winch added
-		// this directory.
-		moved := filepath.Join("files", name)
-		if asTemplate {
-			moved = filepath.Join("templates", name)
+	if e != nil {
+		f = e.files.byPath[path]
+	}
+	if f == nil {
+		f = &stepFile{}
+		f.data, f.executable, err = readRegular(projectPath(s.dir, path))
+		if errors.Is(err, fs.ErrNotExist) && !filepath.IsAbs(name) {
+			// Before a path started at the directory of its file, winch
+			// added this directory.
+			moved := filepath.Join("files", name)
+			if arg == "template" {
+				moved = filepath.Join("templates", name)
+			}
+			if _, _, movedErr := readRegular(projectPath(s.dir, stepPath(from, moved))); movedErr == nil {
+				return nil, false, fmt.Errorf("%s does not exist; write %s, a path from the directory of %s", path, moved, from)
+			}
 		}
-		if _, _, err := readRegular(projectPath(s.dir, stepPath(from, moved))); err == nil {
-			return nil, fmt.Errorf("%s does not exist; write %s, a path from the directory of %s", path, moved, from)
+		if err != nil {
+			return nil, false, readError(path, err)
+		}
+		if e != nil {
+			e.files.byPath[path] = f
+			// The load scanned a file that also has a static name.
+			if s.byPath[path] == nil {
+				kind := "source"
+				if arg == "template" {
+					kind = "template"
+				}
+				e.files.warnings = append(e.files.warnings, scanFile(path, kind, f.data)...)
+			}
 		}
 	}
-	return nil, readError(path, err)
+	if arg == "template" && !f.asTemplate {
+		f.asTemplate = true
+		f.tmpl, f.err = parseTemplate(path, f.data, scope{reads: new([]varRead), reach: new(reach)})
+	}
+	return f, e != nil, nil
 }
 
 func readError(file string, err error) error {
@@ -123,92 +163,66 @@ func readError(file string, err error) error {
 	return fmt.Errorf("read %s: %w", file, err)
 }
 
-// named returns the paths of the files that the argument value v of st can
-// name. exact is true when v or a literal loop names each one. Any other
-// computed name can name the files that fit its text, below the directory that
-// the text before the first {{ names. Every name fits an !expr.
-func (l *loader) named(st Step, v *yamlx.Node) (paths []string, exact bool) {
-	from := st.Pos.File
+// staticNames returns the names of the argument value v of st when the name
+// is static: a literal, or a computed name with a literal loop that reads
+// only item.
+func staticNames(st *Step, v *yamlx.Node) ([]string, bool) {
 	if v.Tag == "" {
 		if name, _ := v.Value.(string); name != "" {
-			paths = []string{stepPath(from, name)}
+			return []string{name}, true
 		}
-		return paths, true
+		return nil, true
 	}
-	if st.args == nil || st.args.computed[v] == nil {
+	if st.args == nil || st.args.computed[v] == nil || st.loop == nil {
 		return nil, false
 	}
-	c := st.args.computed[v]
-	if st.loop != nil && !c.data {
-		if names, ok := loopNames(st.loop, c); ok {
-			for _, name := range names {
-				paths = append(paths, stepPath(from, name))
-			}
-			return paths, true
-		}
+	if c := st.args.computed[v]; !c.data {
+		return loopNames(st.loop, c)
 	}
-	var prefix string
-	fits := regexp.MustCompile("")
-	if c.tmpl != nil {
-		fits = c.tmpl.namePattern()
-		if nodes := c.tmpl.t.Nodes(); len(nodes) > 0 {
-			if text, ok := nodes[0].(*tpl.TextNode); ok {
-				prefix = text.Text[:strings.LastIndex(text.Text, "/")+1]
-			}
-		}
-	}
-	dir := stepPath(from, prefix)
-	// WalkDir does not follow a link at its root.
-	root, err := filepath.EvalSymlinks(projectPath(l.dir, dir))
-	if err != nil {
-		return nil, false
-	}
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil && d != nil && d.IsDir():
-			return fs.SkipDir
-		case err != nil || d.IsDir():
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err == nil && fits.MatchString(prefix+rel) {
-			paths = append(paths, filepath.Join(dir, rel))
-		}
-		return nil
-	})
-	return paths, false
+	return nil, false
 }
 
-// readFiles reads the files that the arguments n of st can name, and parses
-// those of template. A file that does not parse is a load error when the
-// step names it exactly. For any other file, the step fails at plan when it
-// names the file: such a file can be no template at all.
+// readFiles reads the files with a static name that the arguments n of st
+// name, and parses those of template.
 func (l *loader) readFiles(st *Step, n *yamlx.Node) error {
 	st.named = map[string]bool{}
 	var errs []error
-	noMode := st.Module == "file" && !slices.ContainsFunc(n.Pairs, func(p yamlx.Pair) bool { return p.Key == "mode" })
+	noMode := st.Module == "file" && find(n, []string{"mode"}) == nil
 	for _, p := range n.Pairs {
 		if !slices.Contains(fileArgs[st.Module], p.Key) {
 			continue
 		}
-		paths, exact := l.named(*st, p.Value)
-		for _, path := range paths {
+		names, static := staticNames(st, p.Value)
+		if !static && p.Key == "template" {
+			// The load does not know what a template with a dynamic name
+			// reads.
+			l.dynamicTemplate = true
+			l.reach.all = true
+		}
+		for _, name := range names {
+			path := stepPath(st.Pos.File, name)
 			f := l.stepFiles.read(path)
 			if f == nil {
+				// fileData reports a literal name.
+				if p.Value.Tag != "" {
+					if _, _, err := st.file(nil, p.Key, name); err != nil {
+						errs = append(errs, yamlx.Errorf(p.Value.Pos, "%s: %v", p.Key, err))
+					}
+				}
 				continue
 			}
 			st.named[path] = true
 			switch p.Key {
 			case "source":
-				if exact && noMode && f.executable {
-					l.warnings = append(l.warnings, yamlx.Errorf(p.Value.Pos, `source: %s is executable, but the step has no mode, so the host file gets 0644; set mode: "0755"`, path))
+				if noMode && f.executable {
+					l.warnings = append(l.warnings, yamlx.Errorf(p.Value.Pos, executableSource, path))
 				}
 			case "template":
 				if !f.asTemplate {
 					f.asTemplate = true
 					f.tmpl, f.err = parseTemplate(path, f.data, scope{reads: &l.reads, reach: &l.reach})
 				}
-				if f.err != nil && exact && !f.reported {
+				if f.err != nil && !f.reported {
 					f.reported = true
 					errs = append(errs, f.err)
 				}
@@ -221,10 +235,14 @@ func (l *loader) readFiles(st *Step, n *yamlx.Node) error {
 	return errors.Join(errs...)
 }
 
+const executableSource = `source: %s is executable, but the step has no mode, so the host file gets 0644; set mode: "0755"`
+
 // fileData sets the data of a file, unit, or repo step from its arguments m,
-// and the template of a file step. It returns the warnings of a repo key.
-// atLoad is false at plan.
-func (st *Step) fileData(m module.Module, atLoad bool) ([]*yamlx.Error, error) {
+// and the template of a file step. It returns the warnings of a repo key with
+// a static name. e is the data of the host at plan, and nil at load. For a
+// file with a dynamic name, it makes the checks of the load, and adds the
+// warnings to e.
+func (st *Step) fileData(e *Env, m module.Module) ([]*yamlx.Error, error) {
 	switch a := m.(type) {
 	case *module.File:
 		st.tmpl = nil
@@ -232,31 +250,39 @@ func (st *Step) fileData(m module.Module, atLoad bool) ([]*yamlx.Error, error) {
 		case a.Content != nil:
 			a.Data = []byte(*a.Content)
 		case a.Source != "":
-			f, err := st.file(a.Source, false)
+			f, dynamic, err := st.file(e, "source", a.Source)
 			if err != nil {
 				return nil, yamlx.Errorf(a.SourcePos, "source: %v", err)
 			}
 			a.Data = f.data
+			if dynamic && f.executable && find(st.args.node, []string{"mode"}) == nil {
+				e.files.warnings = append(e.files.warnings, yamlx.Errorf(a.SourcePos, executableSource, stepPath(st.Pos.File, a.Source)))
+			}
 		case a.Template != "":
-			f, err := st.file(a.Template, true)
+			f, dynamic, err := st.file(e, "template", a.Template)
 			if err != nil {
 				return nil, yamlx.Errorf(a.TemplatePos, "template: %v", err)
 			}
 			// The load returns the error of a template once, in readFiles.
-			if f.err != nil && !atLoad {
+			if f.err != nil && e != nil {
 				return nil, f.err
 			}
 			if f.tmpl != nil && f.tmpl.item && st.loop == nil {
 				return nil, yamlx.Errorf(a.TemplatePos, "template: %s reads item; %s", stepPath(st.Pos.File, a.Template), itemOutsideLoop)
 			}
 			st.tmpl = f.tmpl
+			if dynamic {
+				if err := st.dynamicTemplate(e, a, f.tmpl); err != nil {
+					return nil, err
+				}
+			}
 		}
 	case *module.Unit:
 		switch {
 		case a.Content != nil:
 			a.Data = []byte(*a.Content)
 		case a.Source != "":
-			f, err := st.file(a.Source, false)
+			f, _, err := st.file(e, "source", a.Source)
 			if err != nil {
 				return nil, yamlx.Errorf(a.SourcePos, "source: %v", err)
 			}
@@ -265,6 +291,7 @@ func (st *Step) fileData(m module.Module, atLoad bool) ([]*yamlx.Error, error) {
 	case *module.Repo:
 		var warnings []string
 		var err error
+		var dynamic bool
 		pos, prefix := a.KeyPos, "key: "
 		switch {
 		case a.KeyContent != nil:
@@ -272,7 +299,7 @@ func (st *Step) fileData(m module.Module, atLoad bool) ([]*yamlx.Error, error) {
 			warnings, err = a.SetKey("key_content", []byte(*a.KeyContent), time.Now())
 		case a.Key != "":
 			var f *stepFile
-			if f, err = st.file(a.Key, false); err == nil {
+			if f, dynamic, err = st.file(e, "key", a.Key); err == nil {
 				warnings, err = a.SetKey(stepPath(st.Pos.File, a.Key), f.data, time.Now())
 			}
 		}
@@ -283,13 +310,46 @@ func (st *Step) fileData(m module.Module, atLoad bool) ([]*yamlx.Error, error) {
 		for _, w := range warnings {
 			out = append(out, yamlx.Errorf(pos, "%s%s", prefix, w))
 		}
+		if dynamic {
+			e.files.warnings = append(e.files.warnings, out...)
+			return nil, nil
+		}
 		return out, nil
 	}
 	return nil, nil
 }
 
-// stepTemplates returns the templates that steps can name, in the order of
-// their files.
+// dynamicTemplate makes the checks of the load for t, the template with a
+// dynamic name of the file step st with the arguments a, on the host of e:
+// the match() patterns, a value for each variable that t reads, and the
+// warning for a secret in a file that others can read. It evaluates the
+// defaults that t reads.
+func (st *Step) dynamicTemplate(e *Env, a *module.File, t *template) error {
+	p := e.others.p
+	if err := errors.Join(matchErrors(p.Inventory, t.matches)...); err != nil {
+		return err
+	}
+	if err := p.evalDefaults(e, t.reads, a.TemplatePos); err != nil {
+		return err
+	}
+	if e.parent != nil {
+		if err := p.evalDefaults(e.parent, p.unchanged(e, e.step), a.TemplatePos); err != nil {
+			return err
+		}
+	}
+	// The load warned when the loop of the step reads a secret.
+	if st.open != nil && slices.ContainsFunc(st.open.reads, p.secretRead) {
+		return nil
+	}
+	values := slices.Concat(t.values, t.peerReads)
+	if open := openContent(*st, a, st.args.node, values); open != nil && slices.ContainsFunc(values, p.secretRead) {
+		e.files.warnings = append(e.files.warnings, yamlx.Errorf(open.pos, "%s", secretOpen))
+	}
+	return nil
+}
+
+// stepTemplates returns the templates with a static name that steps name, in
+// the order of their files.
 func stepTemplates(steps []Step) []*template {
 	var out []*template
 	for _, st := range steps {

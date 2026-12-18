@@ -732,42 +732,51 @@ func scanProject(dir, project string, named *stepFiles, plain func([]byte)) ([]*
 		plain(data)
 		sum := sha256.Sum256(data)
 		sums[file] = hex.EncodeToString(sum[:])
-		found := secret.Scan(data)
-		if len(found) == 0 {
-			continue
-		}
-		var vars map[int]bool
-		fix := "put it in a variable with !secret, and read the variable here"
-		switch kinds[file] {
-		case "template":
-			fix = "put it in a variable with !secret, and read it with .vars"
-		case "source":
-			fix = "put it in a variable with !secret, and use template in place of source to read it with .vars"
-		case "inventory":
-			fix = "move it into vars with !secret"
-			fallthrough
-		case "project", "recipe":
-			if n, err := yamlx.Parse(file, data); err == nil {
-				vars = varLines(n, kinds[file], strings.SplitAfter(string(data), "\n"))
-			}
-		}
-		line, last, prev := 1, -1, 0
-		for _, f := range found {
-			line += bytes.Count(data[prev:f.Offset], []byte("\n"))
-			if i := bytes.LastIndexByte(data[prev:f.Offset], '\n'); i >= 0 {
-				last = prev + i
-			}
-			prev = f.Offset
-			col := f.Offset - last
-			at := fix
-			if vars[line] {
-				at = "use !secret"
-			}
-			out = append(out, yamlx.Errorf(yamlx.Pos{File: file, Line: line, Col: col}, "this looks like %s; %s", f.What, at))
-		}
+		out = append(out, scanFile(file, kinds[file], data)...)
 	}
 	slices.SortStableFunc(out, func(a, b *yamlx.Error) int { return strings.Compare(a.Pos.File, b.Pos.File) })
 	return out, sums, nil
+}
+
+// scanFile returns a warning for each private key or token in data, the
+// content of the file file of kind "project", "inventory", "recipe",
+// "template", or "source".
+func scanFile(file, kind string, data []byte) []*yamlx.Error {
+	found := secret.Scan(data)
+	if len(found) == 0 {
+		return nil
+	}
+	var vars map[int]bool
+	fix := "put it in a variable with !secret, and read the variable here"
+	switch kind {
+	case "template":
+		fix = "put it in a variable with !secret, and read it with .vars"
+	case "source":
+		fix = "put it in a variable with !secret, and use template in place of source to read it with .vars"
+	case "inventory":
+		fix = "move it into vars with !secret"
+		fallthrough
+	case "project", "recipe":
+		if n, err := yamlx.Parse(file, data); err == nil {
+			vars = varLines(n, kind, strings.SplitAfter(string(data), "\n"))
+		}
+	}
+	var out []*yamlx.Error
+	line, last, prev := 1, -1, 0
+	for _, f := range found {
+		line += bytes.Count(data[prev:f.Offset], []byte("\n"))
+		if i := bytes.LastIndexByte(data[prev:f.Offset], '\n'); i >= 0 {
+			last = prev + i
+		}
+		prev = f.Offset
+		col := f.Offset - last
+		at := fix
+		if vars[line] {
+			at = "use !secret"
+		}
+		out = append(out, yamlx.Errorf(yamlx.Pos{File: file, Line: line, Col: col}, "this looks like %s; %s", f.What, at))
+	}
+	return out
 }
 
 // varLines returns the lines of the variable values in n, the tree of lines,
@@ -993,7 +1002,7 @@ func SecretAt(dir, at string) (*SecretEdit, error) {
 	if inRecipe && !strings.HasPrefix(name, prefix[1]+"_") {
 		return nil, fmt.Errorf("cannot write %s: a variable of recipe %s starts with %s_", at, prefix[1], prefix[1])
 	}
-	if read := l.readNames(); !read[name] {
+	if read := l.readNames(); !read[name] && !l.dynamicTemplate {
 		hint := yamlx.Suggest(name, slices.Sorted(maps.Keys(read)))
 		if hint == "" && lErr == nil && plErr == nil {
 			hint = "; write the step that reads it, or give it a default first"

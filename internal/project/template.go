@@ -327,20 +327,6 @@ func printValue(v any) (string, error) {
 	return toJSON(v)
 }
 
-// namePattern returns a pattern for the values of the template: each action
-// can give any text.
-func (t *template) namePattern() *regexp.Regexp {
-	var b strings.Builder
-	for _, n := range t.t.Nodes() {
-		if txt, ok := n.(*tpl.TextNode); ok {
-			b.WriteString(regexp.QuoteMeta(txt.Text))
-		} else {
-			b.WriteString(".*")
-		}
-	}
-	return regexp.MustCompile("^" + b.String() + "$")
-}
-
 func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

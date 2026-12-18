@@ -209,6 +209,28 @@ func TestDocSecretsKeyKinds(t *testing.T) {
 	}
 }
 
+// spec: Recipes (static and dynamic names)
+func TestDocDynamicNames(t *testing.T) {
+	for topic, wants := range map[string][]string{
+		"recipe": {
+			"A name is static when it is a literal, or a computed name with a literal loop that reads only item.",
+			"winch reads a dynamic file at plan, when the step names it.",
+			"The load does not report a variable that is set and that nothing reads.",
+			"The plan reads the facts of every host of the inventory.",
+		},
+		"secrets":   {"For a file with a dynamic name, the warning comes at plan."},
+		"templates": {"winch checks a template file with a dynamic name at plan: run winch doc recipe."},
+	} {
+		r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", topic)
+		out := strings.Join(strings.Fields(r.out), " ")
+		for _, want := range wants {
+			if !strings.Contains(out, want) {
+				t.Errorf("winch doc %s lacks %q:\n%s", topic, want, r.out)
+			}
+		}
+	}
+}
+
 // spec: Running a pipeline/Failures
 func TestDocPipelineFailures(t *testing.T) {
 	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "pipeline")

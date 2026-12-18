@@ -614,3 +614,17 @@ func TestSecretAtLinkedProjectFile(t *testing.T) {
 		t.Errorf("target:\n%s", data)
 	}
 }
+
+// spec: Recipes (static and dynamic names); Variables/Secrets (winch secret generate)
+func TestSecretAtWithDynamicTemplate(t *testing.T) {
+	k := newKey(t)
+	dir := writeProject(t, map[string]string{
+		"winch.yaml":                    "name: acme\nrecipients:\n  - " + k.id.Recipient().String() + "\n",
+		"inventories/test.yaml":         "hosts:\n  web1: {}\ngroups:\n  all:\n    vars:\n      other: x\n",
+		"pipelines/site.yaml":           "stages:\n  - name: a\n    hosts: all\n    steps:\n      - file:\n          path: /a\n          template: !tpl 'templates/{{ host.name }}.tmpl'\n          mode: \"0600\"\n",
+		"pipelines/templates/web1.tmpl": "{{ vars.token }}{{ vars.other }}\n",
+	})
+	if _, err := writeSecret(dir, "inventories.test.groups.all.vars.token"); err != nil {
+		t.Errorf("a variable that only a template with a dynamic name can read: %v", err)
+	}
+}

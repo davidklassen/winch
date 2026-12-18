@@ -599,14 +599,14 @@ func TestLoadSecretFileModeWarning(t *testing.T) {
 		{"computed template name in a literal loop", "template: !tpl \"templates/{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, ""},
 		{"computed template name by expr in a literal loop", "template: !expr '\"templates/\" + item + \".conf.tmpl\"'\n    loop: [http, https]", loopTemplates, ""},
 		{"computed template name in a literal loop selects a secret", "template: !tpl \"templates/{{ item }}.conf.tmpl\"\n    loop: [http, secret]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads a variable", "template: !tpl \"templates/{{ vars.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads a fact", "template: !tpl \"templates/{{ facts.os.id }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads a variable in a branch", "template: !tpl \"templates/{{ if item == \\\"none\\\" }}{{ vars.short }}{{ end }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name in a loop with a computed element", "template: !tpl \"templates/{{ item }}.conf.tmpl\"\n    loop: [http, !expr '\"secret\"']", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name reads a variable", "template: !tpl \"templates/{{ vars.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, ""},
+		{"computed template name reads a fact", "template: !tpl \"templates/{{ facts.os.id }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, ""},
+		{"computed template name reads a variable in a branch", "template: !tpl \"templates/{{ if item == \\\"none\\\" }}{{ vars.short }}{{ end }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, ""},
+		{"computed template name in a loop with a computed element", "template: !tpl \"templates/{{ item }}.conf.tmpl\"\n    loop: [http, !expr '\"secret\"']", loopTemplates, ""},
 		{"computed template name in a computed loop", "template: !tpl \"templates/zones/{{ item.name }}.zone\"\n    loop: !expr vars.zones", with(loopTemplates, map[string]string{"recipes/r/templates/zones/a.zone": "x\n"}), ""},
-		{"computed template name in a computed loop matches a secret", "template: !tpl \"templates/{{ item.name }}.conf.tmpl\"\n    loop: !expr vars.zones", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name by expr in a computed loop", "template: !expr '\"templates/zones/\" + item.name + \".zone\"'\n    loop: !expr vars.zones", with(loopTemplates, map[string]string{"recipes/r/templates/zones/a.zone": "x\n"}), "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads the host", "template: !tpl \"templates/{{ host.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name in a computed loop matches a secret", "template: !tpl \"templates/{{ item.name }}.conf.tmpl\"\n    loop: !expr vars.zones", loopTemplates, ""},
+		{"computed template name by expr in a computed loop", "template: !expr '\"templates/zones/\" + item.name + \".zone\"'\n    loop: !expr vars.zones", with(loopTemplates, map[string]string{"recipes/r/templates/zones/a.zone": "x\n"}), ""},
+		{"computed template name reads the host", "template: !tpl \"templates/{{ host.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, ""},
 		{"handler", "content: x\nhandlers:\n  h:\n    - file:\n        path: /etc/h\n        content: !expr vars.token", nil, "recipes/r/recipe.yaml:7:7: " + msg},
 		{"recipe step value", "", map[string]string{
 			"recipes/r/recipe.yaml": "steps:\n  - file:\n      path: /a\n      content: !expr vars.r_pw\n",
@@ -1599,7 +1599,7 @@ func TestRekeyCannotReadOnce(t *testing.T) {
 // spec: Running a pipeline/Plan ("the content of each project file that the run loads")
 func TestScanProjectLinkedDir(t *testing.T) {
 	dir := writeProject(t, map[string]string{
-		"recipes/app/recipe.yaml":   "steps:\n  - file:\n      path: /a\n      template: !tpl 'templates/{{ host.name }}.tmpl'\n  - file:\n      path: /b\n      source: files/app.txt\n",
+		"recipes/app/recipe.yaml":   "steps:\n  - file:\n      path: /a\n      template: templates/app.tmpl\n  - file:\n      path: /b\n      source: files/app.txt\n",
 		"shared/templates/app.tmpl": "a\n",
 		"shared/files/app.txt":      "b\n",
 	})

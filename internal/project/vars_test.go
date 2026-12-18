@@ -1321,9 +1321,9 @@ func TestStartUsedDefaults(t *testing.T) {
 				"web1": `{"nginx_cert_path":"/etc/letsencrypt/live/example.com/fullchain.pem","nginx_domains":["example.com"],"nginx_tls":true}`,
 				"web2": `{"nginx_tls":false}`,
 			}},
-		{name: "template-computed", steps: tlsStep + "  - file:\n      path: /etc/a\n      template: !tpl 'templates/{{ host.short }}.tmpl'\n", want: map[string]string{
-			"web1": `{"nginx_a":"a","nginx_b":"b","nginx_cert_path":"/etc/letsencrypt/live/example.com/fullchain.pem","nginx_domains":["example.com"],"nginx_tls":true}`,
-			"web2": `{"nginx_a":"a","nginx_b":"b","nginx_tls":false}`,
+		{name: "template with a dynamic name", steps: tlsStep + "  - file:\n      path: /etc/a\n      template: !tpl 'templates/{{ host.short }}.tmpl'\n", want: map[string]string{
+			"web1": `{"nginx_cert_path":"/etc/letsencrypt/live/example.com/fullchain.pem","nginx_domains":["example.com"],"nginx_tls":true}`,
+			"web2": `{"nginx_tls":false}`,
 		}},
 	}
 	for _, tt := range tests {

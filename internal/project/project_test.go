@@ -774,7 +774,7 @@ func TestLoadExecutableSourceWarning(t *testing.T) {
 		{"computed source in a literal loop", "!expr item", "", "[files/backup.sh]", 0o755, want},
 		{"computed source in a literal loop, not executable", "!expr item", "", "[files/backup.sh]", 0o644, ""},
 		{"computed source in a computed loop", "!tpl 'files/{{ item }}'", "", `!expr '["backup.sh"]'`, 0o755, ""},
-		{"computed source names a directory", "!expr item", "", "[files/bin]", 0o644, ""},
+		{"computed source names a directory", "!expr item", "", `!expr '["files/bin"]'`, 0o644, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			step := "  - file:\n      path: /usr/local/bin/backup.sh\n      source: " + tt.source + "\n"
