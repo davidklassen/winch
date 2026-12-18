@@ -123,20 +123,34 @@ func (l *Lab) WinchEnvWarnings(t *testing.T, dir string, env, warnings []string,
 	if bin == "" {
 		t.Fatal("WINCH_BIN is not set; run make test-integration")
 	}
-	return l.winchBin(t, bin, dir, env, warnings, args...)
+	return l.winchBin(t, bin, dir, "", env, warnings, args...)
 }
 
 // WinchBin runs the winch binary bin in dir, with env added to the
 // environment.
 func (l *Lab) WinchBin(t *testing.T, bin, dir string, env []string, args ...string) Result {
 	t.Helper()
-	return l.winchBin(t, bin, dir, env, nil, args...)
+	return l.winchBin(t, bin, dir, "", env, nil, args...)
 }
 
-func (l *Lab) winchBin(t *testing.T, bin, dir string, env, warnings []string, args ...string) Result {
+// WinchStdin runs the winch binary from WINCH_BIN in dir, with stdin as its
+// stdin.
+func (l *Lab) WinchStdin(t *testing.T, dir, stdin string, args ...string) Result {
+	t.Helper()
+	bin := os.Getenv("WINCH_BIN")
+	if bin == "" {
+		t.Fatal("WINCH_BIN is not set; run make test-integration")
+	}
+	return l.winchBin(t, bin, dir, stdin, nil, nil, args...)
+}
+
+func (l *Lab) winchBin(t *testing.T, bin, dir, stdin string, env, warnings []string, args ...string) Result {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), bin, args...)
 	cmd.Dir = dir
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	cmd.Env = append(l.Env(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

@@ -333,6 +333,8 @@ and winch connects to them in parallel. The apply question stays.`,
 			{"show the uptime of every host", "winch exec all -- uptime"},
 			{"show the last 50 log lines of the app container on the web hosts", "winch exec web -- docker logs app --tail 50"},
 			{"check nginx on the web hosts without web3, as JSON", "winch exec 'web & !web3' --json -- systemctl is-active nginx"},
+			{"save a file of web1", "winch exec --raw web1 -- cat /etc/ssl/ca.crt > ca.crt"},
+			{"run an SQL file on db1", "winch exec db1 -- psql < fix.sql"},
 		},
 		usage: []string{"winch exec <pattern> [flags] -- <command ...>"},
 		description: []string{
@@ -341,7 +343,10 @@ shows its output. It makes no plan and asks no question.`,
 			`A host pattern is a group or a host, with "," for union, "&" for
 intersection, and "!" for exclusion.`,
 			`winch joins the words after -- with spaces and runs them through sh -c
-as root, in /, with stdin from /dev/null and with NO_COLOR=1.`,
+as root, in /, with NO_COLOR=1.`,
+			`When the stdin of winch is not a terminal, winch reads it to its end
+and gives it to the command on each host. When it is a terminal, the
+command reads /dev/null.`,
 			`When the project has secrets, exec needs the age key. It decrypts the
 secrets, so that its output hides them.`,
 			`Each host shows one block: the host name, then the output. Hosts with
@@ -350,6 +355,9 @@ non-zero adds "exit status N" to its block. winch exits with code 1
 when the command fails on a host. A control character in the output
 shows as "?".`,
 			"With --json, each host gives one exec event with output and exit_code.",
+			`With --raw, winch prints the output of the command and nothing else:
+no host name, no indent, no exit status, and each control character as
+it is. winch still hides the secrets. The pattern must match one host.`,
 			`The command stops after 600 seconds, or after --timeout. Each host
 then sends SIGTERM to the command, and SIGKILL 10 seconds later.`,
 			`Ctrl-C stops the commands. Each host sends SIGINT to the command, and
@@ -364,6 +372,7 @@ and winch connects to them in parallel.`,
 			batchFlag,
 			{name: "--timeout", value: "<seconds>", def: "600", text: "time limit of the command"},
 			{name: "--json", text: "one exec event per host on stdout"},
+			{name: "--raw", text: "only the output of the command; one host"},
 		},
 		see: []string{"winch doc inventory", "winch doc remote"},
 	},

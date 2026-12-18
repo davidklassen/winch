@@ -664,6 +664,17 @@ func TestExecStopsOnEOF(t *testing.T) {
 }
 
 // spec: CLI (winch exec)
+func TestExecStdin(t *testing.T) {
+	c := start(t, t.TempDir(), "")
+	c.call(t, "hello", hello("r1"))
+	r := c.call(t, "exec", protocol.Exec{Command: "od -An -tx1 | tr -d ' \\n'", Stdin: []byte{0xff, 0, 'a', '\n'}})
+	var res module.ExecResult
+	if err := json.Unmarshal(r.Result, &res); err != nil || r.Error != "" || res.Output != "ff00610a" {
+		t.Errorf("exec = %s, %q, want the bytes ff00610a", r.Result, r.Error)
+	}
+}
+
+// spec: CLI (winch exec)
 func TestExecTimeout(t *testing.T) {
 	c := start(t, t.TempDir(), "")
 	c.call(t, "hello", hello("r1"))

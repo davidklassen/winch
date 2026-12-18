@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -89,6 +90,19 @@ func WriteExec(out, errOut *color.Writer, results []ExecResult) {
 		color.Fprint(out, t)
 	}
 	for _, r := range results {
+		if r.Err != nil {
+			hostError(errOut, r.Host, r.Err.Error())
+		}
+	}
+}
+
+// WriteExecRaw prints the output of each command as it is, and nothing else.
+// Host errors go to errOut.
+func WriteExecRaw(out, errOut *color.Writer, results []ExecResult) {
+	for _, r := range results {
+		if r.Ran {
+			_, _ = io.WriteString(out, r.Output)
+		}
 		if r.Err != nil {
 			hostError(errOut, r.Host, r.Err.Error())
 		}

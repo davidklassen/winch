@@ -51,6 +51,35 @@ func TestExec(t *testing.T) {
 		}
 	})
 
+	t.Run("--raw prints the bytes of the command", func(t *testing.T) {
+		r := lab.Winch(t, dir, "exec", "--raw", "exec-a", "--", `printf 'a\tb\033[1m\r\n\001end'; exit 3`)
+		if r.Code != 1 || r.Stdout != "a\tb\x1b[1m\r\n\x01end" {
+			t.Errorf("exit %d, stdout %q", r.Code, r.Stdout)
+		}
+	})
+
+	t.Run("--raw with two hosts fails", func(t *testing.T) {
+		r := lab.Winch(t, dir, "exec", "--raw", "all", "--", "touch /root/raw")
+		if r.Code != 3 || r.Stdout != "" || !strings.Contains(r.Stderr, `the host pattern "all" matches 2 hosts`) {
+			t.Errorf("exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
+		}
+		vms[0].MustRun(t, "test ! -e /root/raw")
+	})
+
+	t.Run("stdin reaches the command on each host", func(t *testing.T) {
+		r := lab.WinchStdin(t, dir, "one\ntwo\n", "exec", "all", "--", "cat - /root/name")
+		if r.Code != 0 || r.Stdout != "exec-a\n  one\n  two\n  a\n\nexec-b\n  one\n  two\n  b\n\n" {
+			t.Errorf("exit %d, stdout %q", r.Code, r.Stdout)
+		}
+	})
+
+	t.Run("a terminal as stdin gives /dev/null", func(t *testing.T) {
+		r := lab.WinchTerminal(t, dir, []string{"NO_COLOR=1"}, "exec", "exec-a", "--", "cat; echo end")
+		if r.Code != 0 || !strings.Contains(r.Stdout, "exec-a\n  end\n") {
+			t.Errorf("exit %d, output %q", r.Code, r.Stdout)
+		}
+	})
+
 	t.Run("--json gives one exec event per host", func(t *testing.T) {
 		r := lab.Winch(t, dir, "exec", "all", "--json", "--", "cat /root/name; exit 2")
 		var types []string

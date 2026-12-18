@@ -1,16 +1,23 @@
 package cli
 
 import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
+	"time"
 
 	"github.com/davidklassen/winch/internal/fakehost"
 	"github.com/davidklassen/winch/internal/module"
 	"github.com/davidklassen/winch/internal/protocol"
+	"github.com/davidklassen/winch/internal/secret"
 	"github.com/davidklassen/winch/internal/vmtest"
 )
 
@@ -306,6 +313,143 @@ func TestExec(t *testing.T) {
 	}
 }
 
+// spec: CLI (winch exec --raw); CLI/Exit codes
+func TestExecRaw(t *testing.T) {
+	dir := runProject(t)
+	tests := []struct {
+		name    string
+		result  module.ExecResult
+		fail    bool
+		close   bool
+		want    string
+		wantErr string
+		code    int
+	}{
+		{name: "the bytes of the command", result: module.ExecResult{Output: "a\x1b[31mb\tc\r\n\x00 no newline"}, want: "a\x1b[31mb\tc\r\n\x00 no newline"},
+		{name: "no output"},
+		{name: "a non-zero exit", result: module.ExecResult{Output: "x\n", ExitCode: 3}, want: "x\n", code: exitFailed},
+		{name: "a signal", result: module.ExecResult{Output: "x\n", ExitCode: 137, Signal: 9}, want: "x\n", code: exitFailed},
+		{name: "a failed host", fail: true, wantErr: "web1: the session ended without an error message\n", code: exitFailed},
+		{name: "a failed close keeps the output", result: module.ExecResult{Output: "x\n"}, close: true, want: "x\n",
+			wantErr: "web1: the session ended without an error message (ssh: exit status 255)\n", code: exitFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := fakehost.New()
+			h.SetExec("web1", tt.result)
+			if tt.fail {
+				h.FailExec("web1")
+			}
+			if tt.close {
+				h.FailClose("web1")
+			}
+			r := winch(t, dir, h, false, "", "exec", "--raw", "web1", "--", "cat", "/etc/x")
+			if r.code != tt.code || r.out != tt.want || r.err != tt.wantErr {
+				t.Errorf("exit %d, stdout %q, stderr %q, want exit %d, stdout %q, stderr %q", r.code, r.out, r.err, tt.code, tt.want, tt.wantErr)
+			}
+			if !slices.Equal(h.Log["web1"], []string{"exec cat /etc/x"}) || h.Open != 0 {
+				t.Errorf("web1 ran %q, %d sessions stay open", h.Log["web1"], h.Open)
+			}
+		})
+	}
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"two hosts", []string{"exec", "all", "--raw", "--", "uptime"}, `winch exec: --raw prints the output of one host; the host pattern "all" matches 2 hosts` + "\n"},
+		{"--json", []string{"exec", "web1", "--raw", "--json", "--", "uptime"}, `"message":"--raw and --json are both set; use one of the two"`},
+		{"a value", []string{"exec", "web1", "--raw=yes", "--", "uptime"}, "winch exec: --raw takes no value\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := fakehost.New()
+			r := winch(t, dir, h, false, "", tt.args...)
+			if r.code != exitInvalid || !strings.Contains(r.out+r.err, tt.want) || len(h.Connects) != 0 {
+				t.Errorf("exit %d, stdout %q, stderr %q, %d connects, want %q", r.code, r.out, r.err, len(h.Connects), tt.want)
+			}
+		})
+	}
+}
+
+// spec: CLI (winch exec, stdin)
+func TestExecStdin(t *testing.T) {
+	dir := runProject(t)
+	sql := "select 1;\n\xff\x00"
+	tests := []struct {
+		name     string
+		terminal bool
+		stdin    string
+		want     string
+	}{
+		{"piped stdin reaches the command on each host", false, sql, `exec psql (stdin "select 1;\n\xff\x00")`},
+		{"an empty stdin", false, "", "exec psql"},
+		{"a terminal", true, sql, "exec psql"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := fakehost.New()
+			r := winch(t, dir, h, tt.terminal, tt.stdin, "exec", "all", "--", "psql")
+			if r.code != exitOK || r.err != "" {
+				t.Errorf("exit %d, stderr %q", r.code, r.err)
+			}
+			for _, host := range []string{"web1", "web2"} {
+				if !slices.Equal(h.Log[host], []string{tt.want}) {
+					t.Errorf("%s ran %q, want %q", host, h.Log[host], tt.want)
+				}
+			}
+		})
+	}
+}
+
+// execMain runs winch exec all -- psql with in as stdin, and fails the test
+// when winch does not end.
+func execMain(ctx context.Context, t *testing.T, h *fakehost.Hosts, in io.Reader) result {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	done := make(chan int, 1)
+	go func() {
+		done <- Main(ctx, []string{"exec", "all", "--", "psql"}, Env{
+			Dir: runProject(t), In: in, Out: &out, Err: &errOut, Connect: h.ConnectorFor, Filter: secret.NewFilter(), Now: fixedNow,
+		})
+	}()
+	select {
+	case code := <-done:
+		return result{code, out.String(), errOut.String()}
+	case <-time.After(10 * time.Second):
+		t.Fatal("winch exec did not end")
+		return result{}
+	}
+}
+
+// spec: CLI (winch exec, stdin)
+func TestExecStdinInterrupt(t *testing.T) {
+	h := fakehost.New()
+	ctx, cancel := context.WithCancel(context.Background())
+	r := execMain(ctx, t, h, interruptReader{cancel})
+	if r.code != exitFailed || r.out != "" || r.err != "web1: interrupted\nweb2: interrupted\n" || len(h.Connects) != 0 {
+		t.Errorf("exit %d, stdout %q, stderr %q, %d connects", r.code, r.out, r.err, len(h.Connects))
+	}
+}
+
+// spec: CLI (winch exec, stdin)
+func TestExecStdinReadError(t *testing.T) {
+	h := fakehost.New()
+	r := execMain(t.Context(), t, h, io.MultiReader(strings.NewReader("drop table"), iotest.ErrReader(errors.New("input/output error"))))
+	if r.code != exitInvalid || r.err != "winch exec: read stdin: input/output error\n" || len(h.Connects) != 0 {
+		t.Errorf("exit %d, stderr %q, %d connects", r.code, r.err, len(h.Connects))
+	}
+}
+
+// spec: CLI (winch exec, stdin: a terminal as stdin while stderr is not one)
+func TestExecStdinTerminalFile(t *testing.T) {
+	_, terminal := vmtest.OpenPTY(t)
+	h := fakehost.New()
+	r := execMain(t.Context(), t, h, terminal)
+	if r.code != exitOK || !slices.Equal(h.Log["web1"], []string{"exec psql"}) {
+		t.Errorf("exit %d, stderr %q, web1 ran %q", r.code, r.err, h.Log["web1"])
+	}
+}
+
 // spec: CLI/JSON output (exec)
 func TestExecJSON(t *testing.T) {
 	h := fakehost.New()
@@ -435,9 +579,15 @@ func TestExecSecret(t *testing.T) {
 			t.Errorf("json %v: exit %d, stdout %q, stderr %q", json, r.code, r.out, r.err)
 		}
 	}
+	h := fakehost.New()
+	h.SetExec("web1", module.ExecResult{Output: "pw=hunter2\x1b\n"})
+	r := winchWith(t, dir, "", identity, "", h, false, "", "exec", "web1", "--raw", "--", "cat", "/etc/pw")
+	if r.code != exitOK || r.out != "pw=(secret)\x1b\n" {
+		t.Errorf("--raw: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+	}
 	setPassword(t, dir, encrypt(t, dir, "first-line\nsecond-line\n"))
 	// The base64 of the exact value, with its last newline.
-	h := fakehost.New()
+	h = fakehost.New()
 	h.SetExec("web1", module.ExecResult{Output: "key=Zmlyc3QtbGluZQpzZWNvbmQtbGluZQo=\n"})
 	for _, json := range []bool{false, true} {
 		args := []string{"exec", "web1", "--", "base64", "/etc/pw"}
@@ -449,7 +599,7 @@ func TestExecSecret(t *testing.T) {
 			t.Errorf("base64, json %v: exit %d, stdout %q, stderr %q", json, r.code, r.out, r.err)
 		}
 	}
-	r := winch(t, dir, fakehost.New(), false, "", "exec", "web1", "--", "uptime")
+	r = winch(t, dir, fakehost.New(), false, "", "exec", "web1", "--", "uptime")
 	if r.code != exitInvalid || !strings.Contains(r.err, "no age key") {
 		t.Errorf("without an identity: exit %d, stderr %q", r.code, r.err)
 	}

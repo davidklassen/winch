@@ -146,6 +146,19 @@ func TestDocTemplateLoops(t *testing.T) {
 	}
 }
 
+// spec: CLI (winch exec --raw, stdin)
+func TestDocExecRawAndStdin(t *testing.T) {
+	for _, args := range [][]string{{"doc", "remote"}, {"exec", "--help"}} {
+		r := winch(t, t.TempDir(), fakehost.New(), false, "", args...)
+		out := strings.Join(strings.Fields(r.out), " ")
+		for _, want := range []string{"winch exec --raw web1 -- cat /etc/ssl/ca.crt > ca.crt", "winch exec db1 -- psql < fix.sql"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("winch %s lacks %q:\n%s", strings.Join(args, " "), want, r.out)
+			}
+		}
+	}
+}
+
 // spec: Modules (every command on the host)
 func TestDocFailedCommandOutput(t *testing.T) {
 	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "remote")

@@ -1279,8 +1279,8 @@ func (h *Hosts) SetExec(host string, res module.ExecResult) {
 	h.execs[host] = res
 }
 
-// Exec records the command in Log, with its timeout when it has one, and
-// returns the result that SetExec set.
+// Exec records the command in Log, with its timeout and its stdin when it
+// has them, and returns the result that SetExec set.
 func (c *Conn) Exec(ctx context.Context, e protocol.Exec) (module.ExecResult, error) {
 	if err := c.dead(); err != nil {
 		return module.ExecResult{}, err
@@ -1296,6 +1296,9 @@ func (c *Conn) Exec(ctx context.Context, e protocol.Exec) (module.ExecResult, er
 	entry := "exec " + e.Command
 	if e.Timeout != 0 {
 		entry += " (timeout " + module.Seconds(e.Timeout) + ")"
+	}
+	if len(e.Stdin) > 0 {
+		entry += fmt.Sprintf(" (stdin %q)", e.Stdin)
 	}
 	c.hosts.Log[c.host] = append(c.hosts.Log[c.host], entry)
 	if c.hosts.failExec[c.host] {

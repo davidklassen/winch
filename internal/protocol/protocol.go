@@ -180,9 +180,11 @@ type Command struct {
 
 // Exec is the params of exec, which runs a command of winch exec. Its result
 // is a module.ExecResult. A zero Timeout is the limit of every host command.
+// The command reads Stdin, or /dev/null when Stdin is empty.
 type Exec struct {
 	Command string        `json:"command"`
 	Timeout time.Duration `json:"timeout,omitempty"`
+	Stdin   []byte        `json:"stdin,omitempty"`
 }
 
 // Check is a record of a pending health gate: its pipeline and stage. A record

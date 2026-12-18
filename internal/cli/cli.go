@@ -119,6 +119,7 @@ type flags struct {
 	json     bool
 	command  string
 	timeout  string
+	raw      bool
 }
 
 // Main runs the command in args. All output passes through env.Filter.
@@ -230,6 +231,8 @@ func setFlagValue(f *flags, name, v string) error {
 		f.batch = true
 	case "--timeout":
 		return notEmpty(&f.timeout, name, v)
+	case "--raw":
+		f.raw = true
 	}
 	return nil
 }
@@ -521,6 +524,10 @@ func execCommand(ctx context.Context, env Env, f *flags, args []string) int {
 		o.fail(usage("needs one host pattern before --"))
 		return o.end(exitInvalid, summary{})
 	}
+	if f.raw && f.json {
+		o.fail(usage("--raw and --json are both set; use one of the two"))
+		return o.end(exitInvalid, summary{})
+	}
 	var timeout time.Duration
 	if f.timeout != "" {
 		n, err := strconv.Atoi(f.timeout)
@@ -538,11 +545,43 @@ func execCommand(ctx context.Context, env Env, f *flags, args []string) int {
 	if !ok {
 		return o.end(exitInvalid, summary{})
 	}
+	hosts := p.Pipeline.Stages[0].Targets
+	if f.raw && len(hosts) != 1 {
+		o.fail(usage("--raw prints the output of one host; the host pattern %q matches %d hosts", args[0], len(hosts)))
+		return o.end(exitInvalid, summary{})
+	}
+	var stdin []byte
+	file, ok := env.In.(*os.File)
+	if terminal := env.Terminal || ok && IsTerminal(file); !terminal {
+		// An interrupt ends the wait for the read, and then no command
+		// starts.
+		type input struct {
+			data []byte
+			err  error
+		}
+		read := make(chan input, 1)
+		go func() {
+			data, err := io.ReadAll(env.In)
+			read <- input{data, err}
+		}()
+		select {
+		case in := <-read:
+			if in.err != nil {
+				o.fail(usage("read stdin: %v", in.err))
+				return o.end(exitInvalid, summary{})
+			}
+			stdin = in.data
+		case <-ctx.Done():
+		}
+	}
 	connect, opts := o.sessions(f, p.SSHConfig)
-	results := run.Exec(ctx, p.Name, p.Pipeline.Stages[0].Targets, protocol.Exec{Command: f.command, Timeout: timeout}, connect, opts)
-	if o.ev != nil {
+	results := run.Exec(ctx, p.Name, hosts, protocol.Exec{Command: f.command, Timeout: timeout, Stdin: stdin}, connect, opts)
+	switch {
+	case o.ev != nil:
 		o.ev.Exec(results)
-	} else {
+	case f.raw:
+		run.WriteExecRaw(env.stdout, env.stderr, results)
+	default:
 		run.WriteExec(env.stdout, env.stderr, results)
 	}
 	failed := map[string]error{}

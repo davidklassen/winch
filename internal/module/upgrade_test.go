@@ -57,18 +57,21 @@ func TestExecCommand(t *testing.T) {
 	tests := []struct {
 		name    string
 		command string
+		stdin   string
 		want    ExecResult
 	}{
-		{"an earlier failure does not stop exec", "false\ntrue", ExecResult{}},
-		{"output and exit code", "echo a; echo b >&2; exit 3", ExecResult{Output: "a\nb\n", ExitCode: 3}},
-		{"runs in / with stdin from /dev/null", "pwd; cat", ExecResult{Output: "/\n"}},
-		{"a signal", "echo x; kill -9 $$", ExecResult{Output: "x\n", ExitCode: 137, Signal: 9}},
-		{"a background child keeps the output open", "sleep 15 & echo done", ExecResult{Output: "done\n"}},
+		{"an earlier failure does not stop exec", "false\ntrue", "", ExecResult{}},
+		{"output and exit code", "echo a; echo b >&2; exit 3", "", ExecResult{Output: "a\nb\n", ExitCode: 3}},
+		{"runs in / with stdin from /dev/null", "pwd; cat", "", ExecResult{Output: "/\n"}},
+		{"the command reads its stdin", "cat; echo end", "a\x00b\n\xffc", ExecResult{Output: "a\x00b\n\xffcend\n"}},
+		{"a command that does not read its stdin", "echo done", strings.Repeat("x", 1<<20), ExecResult{Output: "done\n"}},
+		{"a signal", "echo x; kill -9 $$", "", ExecResult{Output: "x\n", ExitCode: 137, Signal: 9}},
+		{"a background child keeps the output open", "sleep 15 & echo done", "", ExecResult{Output: "done\n"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := execLimit(t.Context(), tt.command, commandLimit, time.Second)
+			got, err := execLimit(t.Context(), tt.command, []byte(tt.stdin), commandLimit, time.Second)
 			if err != nil || got != tt.want {
 				t.Errorf("exec = %+v, %v, want %+v", got, err, tt.want)
 			}
@@ -79,7 +82,7 @@ func TestExecCommand(t *testing.T) {
 // spec: CLI (winch exec)
 func TestExecNoColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
-	got, err := execLimit(t.Context(), "echo $NO_COLOR", commandLimit, time.Second)
+	got, err := execLimit(t.Context(), "echo $NO_COLOR", nil, commandLimit, time.Second)
 	if err != nil || got.Output != "1\n" {
 		t.Errorf("exec = %+v, %v, want NO_COLOR=1", got, err)
 	}
@@ -103,7 +106,7 @@ func TestExecLongOutput(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := execLimit(t.Context(), tt.command, commandLimit, time.Second)
+			got, err := execLimit(t.Context(), tt.command, nil, commandLimit, time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -166,7 +169,7 @@ func TestExecInterrupt(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			ready := filepath.Join(t.TempDir(), "ready")
-			got, err := execLimit(cancelWhenReady(t, ready), "R="+ready+"; "+tt.command, commandLimit, tt.delay)
+			got, err := execLimit(cancelWhenReady(t, ready), "R="+ready+"; "+tt.command, nil, commandLimit, tt.delay)
 			if err != nil || got != tt.want {
 				t.Errorf("exec = %+v, %v, want %+v", got, err, tt.want)
 			}
@@ -177,7 +180,7 @@ func TestExecInterrupt(t *testing.T) {
 // spec: Modules (time limit)
 func TestExecTimeLimitSendsSIGTERM(t *testing.T) {
 	t.Parallel()
-	_, err := execLimit(t.Context(), "trap 'echo term; exit 1' TERM; sleep 30 & wait", time.Second, time.Second)
+	_, err := execLimit(t.Context(), "trap 'echo term; exit 1' TERM; sleep 30 & wait", nil, time.Second, time.Second)
 	if err == nil || !strings.HasSuffix(err.Error(), "stopped after 1s; set --timeout for a longer limit: term") {
 		t.Errorf("error = %v, want SIGTERM at the time limit", err)
 	}
@@ -186,7 +189,7 @@ func TestExecTimeLimitSendsSIGTERM(t *testing.T) {
 // spec: Modules (time limit)
 func TestExecTimeLimit(t *testing.T) {
 	t.Parallel()
-	_, err := execLimit(t.Context(), "echo started; sleep 30", time.Second, time.Second)
+	_, err := execLimit(t.Context(), "echo started; sleep 30", nil, time.Second, time.Second)
 	if err == nil || !strings.HasSuffix(err.Error(), "stopped after 1s; set --timeout for a longer limit: started") {
 		t.Errorf("error = %v, want the time limit with the output", err)
 	}

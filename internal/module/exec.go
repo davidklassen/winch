@@ -139,7 +139,7 @@ func shellLimit(ctx context.Context, command, dir string, env []string, as *runA
 	if stderr != nil {
 		errOut = stderr
 	}
-	if err := shell(ctx, "-ec", command, dir, env, as, limit, key, killDelay, out, errOut); err != nil {
+	if err := shell(ctx, "-ec", command, nil, dir, env, as, limit, key, killDelay, out, errOut); err != nil {
 		shown := string(out.tail())
 		if stderr != nil {
 			shown += string(stderr.tail())
@@ -156,7 +156,7 @@ func shellLimit(ctx context.Context, command, dir string, env []string, as *runA
 // sh reads the command from a pipe on fd 3, as every local user can read
 // the arguments of a process. A script file does not work for a user other
 // than root: the file would have to be readable by that user.
-func shell(ctx context.Context, options, command, dir string, env []string, as *runAs, limit time.Duration, key string, killDelay time.Duration, stdout, stderr io.Writer) error {
+func shell(ctx context.Context, options, command string, stdin []byte, dir string, env []string, as *runAs, limit time.Duration, key string, killDelay time.Duration, stdout, stderr io.Writer) error {
 	stop := noResult(limit)
 	if key != "" {
 		stop = fmt.Errorf("%w; set %s for a longer limit", stop, key)
@@ -176,6 +176,9 @@ func shell(ctx context.Context, options, command, dir string, env []string, as *
 	}()
 	cmd := exec.CommandContext(ctx, "sh", options, `eval "$(cat <&3)" 3<&-`)
 	cmd.ExtraFiles = []*os.File{r}
+	if len(stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.Env = append(cmd.Environ(), env...)
@@ -259,16 +262,16 @@ type ExecResult struct {
 
 // Exec runs a command of winch exec through sh -c, with the time limit
 // limit. A zero limit is the limit of every host command.
-func Exec(ctx context.Context, command string, limit time.Duration) (ExecResult, error) {
-	return execLimit(ctx, command, cmp.Or(limit, commandLimit), KillDelay)
+func Exec(ctx context.Context, command string, stdin []byte, limit time.Duration) (ExecResult, error) {
+	return execLimit(ctx, command, stdin, cmp.Or(limit, commandLimit), KillDelay)
 }
 
 // execLimit is Exec with the kill delay killDelay. Exit codes and signals are
 // results; the time limit is an error.
-func execLimit(ctx context.Context, command string, limit, killDelay time.Duration) (ExecResult, error) {
+func execLimit(ctx context.Context, command string, stdin []byte, limit, killDelay time.Duration) (ExecResult, error) {
 	const shown = 1 << 20
 	out := &tailBuffer{max: shown + 1}
-	err := shell(ctx, "-c", command, "/", []string{"NO_COLOR=1"}, nil, limit, "--timeout", killDelay, out, out)
+	err := shell(ctx, "-c", command, stdin, "/", []string{"NO_COLOR=1"}, nil, limit, "--timeout", killDelay, out, out)
 	tail := string(out.tail())
 	if err != nil && !errors.As(err, new(*exec.ExitError)) {
 		return ExecResult{}, failure(command, err, tail)
