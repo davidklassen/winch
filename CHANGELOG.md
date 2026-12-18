@@ -1,5 +1,125 @@
 # Changelog
 
+## v0.5.0
+
+### Breaking changes
+
+- A path in `source`, `template`, and `key` starts at the directory of
+  the YAML file that holds the step. winch no longer adds `files/` or
+  `templates/` in front of it. To migrate, write the folder in each
+  path:
+  - `source: app.conf` is `source: files/app.conf`;
+  - `template: nginx.conf.tmpl` is `template: templates/nginx.conf.tmpl`;
+  - `key: repo.asc` is `key: files/repo.asc`.
+  An old path fails to load, and the error names the new path: `...
+  does not exist; write files/app.conf, a path from the directory of
+  recipes/app/recipe.yaml`. Also:
+  - a path can leave the project, such as `source: ../../app/app.conf`,
+    and an absolute path works;
+  - a step in a stage and a recipe in `winch.yaml` can use files;
+  - the plan hash and the scan for plain secrets cover the files that
+    a step names, not every file in `files/` and `templates/`.
+- `winch exec` on one host prints exactly what the command prints: no
+  host name and no indent. A script that reads the block form of one
+  host must read the plain output, or use `--json`. Several hosts
+  print blocks with host names, as before.
+- A project uses classic age keys or post-quantum age keys, not both.
+  `recipients` with both kinds is a load error. Before, the project
+  loaded and the first encrypt failed.
+
+### Added
+
+- `winch exec` on one host works with `>`, `<`, and `|`, as `ssh`
+  does. The shell of your machine handles them, so the files are
+  local:
+
+  ```
+  winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
+  winch exec db1 -- psql < fix.sql
+  winch exec db1 -- pg_dump app | gzip > app.sql.gz
+  ```
+
+  Binary output and output of any size pass whole. What the command
+  writes to stderr goes to stderr. The command reads stdin only when
+  it is a pipe or a file; else it reads `/dev/null`, so an agent or a
+  script without input does not make the command wait. With several
+  hosts, each host gets the same input.
+- `dir` takes `source`, a directory on your machine, and deploys it
+  with its files at any depth. The plan shows each file with its diff.
+  - `exclude` is a list of name patterns to skip, such as `"*.pyc"`.
+  - With `purge: true`, the step removes what the source directory
+    does not have.
+  - A file gets mode `0755` when the source file is executable, else
+    `0644`.
+- The tag `!include` reads a variable value from a file:
+  `app_manifest: !include ../app/manifest.json`. A `.json`, `.yaml`,
+  or `.yml` file becomes data. Any other file becomes text. It works
+  in the defaults of `winch.yaml` and of a recipe, and in the `vars`
+  of an inventory.
+- A post-quantum age key from `age-keygen -pq` works as the age key
+  and as a recipient. winch still makes classic keys: a post-quantum
+  key adds about 2100 characters per recipient to each secret. Run
+  `winch doc secrets`.
+- Expressions have `log2` and `merge`.
+- When a secret value is also plain text in the project, winch prints
+  one note. Output hides that text everywhere, so a secret with the
+  value `admin` turns `admin-staging.env` into `(secret)-staging.env`.
+
+### Fixed
+
+- A file with a computed name:
+  - winch no longer reads every file that could fit the name. A name
+    without a directory, such as `key: !expr vars.repo_key`, read the
+    whole project with `.git`, so the plan hash changed without a
+    change of the project, and the secret scan warned about files that
+    no step uses;
+  - a name that winch knows only at plan, such as one that reads a
+    fact, is read at plan for each host. It no longer fails with
+    `winch did not read <path> at load`.
+- The first plan on a host no longer downloads every package list. It
+  starts from the lists that apt has. On a reported host the download
+  was 207 MB. A refresh longer than 5 seconds prints `package index
+  refresh: still running (5s)`.
+- The first plan of a file that holds a secret shows a removed line
+  that fits a new line as that line, with `(secret)` in place of the
+  secret. Before, every removed line showed as `(line hidden: may hold
+  a secret)`.
+- The plan of a `repo` step that rewrites a source file lists the
+  fields that go or change, such as `-X-Repolib-Name: winch`. Before,
+  it showed only `rewrite <path>`.
+- `plan`, `apply`, and `winch run` check the variables of the pipeline
+  that runs. Before, a variable without a value in another pipeline
+  stopped them. `winch validate` still checks the whole project.
+- `winch secret init` adds its key to `recipients: []`. Before, it
+  said to add the key by hand.
+- A failed `unless` shows all that it wrote to stderr, up to 64 KiB.
+  Before, the plan showed only the last 3 lines.
+- Login protection:
+  - at the end of a run with a pending handler, a directory that a
+    notifying step created goes only when it is empty. Before, a
+    `dir` step's directory went with the files of other steps;
+  - a file that a person created after such a run stays. Before, the
+    next run could remove it, because the earlier run had recorded
+    the path as missing.
+- The first run of a new winch version on a host removes the helpers
+  of older versions from `/var/lib/winch/bin`. A helper that no
+  session used for 7 days goes too. The manual command from the notes
+  of v0.4.2 is no longer needed.
+- The error for a broken unit shows its journal lines also when
+  journald has not written them to disk yet.
+- A `pkg` name that is the path of a `.deb` file fails with a message
+  that says to install the file with a `cmd` step.
+- The error of a `reboot` step without `if_required` says what each
+  value does.
+- `winch doc` shows `docker compose up` in a handler, says that every
+  exit status of `unless` other than 0 runs the step, and says what
+  only the plan finds. It also says that `winch exec` joins the words
+  after `--` with spaces, as `ssh` does, and that the start of a
+  `Type=notify` unit waits until the unit is ready.
+- winch is built with Go 1.27.5, which fixes GO-2026-7051 and
+  GO-2026-7052 in `net/http`, and with age v1.4.0, yaml v3.0.6, and
+  `golang.org/x/crypto` v0.62.0.
+
 ## v0.4.2
 
 ### Fixed
