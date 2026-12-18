@@ -1146,8 +1146,17 @@ func (hr *hostRun) same(st project.Step, where string) error {
 			return add("the unpack directory "+m.Unpack, m)
 		}
 		return add("the path "+m.Path, m)
-	case *module.File, *module.Dir, *module.Link:
-		return add("the path "+m.Main(), m)
+	// A step of a source directory equals a written step with its arguments.
+	case *module.File:
+		c := *m
+		c.Sourced = false
+		return add("the path "+m.Path, &c)
+	case *module.Dir:
+		c := *m
+		c.Sourced = false
+		return add("the path "+m.Path, &c)
+	case *module.Link:
+		return add("the path "+m.Path, m)
 	case *module.Unit:
 		return add("the path "+m.Path(), m)
 	case *module.Pkg:

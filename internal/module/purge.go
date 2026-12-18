@@ -55,7 +55,7 @@ func (d *Dir) removals(dir *os.Root) ([]removal, error) {
 		p := path.Join(d.Path, n)
 		line := "remove " + strings.TrimPrefix(kind(fi), "a ") + " " + p
 		if fi.IsDir() || fi.Mode().IsRegular() {
-			if line, err = checkReplace(dir, n, p, fi, true); err != nil {
+			if line, err = checkReplace(dir, n, p, fi, true, false); err != nil {
 				return nil, err
 			}
 		}

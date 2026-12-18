@@ -241,3 +241,22 @@ func TestDirSourceInHandler(t *testing.T) {
 		t.Errorf("addresses = %q, want %q", addrs, want)
 	}
 }
+
+// spec: Running a pipeline/Plan (two steps for one path)
+func TestDirSourceSameStep(t *testing.T) {
+	_, p := sourceDirProject(t, map[string]string{
+		"pipelines/site.yaml": steps(`      - dir:
+          path: /opt/app
+          source: ../site
+      - file:
+          path: /opt/app/index.html
+          source: ../site/index.html
+      - dir:
+          path: /opt/app/css
+`),
+	})
+	plan := run.MakePlan(context.Background(), p, fakehost.New().Connector(), run.Options{})
+	if err := plan.Failed["web1"]; err != nil {
+		t.Errorf("steps with the arguments of a step of the source directory: %v", err)
+	}
+}

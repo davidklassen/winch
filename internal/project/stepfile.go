@@ -28,6 +28,8 @@ var fileArgs = map[string][]string{
 type stepFile struct {
 	data       []byte
 	executable bool
+	// inDir is true when the source directory of a dir step holds the file.
+	inDir bool
 	// asTemplate is true when a template argument names the file. Then tmpl
 	// is its template, or err says why it does not parse. reported is true
 	// when the load returned err.
@@ -136,8 +138,11 @@ func (st *Step) file(e *Env, arg, name string) (f *stepFile, dynamic bool, err e
 			// The load scanned a file that also has a static name.
 			if s.byPath[path] == nil {
 				kind := "source"
-				if arg == "template" {
+				switch {
+				case arg == "template":
 					kind = "template"
+				case st.Module == "dir":
+					kind = "source directory"
 				}
 				e.files.warnings = append(e.files.warnings, scanFile(path, kind, f.data)...)
 			}

@@ -108,7 +108,7 @@ func (l *Link) Check(ctx context.Context, st *State, _ Say) (Result, error) {
 		if l.Absent || !fi.IsDir() && !fi.Mode().IsRegular() {
 			return Result{}, fmt.Errorf("%s is %s, not a symbolic link", l.Path, kind(fi))
 		}
-		line, err := checkReplace(dir, name, l.Path, fi, l.Replace)
+		line, err := checkReplace(dir, name, l.Path, fi, l.Replace, false)
 		if err != nil {
 			return Result{}, err
 		}

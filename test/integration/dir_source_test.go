@@ -117,4 +117,38 @@ touch /opt/app/stray /opt/app/conf.d/stray.conf /opt/app/conf.d/keep.db /opt/app
 			t.Errorf("last plan: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}
 	})
+	t.Run("a path of another kind fails the check, and the removal on the host fixes it", func(t *testing.T) {
+		if err := os.Remove(filepath.Join(dir, "app", "app.conf")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(dir, "app", "app.conf"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "app", "app.conf", "main"), []byte("main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := lab.Winch(t, infra, "plan", "site")
+		if want := "dir /opt/app/app.conf: /opt/app/app.conf is a file; a dir step with source does not replace it: remove it on the host\n"; r.Code == 0 || !strings.Contains(r.Stderr, want) {
+			t.Fatalf("plan with a directory for a file: exit %d, stdout %q, stderr %q, want %q", r.Code, r.Stdout, r.Stderr, want)
+		}
+		vm.MustRun(t, "rm /opt/app/app.conf")
+		if err := os.RemoveAll(filepath.Join(dir, "app", "bin")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "app", "bin"), []byte("bin\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r = lab.Winch(t, infra, "plan", "site")
+		if want := "file /opt/app/bin: /opt/app/bin is a directory with 1 file; a dir step with source does not replace it: remove it on the host\n"; r.Code == 0 || !strings.Contains(r.Stderr, want) {
+			t.Fatalf("plan with a file for a directory: exit %d, stdout %q, stderr %q, want %q", r.Code, r.Stdout, r.Stderr, want)
+		}
+		vm.MustRun(t, "rm -r /opt/app/bin")
+		r = lab.Winch(t, infra, "apply", "site", "--yes")
+		if r.Code != 0 {
+			t.Fatalf("apply: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
+		}
+		if got := vm.MustRun(t, "cat /opt/app/app.conf/main /opt/app/bin"); got != "main\nbin\n" {
+			t.Errorf("after the apply: %q", got)
+		}
+	})
 }

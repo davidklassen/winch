@@ -115,12 +115,14 @@ func (l *loader) readSourceDir(st *Step, n *yamlx.Node, exclude []string) error 
 				continue
 			}
 			path := stepPath(st.Pos.File, filepath.Join(name, en.rel))
-			if l.stepFiles.read(path) == nil {
+			f := l.stepFiles.read(path)
+			if f == nil {
 				if _, _, err := st.file(nil, "source", filepath.Join(name, en.rel)); err != nil {
 					return yamlx.Errorf(p.Value.Pos, "source: %v", err)
 				}
 				continue
 			}
+			f.inDir = true
 			st.named[path] = true
 		}
 	}
@@ -152,7 +154,7 @@ func (st Step) sourceSteps(e *Env, s Step) ([]Step, error) {
 	}
 	modules := func(d *module.Dir) []module.Module {
 		top := *d
-		top.Source, top.Exclude = "", nil
+		top.Source, top.Exclude, top.Sourced = "", nil, true
 		if d.Purge {
 			top.KeepPatterns = slices.Concat(d.KeepPatterns, d.Exclude)
 		}
@@ -165,7 +167,7 @@ func (st Step) sourceSteps(e *Env, s Step) ([]Step, error) {
 				out = append(out, &sub)
 				continue
 			}
-			f := &module.File{Path: p, Data: files[i].data, Owner: d.Owner, Group: d.Group}
+			f := &module.File{Path: p, Data: files[i].data, Owner: d.Owner, Group: d.Group, Sourced: true}
 			if files[i].executable {
 				f.Mode = "0755"
 			}

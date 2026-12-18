@@ -31,6 +31,8 @@ type Dir struct {
 	Source       string         `yaml:"source" json:"-" line:"path of a directory to deploy" doc:"Path of a directory, relative to the directory of the file that holds the step, or absolute. Each file in it, at any depth, is a file step at the same place under path, with its diff in the plan. Each directory in it is a dir step. winch follows symbolic links. owner and group apply to each file and directory. A directory gets mode. A file gets 0755 when the source file has an execute bit, and 0644 when not. An empty directory is an error."`
 	SourcePos    yamlx.Pos      `json:"-"`
 	Exclude      []string       `yaml:"exclude" json:"-" line:"name patterns that source skips" doc:"Name patterns that source skips, such as *.pyc. They are glob patterns. winch skips each file and each directory of the source directory, at any depth, whose name fits one. Purge keeps the names that fit one. exclude needs source."`
+	// Sourced is set on a step of a source directory.
+	Sourced bool `json:"sourced,omitempty"`
 	// Keep are the paths below Path that steps for the host write. The
 	// controller sets them.
 	Keep []string `json:"keep,omitempty"`
@@ -164,7 +166,7 @@ func (d *Dir) Check(ctx context.Context, st *State, _ Say) (Result, error) {
 		if link, err = dir.Readlink(name); err != nil {
 			return Result{}, err
 		}
-		behind, err := openLinked(p)
+		behind, err := openLinked(p, d.Sourced)
 		if err != nil {
 			return Result{}, err
 		}
@@ -181,7 +183,7 @@ func (d *Dir) Check(ctx context.Context, st *State, _ Say) (Result, error) {
 		target, _ := dir.Readlink(name)
 		return Result{Status: Change, Action: Modify, Changes: []string{"replace the symbolic link to " + secret.Printable(target), want}, Missing: owners}, nil
 	case fi.Mode().IsRegular():
-		line, err := checkReplace(dir, name, d.Path, fi, d.Replace)
+		line, err := checkReplace(dir, name, d.Path, fi, d.Replace, d.Sourced)
 		if err != nil {
 			return Result{}, err
 		}
@@ -388,7 +390,7 @@ func (d *Dir) Apply(ctx context.Context, _ Say) error {
 	switch {
 	case !exists:
 	case fi.Mode()&fs.ModeSymlink != 0 && !d.Replace:
-		behind, err := openLinked(d.Path)
+		behind, err := openLinked(d.Path, d.Sourced)
 		if err != nil {
 			return err
 		}
@@ -449,13 +451,13 @@ func (d *Dir) Apply(ctx context.Context, _ Say) error {
 }
 
 // openLinked opens the directory behind the symbolic link at p.
-func openLinked(p string) (*os.Root, error) {
+func openLinked(p string, sourced bool) (*os.Root, error) {
 	dir, missing, err := openPath(p, p)
 	if errors.Is(err, errLinkLevels) {
-		return nil, fmt.Errorf("%s is a loop of symbolic links; add replace: true to remove it", p)
+		return nil, fmt.Errorf("%s is a loop of symbolic links; %s", p, replaceFix(sourced))
 	}
 	if e, ok := errors.AsType[*noPathError](err); ok {
-		return nil, fmt.Errorf("%s is a symbolic link to %s; add replace: true to remove it", p, cmp.Or(e.kind, "a missing target"))
+		return nil, fmt.Errorf("%s is a symbolic link to %s; %s", p, cmp.Or(e.kind, "a missing target"), replaceFix(sourced))
 	}
 	if err == nil && len(missing) > 0 {
 		dir.Close()

@@ -17,14 +17,23 @@ type tree struct {
 
 // check returns the plan line that removes t, or the error of a step without
 // replace: true.
-func (t tree) check(p string, replace bool) (string, error) {
+func (t tree) check(p string, replace, sourced bool) (string, error) {
 	if !replace {
-		return "", fmt.Errorf("%s is %s; add replace: true to remove it", p, t)
+		return "", fmt.Errorf("%s is %s; %s", p, t, replaceFix(sourced))
 	}
 	if !t.dir {
 		return "remove file " + p, nil
 	}
 	return "remove directory " + p + ": " + t.counts(), nil
+}
+
+// replaceFix is the fix for a path of another kind. sourced is true for a
+// step of a source directory, which cannot have replace.
+func replaceFix(sourced bool) string {
+	if sourced {
+		return "a dir step with source does not replace it: remove it on the host"
+	}
+	return "add replace: true to remove it"
 }
 
 func (t tree) counts() string {
@@ -58,12 +67,12 @@ func count(n int, one, many string) string {
 // checkReplace checks the file or directory fi at name in dir, which a step
 // of another kind replaces, and returns the plan line that removes it. p is
 // the path of name in the step.
-func checkReplace(dir *os.Root, name, p string, fi fs.FileInfo, replace bool) (string, error) {
+func checkReplace(dir *os.Root, name, p string, fi fs.FileInfo, replace, sourced bool) (string, error) {
 	t, err := walkTree(dir, name, p, fi)
 	if err != nil {
 		return "", err
 	}
-	return t.check(p, replace)
+	return t.check(p, replace, sourced)
 }
 
 // walkTree counts the file or directory fi at name in dir with its content.

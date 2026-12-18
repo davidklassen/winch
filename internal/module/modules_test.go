@@ -369,7 +369,7 @@ func TestTreeCheck(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := tt.tree.check("/srv/k", tt.replace)
+			got, err := tt.tree.check("/srv/k", tt.replace, false)
 			gotErr := ""
 			if err != nil {
 				gotErr = err.Error()
@@ -378,6 +378,10 @@ func TestTreeCheck(t *testing.T) {
 				t.Errorf("got %q, %q; want %q, %q", got, gotErr, tt.want, tt.wantErr)
 			}
 		})
+	}
+	want := "/srv/k is a directory with 3 files; a dir step with source does not replace it: remove it on the host"
+	if _, err := (tree{dir: true, files: 3}).check("/srv/k", false, true); err == nil || err.Error() != want {
+		t.Errorf("a step of a source directory: got %v, want %s", err, want)
 	}
 }
 

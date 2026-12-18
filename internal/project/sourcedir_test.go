@@ -1,9 +1,11 @@
 package project
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +30,9 @@ func dirSteps(t *testing.T, dir string) string {
 	}
 	var out []string
 	for _, s := range steps {
+		if data, err := json.Marshal(s.Args); err != nil || !strings.Contains(string(data), `"sourced":true`) {
+			out = append(out, fmt.Sprintf("not marked as a step of a source directory: %s %v", data, err))
+		}
 		switch a := s.Args.(type) {
 		case *module.Dir:
 			l := fmt.Sprintf("%s %s owner=%s group=%s mode=%s", s.Module, a.Path, a.Owner, a.Group, a.Mode)
@@ -226,11 +231,32 @@ func TestDirSourceSumsAndScan(t *testing.T) {
 			t.Errorf("the sums hold the excluded file %s", f)
 		}
 	}
+	const hint = "this looks like a private key; put it in a variable with !secret, add the file to exclude, and write it with a file step with template"
 	var warned []string
 	for _, w := range p.Warnings {
-		warned = append(warned, w.Pos.File)
+		warned = append(warned, w.Error())
 	}
-	if len(warned) != 1 || warned[0] != "recipes/r/site/sub/id" {
-		t.Errorf("warnings for %q, want one for recipes/r/site/sub/id", warned)
+	if want := []string{"recipes/r/site/sub/id:1:1: " + hint}; !slices.Equal(warned, want) {
+		t.Errorf("warnings %q, want %q", warned, want)
+	}
+
+	dir = writeProject(t, sourceProject("      source: !tpl 'sites/{{ host.name }}'\n", map[string]string{"recipes/r/sites/web1/id": key}))
+	if p, err = Load(t.Context(), dir, "", "site", nil, Keys{}); err != nil {
+		t.Fatal(err)
+	}
+	env, err := p.Start(p.Inventory.Hosts[0], debian13, onDebian13(p))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Pipeline.Stages[0].Steps[0].Recipe.Steps[0].Eval(env.For(&p.Pipeline.Stages[0].Steps[0])); err != nil {
+		t.Fatal(err)
+	}
+	warned = nil
+	_, warnings := env.PlanFiles()
+	for _, w := range warnings {
+		warned = append(warned, w.Error())
+	}
+	if want := []string{"recipes/r/sites/web1/id:1:1: " + hint}; !slices.Equal(warned, want) {
+		t.Errorf("warnings of a computed name %q, want %q", warned, want)
 	}
 }
