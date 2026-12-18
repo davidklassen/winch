@@ -3,4 +3,4 @@
     url: https://nginx.org/packages/debian
     suite: trixie
     components: [nginx]
-    key: key.asc
+    key: files/key.asc

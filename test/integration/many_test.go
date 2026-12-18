@@ -120,7 +120,7 @@ handlers:
 		"recipes/peers/recipe.yaml": `steps:
   - file:
       path: /etc/peers
-      template: peers.tmpl
+      template: templates/peers.tmpl
       mode: "0600"
   - file:
       path: /etc/peers-token

@@ -604,22 +604,22 @@ handlers:
 `), `steps:
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
 `, "s: file /etc/systemd/system/app.service: the path /etc/systemd/system/app.service is also in web#1 unit app.service, with other arguments; use one step"},
 		{"one unit from two files", steps(`      - recipe: web
 `), `steps:
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
   - unit:
       name: app.service
-      source: other.service
+      source: files/other.service
 `, "web: unit app.service: the path /etc/systemd/system/app.service is also in web#1 unit app.service, with other arguments; use one step"},
 		{"a unit and a service step on one unit", steps(`      - recipe: web
 `), `steps:
   - unit:
       name: nginx.service
-      source: app.service
+      source: files/app.service
   - service:
       name: nginx
       running: true
@@ -631,7 +631,7 @@ handlers:
       running: true
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
 `, "web: unit app.service: web#1 service app uses app.service before this step writes it; move this step before it"},
 		{"a service step on an instance before the unit step of its template", `stages:
   - name: s
@@ -647,7 +647,7 @@ handlers:
 `, `steps:
   - unit:
       name: app@.service
-      source: app.service
+      source: files/app.service
 `, "web: unit app@.service: s#1 service app@a uses app@.service before this step writes it; move this step before it"},
 		{"a service step that starts a unit that a later unit step removes", steps(`      - service:
           name: app
@@ -1034,7 +1034,7 @@ handlers:
 `), `steps:
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
 `, "web: unit app.service: s#1 dir /etc/systemd/system sets the owner and group of its tree, and this step gives /etc/systemd/system/app.service another owner or group; the two steps undo each other on every run"},
 		{"a recursive dir and a repo in it", steps(`      - dir:
           path: /etc/apt/sources.list.d
@@ -1061,7 +1061,7 @@ handlers:
 `), `steps:
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
 `, ""},
 		{"a file in an unpack dir before the download", steps(`      - file:
           path: /opt/app/config.yml
@@ -1093,7 +1093,7 @@ handlers:
       running: false
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
 `, ""},
 		{"a service step before the unit step of another unit", steps(`      - recipe: web
 `), `steps:
@@ -1102,7 +1102,7 @@ handlers:
       running: true
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
 `, ""},
 		{"a unit step again after a service step", steps(`      - recipe: web
       - unit:
@@ -1113,7 +1113,7 @@ handlers:
 `), `steps:
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
   - service:
       name: app
       running: true

@@ -112,7 +112,7 @@ test "$(systemctl show -P MainPID winch-u)" = "$(cat /root/pid)"`,
 const unitRecipe = `steps:
   - unit:
       name: winch-hb.service
-      source: winch-hb.service
+      source: files/winch-hb.service
     notify: restart
   - service:
       name: winch-hb
@@ -278,20 +278,20 @@ systemctl daemon-reload`
 const kindRecipe = `steps:
   - unit:
       name: winch-k.service
-      source: winch-k.service
+      source: files/winch-k.service
   - service:
       name: winch-k
       running: true
       enabled: true
   - unit:
       name: winch-l.service
-      source: winch-l.service
+      source: files/winch-l.service
   - service:
       name: winch-l
       enabled: true
   - unit:
       name: winch-m.service
-      source: winch-k.service
+      source: files/winch-k.service
   - service:
       name: winch-m
       enabled: true

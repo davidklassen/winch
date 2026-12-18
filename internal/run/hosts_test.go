@@ -82,7 +82,7 @@ func TestPlanFactsReadFails(t *testing.T) {
       - recipe: backup
         when: !expr host.name == "web3"
 `,
-		"recipes/backup/recipe.yaml":       "steps:\n  - file:\n      path: /etc/backup-os\n      template: os.tmpl\n",
+		"recipes/backup/recipe.yaml":       "steps:\n  - file:\n      path: /etc/backup-os\n      template: templates/os.tmpl\n",
 		"recipes/backup/templates/os.tmpl": "{{ for x in match(\"backup\") }}{{ x.facts.os.codename }}{{ end }}\n",
 	})
 	h := fakehost.New()

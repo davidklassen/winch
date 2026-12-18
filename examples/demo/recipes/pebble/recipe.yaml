@@ -16,11 +16,11 @@ steps:
       creates: /usr/local/share/ca-certificates/pebble.crt
   - file:
       path: /etc/pebble/config.json
-      source: config.json
+      source: files/config.json
     notify: restart
   - unit:
       name: !expr item
-      source: !expr item
+      source: !tpl files/{{ item }}
     loop: [pebble-dns.service, pebble.service]
     notify: restart
   - service:

@@ -67,7 +67,7 @@ type Config struct {
 	Vars         *yamlx.Node `yaml:"vars" type:"map" line:"shared variable defaults" doc:"Shared variable defaults, by name. A default can be a !secret, an !expr, or a !tpl. Run winch doc variables."`
 	Inventories  *yamlx.Node `yaml:"inventories" type:"map" line:"inventories kept in winch.yaml" doc:"Inventories kept in winch.yaml, by name. The value of each is the content of an inventory file, as in inventories/<name>.yaml."`
 	Pipelines    *yamlx.Node `yaml:"pipelines" type:"map" line:"pipelines kept in winch.yaml" doc:"Pipelines kept in winch.yaml, by name. The value of each is the content of a pipeline file, as in pipelines/<name>.yaml."`
-	Recipes      *yamlx.Node `yaml:"recipes" type:"map" line:"recipes kept in winch.yaml" doc:"Recipes kept in winch.yaml, by name. The value of each is the content of a recipe file, as in recipes/<name>/recipe.yaml. Such a recipe has no templates/ or files/ directory. Its steps cannot use template, source, or the key of repo."`
+	Recipes      *yamlx.Node `yaml:"recipes" type:"map" line:"recipes kept in winch.yaml" doc:"Recipes kept in winch.yaml, by name. The value of each is the content of a recipe file, as in recipes/<name>/recipe.yaml. A template, source, or key path of its steps starts at the directory of winch.yaml."`
 	// The top-level inventory and pipeline. readLayout takes them from root.
 	Hosts       *yamlx.Node `yaml:"hosts" type:"map" line:"hosts of the only inventory" doc:"Hosts of the only inventory, as in an inventory file. The project then has no other inventory. It can have any number of pipelines."`
 	Groups      *yamlx.Node `yaml:"groups" type:"map" line:"groups of the only inventory" doc:"Groups of the only inventory, as in an inventory file."`
@@ -242,9 +242,13 @@ type Step struct {
 	// notifyNames are the handler names as written.
 	notifyNames []nameAt
 	tmpl        *template
-	// tmplReads are the variables that the template file of the step reads
-	// by name. A computed file name reads those of all templates of the recipe.
+	// tmpls are the templates that the step can name, and tmplReads the
+	// variables that they read by name.
+	tmpls     []*template
 	tmplReads []string
+	// named are the paths of the files that the step can name, in files.
+	named map[string]bool
+	files *stepFiles
 	// open is set for a file step whose mode lets others read the file. Its
 	// reads are those of the content.
 	open *readsAt
@@ -330,7 +334,7 @@ func load(ctx context.Context, dir, inventory string, set []string, keys Keys, o
 	if len(l.sealed) > 0 {
 		plain = keys.Filter.Plain
 	}
-	warnings, sums, err := scanProject(dir, cfg.file, plain)
+	warnings, sums, err := scanProject(dir, cfg.file, l.stepFiles, plain)
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +458,7 @@ func Validate(dir, inventory string, set []string) ([]*yamlx.Error, error) {
 	if err := l.checkNames(sets, true); err != nil {
 		return nil, err
 	}
-	warnings, _, err := scanProject(dir, cfg.file, func([]byte) {})
+	warnings, _, err := scanProject(dir, cfg.file, l.stepFiles, func([]byte) {})
 	if err != nil {
 		return nil, err
 	}
@@ -487,15 +491,17 @@ type loader struct {
 	// recipes holds nil for a recipe that failed to load.
 	recipes map[string]*Recipe
 	// sealed are the !secret values of the variables.
-	sealed   []sealedAt
-	warnings []*yamlx.Error
-	reach    reach
+	sealed    []sealedAt
+	warnings  []*yamlx.Error
+	reach     reach
+	stepFiles *stepFiles
 }
 
 // newLoader adds the defaults of winch.yaml and of every recipe, then
 // loads the recipes.
 func newLoader(dir string, cfg *Config) (*loader, error) {
-	l := &loader{dir: dir, file: cfg.file, vars: map[string]*Var{}, files: map[string]*recipeFile{}, recipes: map[string]*Recipe{}}
+	l := &loader{dir: dir, file: cfg.file, vars: map[string]*Var{}, files: map[string]*recipeFile{}, recipes: map[string]*Recipe{},
+		stepFiles: &stepFiles{dir: dir, byPath: map[string]*stepFile{}}}
 	var err error
 	l.layout, err = readLayout(dir, cfg)
 	errs := append([]error{err}, l.declare(cfg.Vars, "")...)
@@ -574,6 +580,9 @@ func resolve(inv *Inventory, pl *Pipeline, decls []*Var, checked map[*Recipe]boo
 		for _, hs := range s.handlerSteps() {
 			errs = append(errs, hs.checkMatches(inv))
 		}
+		for _, t := range stepTemplates(slices.Concat(s.Steps, s.handlerSteps())) {
+			errs = append(errs, matchErrors(inv, t.matches)...)
+		}
 		if h := s.Health; h != nil {
 			for _, c := range h.command.computed {
 				errs = append(errs, matchErrors(inv, c.matches)...)
@@ -595,10 +604,12 @@ func resolve(inv *Inventory, pl *Pipeline, decls []*Var, checked map[*Recipe]boo
 					}
 				}
 				errs = append(errs, defaultMatches(inv, decls, st.Recipe.Name))
-				for _, name := range slices.Sorted(maps.Keys(st.Recipe.templates)) {
-					if t := st.Recipe.templates[name]; t != nil {
-						errs = append(errs, matchErrors(inv, t.matches)...)
-					}
+				recipeSteps := st.Recipe.Steps
+				for _, h := range st.Recipe.Handlers {
+					recipeSteps = slices.Concat(recipeSteps, h.Steps)
+				}
+				for _, t := range stepTemplates(recipeSteps) {
+					errs = append(errs, matchErrors(inv, t.matches)...)
 				}
 			}
 			for _, h := range s.Targets {
@@ -784,8 +795,11 @@ func parse(dir, file string) (*yamlx.Node, error) {
 	return yamlx.Parse(file, data)
 }
 
-// projectPath returns the path of file, which is relative to dir.
+// projectPath returns the path of file, which is absolute or relative to dir.
 func projectPath(dir, file string) string {
+	if filepath.IsAbs(file) {
+		return file
+	}
 	return filepath.Join(dir, file)
 }
 
@@ -1038,15 +1052,6 @@ func (l *loader) decodePipeline(p part) (*Pipeline, error) {
 	return pl, nil
 }
 
-// recipeOnly are the arguments of each module that read a recipe's files or
-// templates, with the argument that a recipe in winch.yaml uses in their
-// place.
-var recipeOnly = map[string]map[string]string{
-	"file": {"template": "content with !tpl", "source": "content"},
-	"repo": {"key": "key_content"},
-	"unit": {"source": "content"},
-}
-
 // stepKeys are the keys of a step other than its module, in the order of
 // winch fmt. loadStep reads them by hand.
 type stepKeys struct {
@@ -1094,7 +1099,7 @@ func (l *loader) loadStep(n *yamlx.Node, r *Recipe, kind stepKind) (Step, error)
 	if n.Kind != yamlx.Map {
 		return Step{}, yamlx.Errorf(n.Pos, "expected a step as a map, got %s", yamlx.Describe(n))
 	}
-	st := Step{Pos: n.Pos, in: r, actions: kind != plainStep}
+	st := Step{Pos: n.Pos, in: r, actions: kind != plainStep, files: l.stepFiles}
 	isRecipe := slices.ContainsFunc(n.Pairs, func(p yamlx.Pair) bool { return p.Key == "recipe" })
 	hasLoop := slices.ContainsFunc(n.Pairs, func(p yamlx.Pair) bool { return p.Key == "loop" })
 	sc := scope{reads: &l.reads, reach: &l.reach}
@@ -1207,22 +1212,17 @@ func (l *loader) loadStep(n *yamlx.Node, r *Recipe, kind stepKind) (Step, error)
 			}
 		}
 	}
-	if r == nil || r.inline {
+	if kind == runStep {
 		for _, p := range argsNode.Pairs {
-			alt, ok := recipeOnly[st.Module][p.Key]
-			if !ok {
-				continue
+			if slices.Contains(fileArgs[st.Module], p.Key) {
+				return Step{}, yamlx.Errorf(p.Value.Pos, "works only in a file of the project")
 			}
-			switch {
-			case kind == runStep:
-				return Step{}, yamlx.Errorf(p.Value.Pos, "works only in a recipe")
-			case r != nil:
-				return Step{}, yamlx.Errorf(p.Value.Pos, "a recipe in %s cannot use %s; use %s, or move the recipe to recipes/%s/", l.file, p.Key, alt, r.Name)
-			}
-			return Step{}, yamlx.Errorf(p.Value.Pos, "a step in a stage cannot use %s; use it in a recipe", p.Key)
 		}
 	}
-	warnings, err := st.fileData(args)
+	if err := l.readFiles(&st, argsNode); err != nil {
+		return Step{}, err
+	}
+	warnings, err := st.fileData(args, true)
 	if err != nil {
 		return Step{}, err
 	}
@@ -1240,16 +1240,8 @@ func (l *loader) loadStep(n *yamlx.Node, r *Recipe, kind stepKind) (Step, error)
 		}
 	}
 	if st.Module == "file" {
-		if !slices.ContainsFunc(argsNode.Pairs, func(p yamlx.Pair) bool { return p.Key == "mode" }) {
-			names, pos := fileSources(st, args.(*module.File), argsNode)
-			for _, name := range names {
-				if r.executable(name) {
-					l.warnings = append(l.warnings, yamlx.Errorf(pos, `source: %s/files/%s is executable, but the step has no mode, so the host file gets 0644; set mode: "0755"`, r.Dir, name))
-				}
-			}
-		}
 		var tmplValues []string
-		for _, t := range r.fileTemplates(st, argsNode) {
+		for _, t := range st.tmpls {
 			st.tmplReads = append(st.tmplReads, t.reads...)
 			tmplValues = slices.Concat(tmplValues, t.values, t.peerReads)
 		}
@@ -1871,21 +1863,6 @@ func (st Step) thenFor(e *Env) (string, error) {
 	return thenText(n)
 }
 
-// fileData sets the data of a file, unit, or repo step from its arguments m,
-// and the template of a file step. It returns the warnings of a repo key.
-func (st *Step) fileData(m module.Module) ([]*yamlx.Error, error) {
-	var err error
-	switch a := m.(type) {
-	case *module.File:
-		st.tmpl, err = st.in.content(a, st.loop != nil)
-	case *module.Unit:
-		err = st.in.unitContent(a)
-	case *module.Repo:
-		return st.in.key(a)
-	}
-	return nil, err
-}
-
 // instance returns the step with its arguments and content for e, and the
 // computed arguments as a value, or nil. When only the content fails, the
 // step has its arguments.
@@ -1902,7 +1879,7 @@ func (st Step) instance(e *Env, decode func(*yamlx.Node, any) error) (Step, any,
 			return Step{}, args, err
 		}
 		st.Args = m
-		if _, err := st.fileData(m); err != nil {
+		if _, err := st.fileData(m, false); err != nil {
 			return Step{}, args, err
 		}
 	}

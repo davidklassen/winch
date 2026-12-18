@@ -1127,13 +1127,13 @@ func TestLoadWarningFix(t *testing.T) {
 		"winch.yaml":                   "name: acme\nvars:\n  app_token: " + token + "\n  app_note: |\n    x\n    " + token + "\ninventory: test\n",
 		"inventories/test.yaml":        "hosts:\n  web1:\n",
 		"pipelines/site.yaml":          "stages:\n  - name: base\n    hosts: all\n    steps:\n      - file:\n          path: /etc/token\n          content: " + token + "\n      - recipe: app\n",
-		"recipes/app/recipe.yaml":      "steps:\n  - file:\n      path: /etc/a\n      template: a.tmpl\n  - file:\n      path: /etc/b\n      source: b.txt\n",
+		"recipes/app/recipe.yaml":      "steps:\n  - file:\n      path: /etc/a\n      template: templates/a.tmpl\n  - file:\n      path: /etc/b\n      source: files/b.txt\n",
 		"recipes/app/templates/a.tmpl": "token=" + token + "\n",
 		"recipes/app/files/b.txt":      "token=" + token + "\n",
 	})
 	r := winch(t, dir, fakehost.New(), false, "", "validate")
 	want := "pipelines/site.yaml:7:20: warning: this looks like a GitHub token; put it in a variable with !secret, and read the variable here\n" +
-		"recipes/app/files/b.txt:1:7: warning: this looks like a GitHub token; put it in a variable with !secret, move the file to templates/, and use template in place of source to read it with .vars\n" +
+		"recipes/app/files/b.txt:1:7: warning: this looks like a GitHub token; put it in a variable with !secret, and use template in place of source to read it with .vars\n" +
 		"recipes/app/templates/a.tmpl:1:7: warning: this looks like a GitHub token; put it in a variable with !secret, and read it with .vars\n" +
 		"winch.yaml:3:14: warning: this looks like a GitHub token; use !secret\n" +
 		"winch.yaml:6:5: warning: this looks like a GitHub token; use !secret\n"

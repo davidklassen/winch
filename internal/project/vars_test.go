@@ -87,7 +87,7 @@ groups:
 steps:
   - file:
       path: !tpl /etc/web/{{ item }}.conf
-      template: site.tmpl
+      template: templates/site.tmpl
     loop: !expr vars.web_sites
   - name: Mail only
     file:
@@ -201,7 +201,7 @@ func TestLoadVars(t *testing.T) {
 			"recipes/web/recipe.yaml": strings.Replace(web, "web_port: 80", "web_port: !expr item", 1),
 		}},
 		{name: "item-in-template-without-loop", files: map[string]string{
-			"recipes/web/recipe.yaml": web + "  - file:\n      path: /etc/web/x\n      template: site.tmpl\n",
+			"recipes/web/recipe.yaml": web + "  - file:\n      path: /etc/web/x\n      template: templates/site.tmpl\n",
 		}},
 		{name: "when-in-vars", files: map[string]string{
 			"recipes/web/recipe.yaml": strings.Replace(web, "when: !expr vars.mail_server", "when: !expr '\"web_port\" in vars'", 1),
@@ -290,9 +290,6 @@ func TestLoadVars(t *testing.T) {
 		{name: "tpl-syntax", files: map[string]string{
 			"recipes/web/recipe.yaml": strings.Replace(web, "{{ vars.web_title }}", "{{ vars.web_title ", 1),
 		}},
-		{name: "computed-template-in-stage", files: map[string]string{
-			"pipelines/site.yaml": "stages:\n  - name: web\n    hosts: all\n    steps:\n      - file:\n          path: /a\n          template: !tpl '{{ host.short }}.tmpl'\n",
-		}},
 		{name: "computed-arg-type", files: map[string]string{
 			"pipelines/site.yaml": "stages:\n  - name: web\n    hosts: all\n    steps:\n      - file:\n          path: !expr host.name\n          mode: 0644\n          contnet: x\n",
 		}},
@@ -321,9 +318,6 @@ func TestLoadVars(t *testing.T) {
 		{name: "group-beats-all-no-merge", files: map[string]string{
 			"inventories/test.yaml": strings.Replace(inv, "domain: acme.com", "domain: acme.com\n      web_sites: [x, y, z]\n      mail_server: {a: 1}", 1) +
 				"  web:\n    hosts: [monitor.acme.com]\n    vars:\n      mail_server: {b: 2}\n",
-		}},
-		{name: "computed-source-in-stage", files: map[string]string{
-			"pipelines/site.yaml": "stages:\n  - name: web\n    hosts: all\n    steps:\n      - file:\n          path: /a\n          source: !expr host.name\n",
 		}},
 		{name: "host-user-resolves-group-conflict", files: map[string]string{
 			"inventories/test.yaml": strings.Replace(inv, "address: 192.0.2.10", "address: 192.0.2.10\n    user: own", 1) +
@@ -686,7 +680,7 @@ func TestValues(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := evalOne(t, valueVars, "  - file:\n      path: /a\n      template: t.tmpl\n",
+			got := evalOne(t, valueVars, "  - file:\n      path: /a\n      template: templates/t.tmpl\n",
 				map[string]string{"recipes/r/templates/t.tmpl": tt.text})
 			if got != tt.want {
 				t.Errorf("got  %q\nwant %q", got, tt.want)
@@ -1001,36 +995,29 @@ func TestEvalErrors(t *testing.T) {
 			want: "error: winch.yaml:15:8: vars.bad: + cannot take a number and a string\n | 1 + vars.s\n | ..^"},
 		{name: "when fails before a default", vars: "  bad: !expr 1 + vars.s\n", step: "  - file:\n      path: /a\n      content: !expr vars.bad\n    when: !expr 'vars.l[5] == \"x\"'\n",
 			want: "error: recipes/r/recipe.yaml:5:11: when: index out of range: 5 (array length is 2)\n | vars.l[5] == \"x\"\n | ......^"},
-		{name: "computed template", step: "  - file:\n      path: /a\n      template: !tpl '{{ vars.s }}.tmpl'\n",
+		{name: "computed template", step: "  - file:\n      path: /a\n      template: !tpl 'templates/{{ vars.s }}.tmpl'\n",
 			files: map[string]string{"recipes/r/templates/yes.tmpl": "{{ vars.i }}"},
 			want:  "80"},
-		{name: "missing computed template", step: "  - file:\n      path: /a\n      template: !tpl '{{ vars.i }}.tmpl'\n",
+		{name: "missing computed template", step: "  - file:\n      path: /a\n      template: !tpl 'templates/{{ vars.i }}.tmpl'\n",
 			files: map[string]string{"recipes/r/templates/yes.tmpl": "x"},
 			want:  "error: recipes/r/recipe.yaml:4:17: template: recipes/r/templates/80.tmpl does not exist"},
-		{name: "computed source", step: "  - file:\n      path: /a\n      source: !expr item\n    loop: [a.txt]\n",
+		{name: "computed source", step: "  - file:\n      path: /a\n      source: !expr item\n    loop: [files/a.txt]\n",
 			files: map[string]string{"recipes/r/files/a.txt": "A\n"},
 			want:  "A\n"},
-		{name: "missing computed source", step: "  - file:\n      path: /a\n      source: !expr vars.s\n",
+		{name: "missing computed source", step: "  - file:\n      path: /a\n      source: !tpl 'files/{{ vars.s }}'\n",
 			want: "error: recipes/r/recipe.yaml:4:15: source: recipes/r/files/yes does not exist"},
-		{name: "missing template beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      template: htp.conf\n",
+		{name: "missing template beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      template: templates/htp.conf\n",
 			want: "load error: recipes/r/recipe.yaml:4:17: template: recipes/r/templates/htp.conf does not exist"},
-		{name: "missing source beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      source: nothere.txt\n",
+		{name: "missing source beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      source: files/nothere.txt\n",
 			want: "load error: recipes/r/recipe.yaml:4:15: source: recipes/r/files/nothere.txt does not exist"},
-		{name: "missing unit source beside a computed name", step: "  - unit:\n      name: !tpl '{{ vars.s }}.service'\n      source: nothere.service\n",
+		{name: "missing unit source beside a computed name", step: "  - unit:\n      name: !tpl '{{ vars.s }}.service'\n      source: files/nothere.service\n",
 			want: "load error: recipes/r/recipe.yaml:4:15: source: recipes/r/files/nothere.service does not exist"},
-		{name: "unclean source beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      source: ../x\n",
-			want: `load error: recipes/r/recipe.yaml:4:15: source: must be a clean relative path, such as "a/b.conf"`},
-		{name: "unclean template beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      template: ./t.tmpl\n",
-			files: map[string]string{"recipes/r/templates/t.tmpl": "x"},
-			want:  `load error: recipes/r/recipe.yaml:4:17: template: must be a clean relative path, such as "a/b.conf"`},
-		{name: "unclean unit source beside a computed name", step: "  - unit:\n      name: !tpl '{{ vars.s }}.service'\n      source: /a.service\n",
-			want: `load error: recipes/r/recipe.yaml:4:15: source: must be a clean relative path, such as "a/b.conf"`},
-		{name: "template reads item beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      template: t.tmpl\n",
+		{name: "template reads item beside a computed path", step: "  - file:\n      path: !tpl /etc/{{ vars.s }}\n      template: templates/t.tmpl\n",
 			files: map[string]string{"recipes/r/templates/t.tmpl": "{{ item }}"},
-			want:  "load error: recipes/r/recipe.yaml:4:17: template: t.tmpl reads item; item is defined only in a step with loop"},
+			want:  "load error: recipes/r/recipe.yaml:4:17: template: recipes/r/templates/t.tmpl reads item; item is defined only in a step with loop"},
 		{name: "computed unit content", step: "  - unit:\n      name: a.service\n      content: !tpl '{{ vars.s }}'\n",
 			want: "yes"},
-		{name: "computed unit source", step: "  - unit:\n      name: !tpl '{{ vars.s }}.service'\n      source: a.service\n",
+		{name: "computed unit source", step: "  - unit:\n      name: !tpl '{{ vars.s }}.service'\n      source: files/a.service\n",
 			files: map[string]string{"recipes/r/files/a.service": "[Unit]\n"},
 			want:  "[Unit]\n"},
 	}
@@ -1092,7 +1079,7 @@ func TestTemplateNull(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name+" file", func(t *testing.T) {
-			got := evalOne(t, vars, "  - file:\n      path: /a\n      template: t.tmpl\n",
+			got := evalOne(t, vars, "  - file:\n      path: /a\n      template: templates/t.tmpl\n",
 				map[string]string{"recipes/r/templates/t.tmpl": tt.text})
 			want := tt.want
 			if tt.col > 0 {
@@ -1215,7 +1202,7 @@ func TestStartOnlyRunningDefaults(t *testing.T) {
     vars:
       postfix_domain: acme.com
 `,
-		"recipes/web/recipe.yaml":         "vars:\n  web_name: !expr host.name\nsteps:\n  - file:\n      path: !expr '\"/etc/motd-\" + vars.tools_suffix'\n      template: motd.tmpl\n",
+		"recipes/web/recipe.yaml":         "vars:\n  web_name: !expr host.name\nsteps:\n  - file:\n      path: !expr '\"/etc/motd-\" + vars.tools_suffix'\n      template: templates/motd.tmpl\n",
 		"recipes/web/templates/motd.tmpl": "{{ vars.tools_motd }} {{ vars.site_title }} {{ vars.web_name }}\n",
 		"recipes/tools/recipe.yaml":       "vars:\n  tools_motd: !tpl \"hi {{ host.name }}\"\n  tools_path: !expr '\"/etc/\" + host.name'\n  tools_a: !expr 'vars.tools_name + \"!\"'\n  tools_name: !expr host.name\n  tools_on: true\n  tools_list: [a]\n  tools_suffix: x\nsteps: []\n",
 		"recipes/postfix/recipe.yaml":     "vars:\n  postfix_mailname: !tpl \"mail.{{ vars.postfix_domain }}\"\nsteps:\n  - file:\n      path: /etc/mailname\n      content: !expr vars.postfix_mailname\n",
@@ -1325,16 +1312,16 @@ func TestStartUsedDefaults(t *testing.T) {
 			"web1": `{"nginx_cert_path":"/etc/letsencrypt/live/example.com/fullchain.pem","nginx_domains":["example.com"],"nginx_tls":true}`,
 			"web2": `{"nginx_tls":false}`,
 		}},
-		{name: "template", steps: tlsStep + "  - file:\n      path: /etc/a\n      template: a.tmpl\n", want: map[string]string{
+		{name: "template", steps: tlsStep + "  - file:\n      path: /etc/a\n      template: templates/a.tmpl\n", want: map[string]string{
 			"web1": `{"nginx_a":"a","nginx_cert_path":"/etc/letsencrypt/live/example.com/fullchain.pem","nginx_domains":["example.com"],"nginx_tls":true}`,
 			"web2": `{"nginx_a":"a","nginx_tls":false}`,
 		}},
-		{name: "skipped-template", steps: tlsStep + "  - file:\n      path: /etc/nginx/tls2.conf\n      template: tls.tmpl\n    when: !expr vars.nginx_tls\n",
+		{name: "skipped-template", steps: tlsStep + "  - file:\n      path: /etc/nginx/tls2.conf\n      template: templates/tls.tmpl\n    when: !expr vars.nginx_tls\n",
 			files: map[string]string{"recipes/nginx/templates/tls.tmpl": "{{ vars.nginx_cert_path }}\n"}, want: map[string]string{
 				"web1": `{"nginx_cert_path":"/etc/letsencrypt/live/example.com/fullchain.pem","nginx_domains":["example.com"],"nginx_tls":true}`,
 				"web2": `{"nginx_tls":false}`,
 			}},
-		{name: "template-expr", steps: tlsStep + "  - file:\n      path: /etc/a\n      template: !expr '\"a.tmpl\"'\n", want: map[string]string{
+		{name: "template-computed", steps: tlsStep + "  - file:\n      path: /etc/a\n      template: !tpl 'templates/{{ host.short }}.tmpl'\n", want: map[string]string{
 			"web1": `{"nginx_a":"a","nginx_b":"b","nginx_cert_path":"/etc/letsencrypt/live/example.com/fullchain.pem","nginx_domains":["example.com"],"nginx_tls":true}`,
 			"web2": `{"nginx_a":"a","nginx_b":"b","nginx_tls":false}`,
 		}},
@@ -1411,7 +1398,7 @@ func TestReadsDeclare(t *testing.T) {
 			"recipes/r/recipe.yaml": strings.Replace(r, "vars.domain +", "vars.domian +", 1),
 		}, want: `recipes/r/recipe.yaml:4:16: vars.domian has no value: set it in the inventory, or give it a default; did you mean "domain"?`},
 		{name: "a misspelled read in a template", files: map[string]string{
-			"recipes/r/recipe.yaml":      r + "  - file:\n      path: /etc/t\n      template: t.tmpl\n",
+			"recipes/r/recipe.yaml":      r + "  - file:\n      path: /etc/t\n      template: templates/t.tmpl\n",
 			"recipes/r/templates/t.tmpl": "x {{ vars.domian }}\n",
 		}, want: `recipes/r/templates/t.tmpl:1:11: vars.domian has no value: set it in the inventory, or give it a default; did you mean "domain"?`},
 		{name: "an unread value of a recipe step", files: map[string]string{
@@ -1433,7 +1420,7 @@ func TestReadsDeclare(t *testing.T) {
 		}, want: `recipes/r/recipe.yaml:14:16: a read of vars names the variable, such as vars.nginx_port`},
 		{name: "reads of peers in a template", files: map[string]string{
 			"inventories/test.yaml":      strings.Replace(inv, "key: k1", "key: k1\n      role: a\n      zone: b\n      rack: c", 1),
-			"recipes/r/recipe.yaml":      r + "  - file:\n      path: /etc/t\n      template: t.tmpl\n",
+			"recipes/r/recipe.yaml":      r + "  - file:\n      path: /etc/t\n      template: templates/t.tmpl\n",
 			"recipes/r/templates/t.tmpl": "{{ for peer in vars.peers }}{{ peer.vars.role }}{{ end }}{{ vars.peers[0].vars.zone }}{{ get(vars.peers[0].vars, \"rack\") }}\n",
 			"pipelines/site.yaml":        "stages:\n  - name: a\n    hosts: web1\n    steps:\n      - recipe: r\n        vars:\n          peers: !expr match(\"all\")\n",
 		}},

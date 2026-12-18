@@ -3,15 +3,10 @@ package project
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/ast"
@@ -19,22 +14,15 @@ import (
 	"github.com/expr-lang/expr/vm"
 
 	"github.com/davidklassen/winch/internal/facts"
-	"github.com/davidklassen/winch/internal/module"
 	"github.com/davidklassen/winch/internal/yamlx"
 )
 
 type Recipe struct {
-	Name string
-	// Dir is relative to the project.
-	Dir     string
+	Name    string
 	Require []Require
 	Steps   []Step
 	// Handlers are in declared order.
-	Handlers  []*Handler
-	root      string
-	templates map[string]*template
-	// inline is true for a recipe in winch.yaml.
-	inline bool
+	Handlers []*Handler
 }
 
 // Handler is a handler of a recipe, or of a stage with Recipe nil.
@@ -105,7 +93,6 @@ type recipeFile struct {
 	Vars     *yamlx.Node   `yaml:"vars" type:"map" line:"defaults of the recipe's own variables" doc:"Defaults of the recipe's own variables. Their names start with the recipe name and _."`
 	Steps    []*yamlx.Node `yaml:"steps,required" type:"list of steps" line:"module steps, in order" doc:"Module steps, in order. A recipe cannot run another recipe."`
 	Handlers *yamlx.Node   `yaml:"handlers" type:"map of lists of steps" line:"steps that run after a change" doc:"Steps that run after a change. They run after the last step of the recipe, when a step notified them. Run winch doc handlers."`
-	inline   bool
 }
 
 func (*recipeFile) Noun() string { return "a recipe" }
@@ -145,7 +132,6 @@ func (l *loader) readRecipes() error {
 			continue
 		}
 		errs = append(errs, l.declare(rf.Vars, name)...)
-		rf.inline = p.node != nil
 		l.files[name] = &rf
 	}
 	return errors.Join(errs...)
@@ -157,8 +143,8 @@ func (l *loader) loadRecipes() error {
 	var errs []error
 	for _, name := range slices.Sorted(maps.Keys(l.files)) {
 		rf := l.files[name]
-		r := &Recipe{Name: name, Dir: "recipes/" + name, root: filepath.Join(l.dir, "recipes", name), inline: rf.inline}
-		rerrs := []error{l.parseTemplates(r)}
+		r := &Recipe{Name: name}
+		var rerrs []error
 		for _, rn := range rf.Require {
 			req, err := compileRequire(rn)
 			rerrs = append(rerrs, err)
@@ -215,43 +201,6 @@ func (l *loader) loadHandlers(n *yamlx.Node, r *Recipe) ([]*Handler, error) {
 	return out, errors.Join(errs...)
 }
 
-// parseTemplates parses every file in the templates directory of r.
-func (l *loader) parseTemplates(r *Recipe) error {
-	r.templates = map[string]*template{}
-	root, err := os.OpenRoot(filepath.Join(r.root, "templates"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("%s/templates: %w", r.Dir, err)
-	}
-	defer root.Close()
-	var errs []error
-	sc := scope{reads: &l.reads, reach: &l.reach}
-	err = fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		file := r.Dir + "/templates/" + name
-		text, err := fs.ReadFile(root.FS(), name)
-		if err != nil {
-			errs = append(errs, readError(file, err))
-			return nil
-		}
-		t, err := parseTemplate(file, text, sc)
-		errs = append(errs, err)
-		r.templates[name] = t
-		return nil
-	})
-	if err != nil {
-		errs = append(errs, fmt.Errorf("%s/templates: %w", r.Dir, err))
-	}
-	return errors.Join(errs...)
-}
-
 func (l *loader) recipe(name string, pos yamlx.Pos) (*Recipe, error) {
 	r, ok := l.recipes[name]
 	switch {
@@ -261,145 +210,6 @@ func (l *loader) recipe(name string, pos yamlx.Pos) (*Recipe, error) {
 		return nil, errReported
 	}
 	return r, nil
-}
-
-// content sets the data of a file step of r from content or source, or
-// returns its template. loops is true when the step has loop.
-func (r *Recipe) content(f *module.File, loops bool) (*template, error) {
-	switch {
-	case f.Content != nil:
-		f.Data = []byte(*f.Content)
-	case f.Source != "":
-		data, err := r.source(f.Source, f.SourcePos)
-		if err != nil {
-			return nil, err
-		}
-		f.Data = data
-	case f.Template != "":
-		if err := module.CheckRelative("template", f.Template); err != nil {
-			return nil, yamlx.Errorf(f.TemplatePos, "%v", err)
-		}
-		t, ok := r.templates[f.Template]
-		switch {
-		case ok && t == nil:
-			// The template failed to parse, and its error is reported.
-			return nil, nil
-		case !ok:
-			return nil, yamlx.Errorf(f.TemplatePos, "template: %s/templates/%s does not exist", r.Dir, f.Template)
-		case t.item && !loops:
-			return nil, yamlx.Errorf(f.TemplatePos, "template: %s reads item; %s", f.Template, itemOutsideLoop)
-		}
-		return t, nil
-	}
-	return nil, nil
-}
-
-// unitContent sets the data of a unit step of r from its content or its
-// source file.
-func (r *Recipe) unitContent(u *module.Unit) error {
-	switch {
-	case u.Content != nil:
-		u.Data = []byte(*u.Content)
-	case u.Source != "":
-		data, err := r.source(u.Source, u.SourcePos)
-		if err != nil {
-			return err
-		}
-		u.Data = data
-	}
-	return nil
-}
-
-// source returns the content of the file name in the files of r.
-func (r *Recipe) source(name string, pos yamlx.Pos) ([]byte, error) {
-	if err := module.CheckRelative("source", name); err != nil {
-		return nil, yamlx.Errorf(pos, "%v", err)
-	}
-	data, err := r.readFile("files", name)
-	if err != nil {
-		return nil, yamlx.Errorf(pos, "source: %v", err)
-	}
-	return data, nil
-}
-
-// key sets the key data of a repo step of r from key_content or its key
-// file, and returns its warnings.
-func (r *Recipe) key(k *module.Repo) ([]*yamlx.Error, error) {
-	var warnings []string
-	var err error
-	pos, prefix := k.KeyPos, "key: "
-	switch {
-	case k.KeyContent != nil:
-		pos, prefix = k.KeyContentPos, ""
-		warnings, err = k.SetKey("key_content", []byte(*k.KeyContent), time.Now())
-	case k.Key != "":
-		var data []byte
-		data, err = r.readFile("files", k.Key)
-		if err == nil {
-			warnings, err = k.SetKey(r.Dir+"/files/"+k.Key, data, time.Now())
-		}
-	}
-	if err != nil {
-		return nil, yamlx.Errorf(pos, "%s%v", prefix, err)
-	}
-	var out []*yamlx.Error
-	for _, w := range warnings {
-		out = append(out, yamlx.Errorf(pos, "%s%s", prefix, w))
-	}
-	return out, nil
-}
-
-// fileTemplates returns the templates of the file step st with the
-// arguments n. A computed template name gives all templates of the recipe,
-// unless it reads only item. Then a literal loop gives the templates that the
-// items name, and a !tpl name gives the templates that match its text.
-func (r *Recipe) fileTemplates(st Step, n *yamlx.Node) []*template {
-	i := slices.IndexFunc(n.Pairs, func(p yamlx.Pair) bool { return p.Key == "template" })
-	if i < 0 {
-		return nil
-	}
-	v := n.Pairs[i].Value
-	var names []string
-	if v.Tag == "" {
-		name, _ := v.Value.(string)
-		names = []string{name}
-	} else if c := st.args.computed[v]; st.loop == nil || c.data {
-		names = slices.Collect(maps.Keys(r.templates))
-	} else if l, ok := loopNames(st.loop, c); ok {
-		names = l
-	} else {
-		names = slices.Collect(maps.Keys(r.templates))
-		if c.tmpl != nil {
-			re := c.tmpl.namePattern()
-			names = slices.DeleteFunc(names, func(n string) bool { return !re.MatchString(n) })
-		}
-	}
-	var out []*template
-	for _, name := range names {
-		if t := r.templates[name]; t != nil {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
-// fileSources returns the source names of the file step st with the
-// arguments f and n, and the position of source. A computed name gives the
-// names of a literal loop when it reads only item, else none.
-func fileSources(st Step, f *module.File, n *yamlx.Node) ([]string, yamlx.Pos) {
-	i := slices.IndexFunc(n.Pairs, func(p yamlx.Pair) bool { return p.Key == "source" })
-	if i < 0 {
-		return nil, yamlx.Pos{}
-	}
-	v := n.Pairs[i].Value
-	if v.Tag == "" {
-		return []string{f.Source}, v.Pos
-	}
-	if c := st.args.computed[v]; st.loop != nil && !c.data {
-		names, _ := loopNames(st.loop, c)
-		return names, v.Pos
-	}
-	return nil, v.Pos
 }
 
 // loopNames returns the value of c for each item of loop, when the loop is a
@@ -418,47 +228,6 @@ func loopNames(loop *value, c *computed) ([]string, bool) {
 		out = append(out, s)
 	}
 	return out, true
-}
-
-// readFile reads name in the directory sub of r. It does not follow a
-// symbolic link out of that directory.
-func (r *Recipe) readFile(sub, name string) ([]byte, error) {
-	file := r.Dir + "/" + sub + "/" + name
-	f, err := os.OpenInRoot(filepath.Join(r.root, sub), name)
-	if err != nil {
-		return nil, readError(file, err)
-	}
-	defer f.Close()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return nil, readError(file, err)
-	}
-	return data, nil
-}
-
-// executable reports whether the file name in the files of r has an execute
-// bit.
-func (r *Recipe) executable(name string) bool {
-	f, err := os.OpenInRoot(filepath.Join(r.root, "files"), name)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	return err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0
-}
-
-func readError(file string, err error) error {
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%s does not exist", file)
-	case errors.Is(err, syscall.EISDIR):
-		return fmt.Errorf("%s is a directory", file)
-	}
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		err = pe.Err
-	}
-	return fmt.Errorf("read %s: %w", file, err)
 }
 
 func compileRequire(n *yamlx.Node) (Require, error) {

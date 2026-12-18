@@ -14,12 +14,12 @@ steps:
       content: !tpl "{{ host.name }}\n"
   - file:
       path: /etc/postfix/vmailbox
-      template: vmailbox.tmpl
+      template: templates/vmailbox.tmpl
     then: postmap /etc/postfix/vmailbox
     notify: reload
   - file:
       path: /etc/postfix/main.cf
-      template: main.cf.tmpl
+      template: templates/main.cf.tmpl
       validate: postfix check
     # inet_interfaces takes effect only after a restart.
     notify: restart
@@ -30,7 +30,7 @@ steps:
     notify: restart
   - file:
       path: /etc/aliases
-      template: aliases.tmpl
+      template: templates/aliases.tmpl
     then: newaliases
   - service:
       name: postfix

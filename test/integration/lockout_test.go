@@ -19,7 +19,7 @@ steps:
       name: nftables
   - file:
       path: /etc/nftables.conf
-      template: nftables.conf.tmpl
+      template: templates/nftables.conf.tmpl
       mode: "0755"
       validate: nft -c -f /etc/nftables.conf
     notify: reload

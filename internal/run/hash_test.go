@@ -67,7 +67,7 @@ var hashFiles = map[string]string{
 	"recipes/app/recipe.yaml": `steps:
   - file:
       path: /etc/app.conf
-      template: app.tmpl
+      template: templates/app.tmpl
     notify: reload
 handlers:
   reload:
@@ -495,5 +495,30 @@ func TestHashUnlessStderr(t *testing.T) {
 	}
 	if a, b := plan("curl: (7) Failed to connect after 0 ms"), plan("curl: (7) Failed to connect after 1 ms"); a != b {
 		t.Errorf("the stderr of a failed unless changed the hash: %s and %s", a, b)
+	}
+}
+
+// spec: Running a pipeline/Plan
+func TestHashOutsideFile(t *testing.T) {
+	hash := func(tmpl string) string {
+		dir := vmtest.WriteProject(t, map[string]string{
+			"infra/winch.yaml":              "name: acme\ninventory: test\n",
+			"infra/inventories/test.yaml":   "hosts:\n  web1: {}\n",
+			"infra/pipelines/site.yaml":     steps("      - recipe: app\n"),
+			"infra/recipes/app/recipe.yaml": "steps:\n  - file:\n      path: /etc/app.conf\n      template: ../../../app/app.tmpl\n",
+			"app/app.tmpl":                  tmpl,
+		})
+		p, err := project.Load(t.Context(), filepath.Join(dir, "infra"), "", "site", nil, project.Keys{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.MakePlan(context.Background(), p, fakehost.New().Connector(), run.Options{}).Hash()
+	}
+	base := hash("{{ \"\" }}a\n")
+	if again := hash("{{ \"\" }}a\n"); again != base {
+		t.Errorf("two plans of the same state: %s and %s", base, again)
+	}
+	if got := hash("{{ \"\" + \"\" }}a\n"); got == base {
+		t.Errorf("an edit of a template outside the project keeps the hash %s", got)
 	}
 }

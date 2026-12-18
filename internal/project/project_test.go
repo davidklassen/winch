@@ -463,10 +463,10 @@ steps:
   - name: Site
     file:
       path: /etc/nginx/sites-available/default
-      template: sites/default.tmpl
+      template: templates/sites/default.tmpl
   - file:
       path: /etc/nginx/snippets/tls.conf
-      source: snippets/tls.conf
+      source: files/snippets/tls.conf
 `,
 	"recipes/nginx/templates/sites/default.tmpl": "server_name {{ host.name }};\n",
 	"recipes/nginx/files/snippets/tls.conf":      "ssl_protocols TLSv1.3;\n",
@@ -518,20 +518,20 @@ func TestLoadRecipes(t *testing.T) {
 			"recipes/nginx/recipe.yaml": "require: !expr 'facts.os.id == \"debian\"'\nsteps: []\n",
 		}},
 		{name: "template-names-in-branches", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      template: bad.tmpl\n"),
+			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      template: templates/bad.tmpl\n"),
 			"recipes/nginx/templates/bad.tmpl": "{{ if fact.os }}a{{ end }}{{ for x in host.nmae }}b{{ end }}\n" +
 				"{{ hots.name.x }} {{ hots }}\n" +
 				"{{ for row in [facts.os] }}{{ name }}{{ row.y }}{{ end }}\n",
 		}},
 		{name: "template-block-not-closed", files: map[string]string{
-			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: bad.tmpl\n"),
+			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: templates/bad.tmpl\n"),
 			"recipes/nginx/templates/bad.tmpl": "{{ if true }}\n  {{ for x in [1] }}{{ x }}{{ end }}\n",
 		}},
 		{name: "template-stray-end-inline", files: map[string]string{
 			"pipelines/site.yaml": stage("      - file:\n          path: /a\n          content: !tpl 'a {{ end }}'\n"),
 		}},
 		{name: "template-parse-error-mid-line", files: map[string]string{
-			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: bad.tmpl\n"),
+			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: templates/bad.tmpl\n"),
 			"recipes/nginx/templates/bad.tmpl": "a {{ host.name ) }}\n",
 		}},
 		{name: "recipe-without-file", files: map[string]string{
@@ -558,17 +558,14 @@ func TestLoadRecipes(t *testing.T) {
 			"pipelines/site.yaml": stage("      - recipe: nginx\n        foo: 1\n"),
 		}},
 		{name: "missing-template", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      template: nope.tmpl\n"),
+			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      template: templates/nope.tmpl\n"),
 		}},
 		{name: "missing-source", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      source: nope.conf\n"),
+			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      source: files/nope.conf\n"),
 		}},
 		{name: "unit-recipe", files: map[string]string{
-			"recipes/nginx/recipe.yaml":       recipe("  - unit:\n      name: app.service\n      source: app.service\n"),
+			"recipes/nginx/recipe.yaml":       recipe("  - unit:\n      name: app.service\n      source: files/app.service\n"),
 			"recipes/nginx/files/app.service": "[Service]\nExecStart=/bin/true\n",
-		}},
-		{name: "unit-in-stage", files: map[string]string{
-			"pipelines/site.yaml": stage("      - unit:\n          name: app.service\n          source: app.service\n"),
 		}},
 		{name: "assert", files: map[string]string{
 			"pipelines/site.yaml": stage("      - assert:\n          command: \"true\"\n          message: x\n"),
@@ -589,38 +586,29 @@ func TestLoadRecipes(t *testing.T) {
 			"recipes/nginx/recipe.yaml": recipe("  - pkg:\n      name: nginx\n    notify: reload\nhandlers:\n  reload:\n    - service:\n        name: nginx\n"),
 		}},
 		{name: "unit-missing-source", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe("  - unit:\n      name: app.service\n      source: nope.service\n"),
+			"recipes/nginx/recipe.yaml": recipe("  - unit:\n      name: app.service\n      source: files/nope.service\n"),
 		}},
 		{name: "source-is-directory", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      source: snippets\n"),
+			"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      source: files/snippets\n"),
 		}},
 		{name: "template-parse-error", files: map[string]string{
-			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: bad.tmpl\n"),
+			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: templates/bad.tmpl\n"),
 			"recipes/nginx/templates/bad.tmpl": "line 1\n{{ if true }}\n",
 		}},
 		{name: "template-unknown-name", files: map[string]string{
-			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: bad.tmpl\n"),
+			"recipes/nginx/recipe.yaml":        recipe("  - file:\n      path: /a\n      template: templates/bad.tmpl\n"),
 			"recipes/nginx/templates/bad.tmpl": "a\n  {{ vars.domain }}\n{{ if facts.os != nil }}{{ facts.os.x }}{{ hots.name }}{{ end }}\n",
 		}},
-		{name: "template-in-stage", files: map[string]string{
-			"pipelines/site.yaml": stage("      - file:\n          path: /a\n          template: a.tmpl\n      - file:\n          path: /b\n          source: b\n"),
-		}},
-		{name: "repo-key-outside-files", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "../a.asc")),
-		}},
-		{name: "repo-key-in-stage", files: map[string]string{
-			"pipelines/site.yaml": stage(repoStep("      ", "a.asc")),
-		}},
 		{name: "repo-key-not-armored", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "a.asc")),
+			"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "files/a.asc")),
 			"recipes/nginx/files/a.asc": "not a key\n",
 		}},
 		{name: "repo-key-not-armored-computed-suite", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe(strings.Replace(repoStep("  ", "a.asc"), "suite: trixie", "suite: !expr facts.os.codename", 1)),
+			"recipes/nginx/recipe.yaml": recipe(strings.Replace(repoStep("  ", "files/a.asc"), "suite: trixie", "suite: !expr facts.os.codename", 1)),
 			"recipes/nginx/files/a.asc": "not a key\n",
 		}},
 		{name: "repo-key-missing", files: map[string]string{
-			"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "a.asc")),
+			"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "files/a.asc")),
 		}},
 		{name: "require-untagged", files: map[string]string{
 			"recipes/nginx/recipe.yaml": "require:\n  - facts.os.id == \"debian\"\nsteps: []\n",
@@ -669,7 +657,7 @@ func TestLoadRepoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := writeProject(t, with(nginx, map[string]string{
-		"recipes/nginx/recipe.yaml":      recipe(repoStep("  ", "keys/a.asc")),
+		"recipes/nginx/recipe.yaml":      recipe(repoStep("  ", "files/keys/a.asc")),
 		"recipes/nginx/files/keys/a.asc": string(key),
 	}))
 	p, err := Load(t.Context(), dir, "", "site", nil, Keys{})
@@ -689,7 +677,7 @@ func TestLoadRepoKeyExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := writeProject(t, with(nginx, map[string]string{
-		"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "a.asc")),
+		"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "files/a.asc")),
 		"recipes/nginx/files/a.asc": string(expired),
 	}))
 	const wantErr = "recipes/nginx/recipe.yaml:7:12: key: recipes/nginx/files/a.asc: the key 98E68808D2F3430CFF79D49BADF72694C8CF341E expired on 2024-12-31; get the current key of the vendor"
@@ -709,7 +697,7 @@ func TestLoadRepoKeyExpiry(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := writeProject(t, with(nginx, map[string]string{
-				"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "a.asc")),
+				"recipes/nginx/recipe.yaml": recipe(repoStep("  ", "files/a.asc")),
 				"recipes/nginx/files/a.asc": tt.key,
 			}))
 			want := "recipes/nginx/recipe.yaml:7:12: key: recipes/nginx/files/a.asc: " + tt.want
@@ -775,18 +763,18 @@ func TestLoadExecutableSourceWarning(t *testing.T) {
 		perm                     os.FileMode
 		want                     string
 	}{
-		{"executable", "backup.sh", "", "", 0o755, want},
-		{"owner executes", "backup.sh", "", "", 0o744, want},
-		{"group executes", "backup.sh", "", "", 0o654, want},
-		{"others execute", "backup.sh", "", "", 0o645, want},
-		{"executable with mode", "backup.sh", `"0755"`, "", 0o755, ""},
-		{"executable with mode 0644", "backup.sh", `"0644"`, "", 0o755, ""},
-		{"executable with computed mode", "backup.sh", `!expr '"0755"'`, "", 0o755, ""},
-		{"not executable", "backup.sh", "", "", 0o644, ""},
-		{"computed source in a literal loop", "!expr item", "", "[backup.sh]", 0o755, want},
-		{"computed source in a literal loop, not executable", "!expr item", "", "[backup.sh]", 0o644, ""},
-		{"computed source in a computed loop", "!expr item", "", `!expr '["backup.sh"]'`, 0o755, ""},
-		{"computed source names a directory", "!expr item", "", "[bin]", 0o644, ""},
+		{"executable", "files/backup.sh", "", "", 0o755, want},
+		{"owner executes", "files/backup.sh", "", "", 0o744, want},
+		{"group executes", "files/backup.sh", "", "", 0o654, want},
+		{"others execute", "files/backup.sh", "", "", 0o645, want},
+		{"executable with mode", "files/backup.sh", `"0755"`, "", 0o755, ""},
+		{"executable with mode 0644", "files/backup.sh", `"0644"`, "", 0o755, ""},
+		{"executable with computed mode", "files/backup.sh", `!expr '"0755"'`, "", 0o755, ""},
+		{"not executable", "files/backup.sh", "", "", 0o644, ""},
+		{"computed source in a literal loop", "!expr item", "", "[files/backup.sh]", 0o755, want},
+		{"computed source in a literal loop, not executable", "!expr item", "", "[files/backup.sh]", 0o644, ""},
+		{"computed source in a computed loop", "!tpl 'files/{{ item }}'", "", `!expr '["backup.sh"]'`, 0o755, ""},
+		{"computed source names a directory", "!expr item", "", "[files/bin]", 0o644, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			step := "  - file:\n      path: /usr/local/bin/backup.sh\n      source: " + tt.source + "\n"
@@ -958,9 +946,8 @@ func TestComputedRepoKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	tests := []struct{ name, key, want string }{
-		{"key file", "a.asc", `"key_data":"` + base64.StdEncoding.EncodeToString(key) + `"`},
-		{"missing file", "b.asc", "error: recipes/nginx/recipe.yaml:9:12: key: recipes/nginx/files/b.asc does not exist"},
-		{"outside files", "../a.asc", "error: recipes/nginx/recipe.yaml:9:12: key: must be a clean relative path"},
+		{"key file", "files/a.asc", `"key_data":"` + base64.StdEncoding.EncodeToString(key) + `"`},
+		{"missing file", "files/b.asc", "error: recipes/nginx/recipe.yaml:9:12: key: recipes/nginx/files/b.asc does not exist"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -999,9 +986,9 @@ func TestRender(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			step := "  - file:\n      path: /a\n      template: t.tmpl\n"
+			step := "  - file:\n      path: /a\n      template: templates/t.tmpl\n"
 			if tt.template == "" {
-				step = "  - file:\n      path: /a\n      source: s.bin\n"
+				step = "  - file:\n      path: /a\n      source: files/s.bin\n"
 			}
 			dir := writeProject(t, map[string]string{
 				"inventories/test.yaml":      "hosts:\n  web1.acme.com:\n    address: 192.0.2.1\n  web2: {}\n",
@@ -1043,15 +1030,20 @@ func TestRender(t *testing.T) {
 // spec: Recipes
 func TestSourceLinkOutOfRecipe(t *testing.T) {
 	dir := writeProject(t, with(nginx, map[string]string{
-		"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      source: key\n"),
+		"recipes/nginx/recipe.yaml": recipe("  - file:\n      path: /a\n      source: files/key\n"),
 		"secret":                    "private key\n",
 	}))
 	if err := os.Symlink("../../../secret", filepath.Join(dir, "recipes/nginx/files/key")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Load(t.Context(), dir, "", "site", nil, Keys{})
-	if err == nil || !strings.Contains(err.Error(), "recipes/nginx/recipe.yaml:4:15: source: read recipes/nginx/files/key:") {
-		t.Errorf("a source link out of the recipe: %v", err)
+	if got, want := stepData(t, dir), "private key\n"; got != want {
+		t.Errorf("a source link out of the recipe: got %q, want %q", got, want)
+	}
+	if err := os.Remove(filepath.Join(dir, "secret")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stepData(t, dir), "load error: recipes/nginx/recipe.yaml:4:15: source: recipes/nginx/files/key does not exist"; got != want {
+		t.Errorf("a source link to no file: got %q, want %q", got, want)
 	}
 }
 

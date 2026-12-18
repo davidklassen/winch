@@ -1,2 +1,0 @@
-pipelines/site.yaml:7:21: a step in a stage cannot use template; use it in a recipe
-pipelines/site.yaml:10:19: a step in a stage cannot use source; use it in a recipe

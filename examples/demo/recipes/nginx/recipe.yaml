@@ -10,7 +10,7 @@ steps:
     notify: reload
   - file:
       path: /etc/nginx/snippets/tls.conf
-      source: tls.conf
+      source: files/tls.conf
     notify: reload
   - name: Only our sites (removes Debian's default)
     dir:

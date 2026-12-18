@@ -27,13 +27,12 @@ type Repo struct {
 	Suite      string        `yaml:"suite" json:"suite,omitempty" line:"required without absent; such as trixie" doc:"Required without absent. Such as trixie. A flat suite ends in /."`
 	SuitePos   yamlx.Pos     `json:"-"`
 	Components yamlx.Strings `yaml:"components" json:"components,omitempty" line:"such as main" doc:"Such as main. They are required, except for a flat suite, which has none."`
-	Key        string        `yaml:"key" json:"-" line:"key file in the recipe's files/" doc:"Key file in the recipe's files/ directory: an ASCII-armored OpenPGP public key. Download the vendor's key once and keep it in the project. A step has at most one of key and key_content."`
+	Key        string        `yaml:"key" json:"-" line:"path of the key file" doc:"Path of the key file, relative to the directory of the file that holds the step, or absolute. The file holds an ASCII-armored OpenPGP public key. Download the vendor's key once and keep it in the project. A step has at most one of key and key_content."`
 	KeyPos     yamlx.Pos     `json:"-"`
 	KeyContent *string       `yaml:"key_content" json:"-" line:"key text, in place of key" doc:"Key text, in place of key: an ASCII-armored OpenPGP public key. A step has at most one of key and key_content."`
 	// KeyContentPos is the position of key_content.
 	KeyContentPos yamlx.Pos `json:"-"`
-	// KeyData is key_content, or the content of the key file in the recipe's
-	// files.
+	// KeyData is key_content, or the content of the key file.
 	KeyData []byte `json:"key_data,omitempty"`
 	Absent  bool   `yaml:"absent" json:"absent,omitempty" line:"remove the source and its key" doc:"Remove the source file and the key file. The check fails when the source file holds an entry that is not one deb entry, so the step never removes another source. The next pkg step that installs a package refreshes the index."`
 	// Removed are the paths that earlier steps of the host remove. The
@@ -134,8 +133,6 @@ func (r *Repo) CheckField(key string) error {
 				return &yamlx.FieldError{Field: "components", Msg: fmt.Sprintf("element %d %s", i+1, spaceMsg)}
 			}
 		}
-	case "key":
-		return CheckRelative("key", r.Key)
 	}
 	return nil
 }

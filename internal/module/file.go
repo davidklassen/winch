@@ -31,9 +31,9 @@ import (
 type File struct {
 	Path        string    `yaml:"path,required" json:"path" line:"absolute" doc:"Absolute. The step creates missing parent directories, owned by root with mode 0755."`
 	Content     *string   `yaml:"content" json:"-" line:"literal text" doc:"Literal text. A step without content, template, source, copy_from, or stock sets only the owner, group, and mode that it gives, with no defaults, of a file that exists. When that file is missing, the plan says does not exist yet. Apply fails when it is still missing."`
-	Template    string    `yaml:"template" json:"-" line:"file in the recipe's templates/" doc:"File in the recipe's templates/ directory. Its output is the content."`
+	Template    string    `yaml:"template" json:"-" line:"path of a template file" doc:"Path of a template file, relative to the directory of the file that holds the step, or absolute. Its output is the content."`
 	TemplatePos yamlx.Pos `json:"-"`
-	Source      string    `yaml:"source" json:"-" line:"file in the recipe's files/" doc:"File in the recipe's files/ directory. Its bytes are the content."`
+	Source      string    `yaml:"source" json:"-" line:"path of a file" doc:"Path of a file, relative to the directory of the file that holds the step, or absolute. Its bytes are the content."`
 	SourcePos   yamlx.Pos `json:"-"`
 	CopyFrom    string    `yaml:"copy_from" json:"copy_from,omitempty" line:"file on the host" doc:"File on the host. Its bytes are the content. Its permission bits, without the write bits of the group and others, are the default mode. The default owner and group stay root: the owner of the source does not carry over."`
 	Stock       bool      `yaml:"stock" json:"stock,omitempty" line:"content that the package ships" doc:"Content that the package ships for path, from the installed version. The package also gives the default owner, group, and mode."`
@@ -95,10 +95,6 @@ func (f *File) CheckField(key string) error {
 		return checkPath(f.Path)
 	case "validate":
 		return checkCommand("validate", f.Validation)
-	case "template":
-		return CheckRelative("template", f.Template)
-	case "source":
-		return CheckRelative("source", f.Source)
 	case "copy_from":
 		if f.CopyFrom != "" {
 			return checkAbs("copy_from", f.CopyFrom)
@@ -155,13 +151,6 @@ func CheckSeconds(field string, n int) error {
 	}
 	if int64(n) > maxSeconds {
 		return &yamlx.FieldError{Field: field, Msg: fmt.Sprintf("%d is above %d seconds", n, maxSeconds)}
-	}
-	return nil
-}
-
-func CheckRelative(field, p string) error {
-	if p != "" && (!fs.ValidPath(p) || p == ".") {
-		return &yamlx.FieldError{Field: field, Msg: `must be a clean relative path, such as "a/b.conf"`}
 	}
 	return nil
 }

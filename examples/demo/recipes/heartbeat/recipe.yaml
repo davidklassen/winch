@@ -3,7 +3,7 @@
 steps:
   - unit:
       name: !expr item
-      source: !expr item
+      source: !tpl files/{{ item }}
     loop: [heartbeat.service, heartbeat-report.service, heartbeat-report.timer]
     notify: restart
   - service:

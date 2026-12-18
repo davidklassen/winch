@@ -668,10 +668,11 @@ func replaceFile(path string, data []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
-// scanProject returns a warning for each private key or token in the
-// project files that is not a !secret, and the SHA-256 of each file by its
-// path. It calls plain with the text of each file.
-func scanProject(dir, project string, plain func([]byte)) ([]*yamlx.Error, map[string]string, error) {
+// scanProject returns a warning for each private key or token that is not a
+// !secret, in the YAML files of the project and in the files of named, and
+// the SHA-256 of each file by its path. It calls plain with the text of each
+// file.
+func scanProject(dir, project string, named *stepFiles, plain func([]byte)) ([]*yamlx.Error, map[string]string, error) {
 	invs, pipelines, recipes, err := projectFiles(dir)
 	if err != nil {
 		return nil, nil, err
@@ -684,50 +685,33 @@ func scanProject(dir, project string, plain func([]byte)) ([]*yamlx.Error, map[s
 	for _, f := range recipes {
 		kinds[f] = "recipe"
 	}
-	for _, sub := range []string{"templates", "files"} {
-		roots, err := filepath.Glob(filepath.Join(dir, "recipes", "*", sub))
-		if err != nil {
-			return nil, nil, err
+	for _, file := range slices.Sorted(maps.Keys(named.byPath)) {
+		if slices.Contains(files, file) {
+			continue
 		}
-		for _, root := range roots {
-			// The recipe reads a linked directory too.
-			real, err := filepath.EvalSymlinks(root)
-			if err != nil {
-				return nil, nil, err
-			}
-			err = filepath.WalkDir(real, func(path string, d fs.DirEntry, err error) error {
-				if err != nil || !d.Type().IsRegular() {
-					return err
-				}
-				rel, err := filepath.Rel(real, path)
-				if err != nil {
-					return err
-				}
-				rel, err = filepath.Rel(dir, filepath.Join(root, rel))
-				if err != nil {
-					return err
-				}
-				files = append(files, filepath.ToSlash(rel))
-				kinds[filepath.ToSlash(rel)] = sub
-				return nil
-			})
-			if err != nil {
-				return nil, nil, err
-			}
+		files = append(files, file)
+		kinds[file] = "source"
+		if named.byPath[file].asTemplate {
+			kinds[file] = "template"
 		}
 	}
 	var out []*yamlx.Error
 	sums := map[string]string{}
 	seen := map[string]bool{}
 	for _, file := range files {
-		path, data, err := readProjectFile(dir, file)
-		if err != nil {
-			return nil, nil, err
+		var data []byte
+		if f := named.byPath[file]; f != nil {
+			data = f.data
+		} else {
+			var path string
+			if path, data, err = readProjectFile(dir, file); err != nil {
+				return nil, nil, err
+			}
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
 		}
-		if seen[path] {
-			continue
-		}
-		seen[path] = true
 		plain(data)
 		sum := sha256.Sum256(data)
 		sums[file] = hex.EncodeToString(sum[:])
@@ -738,10 +722,10 @@ func scanProject(dir, project string, plain func([]byte)) ([]*yamlx.Error, map[s
 		var vars map[int]bool
 		fix := "put it in a variable with !secret, and read the variable here"
 		switch kinds[file] {
-		case "templates":
+		case "template":
 			fix = "put it in a variable with !secret, and read it with .vars"
-		case "files":
-			fix = "put it in a variable with !secret, move the file to templates/, and use template in place of source to read it with .vars"
+		case "source":
+			fix = "put it in a variable with !secret, and use template in place of source to read it with .vars"
 		case "inventory":
 			fix = "move it into vars with !secret"
 			fallthrough

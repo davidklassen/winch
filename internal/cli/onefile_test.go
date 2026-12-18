@@ -56,7 +56,7 @@ var manyFiles = map[string]string{
 steps:
   - unit:
       name: app.service
-      source: app.service
+      source: files/app.service
     notify: restart
 handlers:
   restart:

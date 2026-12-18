@@ -40,8 +40,8 @@ pipelines/
 recipes/
   nginx/
     recipe.yaml          a recipe: variables, steps, and handlers
-    templates/site.tmpl  the templates of the recipe
-    files/tls.conf       the files of the recipe
+    templates/site.tmpl  a template that a step names
+    files/tls.conf       a file that a step names
 `),
 		doc.Paragraph(`The name of an inventory or a pipeline is its file name without .yaml. Plan and apply then name the pipeline: winch plan site.`),
 		doc.Paragraph(`An inventory, a pipeline, or a recipe can also be a key in winch.yaml, under inventories, pipelines, or recipes. The value of the key is the content of the file. A name in both places is an error.`),
@@ -116,7 +116,7 @@ var pipelineTopic = doc.Topic{
 		doc.Heading("Order"),
 		doc.Paragraph(`Stages run in order. A stage starts when the previous stage finished on all its hosts. Inside a stage, each host runs its steps in order, without waiting for other hosts. A stage that matches no host is skipped. --stages runs only some stages, and --hosts only some hosts.`),
 		doc.Heading("Steps of a stage"),
-		doc.Paragraph(`A step in a stage can use a module directly. It cannot use template, source, or the key of repo: those read the files of a recipe.`),
+		doc.Paragraph(`A step in a stage can use a module directly.`),
 		doc.Heading("Failures"),
 		doc.Paragraph(`When a host fails, the other running hosts of the stage finish it. A failure in a stage, also in a step, a health gate, or the plan, stops the pipeline after that stage. A host that failed in the plan takes no part in any stage, so its failure counts at the first stage that matches it. No later stage starts, and each of its hosts with a change in the plan fails, such as with "not started: etcd1 failed in stage etcd". To run the later stages without a failed host, leave it out with --hosts. A new run is the resume: steps that already succeeded check as ok.`),
 		doc.Example(`# pipelines/site.yaml
@@ -161,13 +161,15 @@ var recipeTopic = doc.Topic{
 	Blocks: []doc.Block{
 		doc.Paragraph(`A recipe is a named group of steps that you can use again, with its own variables, templates, and files.`),
 		doc.Heading("Files"),
-		doc.Paragraph(`A recipe is a directory in recipes/ with a recipe.yaml, and optional templates/ and files/ directories. Or it is a key in recipes of winch.yaml, without templates or files. winch loads every recipe for every command, also a recipe that no pipeline uses.`),
+		doc.Paragraph(`A recipe is a directory in recipes/ with a recipe.yaml, and the templates and files that its steps name. Or it is a key in recipes of winch.yaml. winch loads every recipe for every command, also a recipe that no pipeline uses.`),
 		doc.Heading("Names"),
 		doc.Paragraph(`A recipe name has lowercase letters, digits, and _. It can be the name of a module.`),
 		doc.Heading("Running a recipe"),
 		doc.Paragraph(`A step runs a recipe with recipe: <name>. A recipe step has only name, recipe, vars, and when. A recipe runs at most once per host in a run. Two stages can run the same recipe when their hosts do not overlap. A recipe cannot run another recipe.`),
 		doc.Heading("Templates and files"),
-		doc.Paragraph(`template reads from the templates/ directory of the recipe, and source from files/. Paths can name subdirectories. A template file uses the language of !tpl. Run winch doc templates.`),
+		doc.Paragraph(`template, source, and the key of repo name a file by its path. A relative path starts at the directory of the file that holds the step: recipes/nginx/ for a step in recipes/nginx/recipe.yaml, and the project directory for a step in winch.yaml. A path can name a file outside the project, such as ../../../app/app.conf. An absolute path works too. winch does not expand ~. templates/ and files/ are ordinary directories.`),
+		doc.Paragraph(`A template file uses the language of !tpl. Run winch doc templates.`),
+		doc.Paragraph(`winch reads these files when it loads the project. For a computed name, it reads each file that the name can give. With a literal loop, these are the files that the elements name. Any other computed name gives the files that fit its text, below the directory that the text starts with: !tpl 'templates/{{ host.name }}.tmpl' gives each file below templates/ that ends in .tmpl. An !expr gives every file below the directory of the file that holds the step. So start a computed name with its directory as text.`),
 		doc.Example(`# recipes/nginx/recipe.yaml
 require:
   - !expr facts.os.id in ["debian", "ubuntu"]
@@ -179,7 +181,7 @@ steps:
   - name: Configure the site
     file:
       path: /etc/nginx/sites-enabled/default
-      template: site.tmpl
+      template: templates/site.tmpl
       validate: nginx -t
     notify: reload
   - service:
@@ -578,7 +580,7 @@ var secretsTopic = doc.Topic{
 		doc.Paragraph(`A secret in a command does not show in the process list of the host. A program that the command starts with the secret as an argument, such as psql -c, does show it.`),
 		doc.Heading("Warnings and errors"),
 		doc.List(
-			`winch warns about text in project files that looks like a private key or a token, and is not a !secret.`,
+			`winch warns about text that looks like a private key or a token, and is not a !secret. It looks in the YAML files of the project and in the files that steps name.`,
 			`winch warns about a file step whose content reads a secret and whose mode is missing or lets others read it. Inside a range, only the fields of the element that the body reads count, such as .name.`,
 			`A !secret in a certbot hook is an error: certbot stores its hooks in a file that other users can read. A hook that reads a secret through match() fails the host.`,
 		),

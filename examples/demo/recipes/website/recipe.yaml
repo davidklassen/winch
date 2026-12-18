@@ -18,15 +18,15 @@ steps:
       purge: true
   - file:
       path: !tpl "{{ vars.website_root }}/index.html"
-      template: index.html.tmpl
+      template: templates/index.html.tmpl
   - file:
       path: !tpl "{{ vars.website_root }}/{{ item }}.html"
-      template: page.html.tmpl
+      template: templates/page.html.tmpl
     loop: !expr vars.website_pages
   - name: Keep search engines out
     file:
       path: !tpl "{{ vars.website_root }}/robots.txt"
-      source: robots.txt
+      source: files/robots.txt
     when: !expr vars.website_private
   - name: The user of /private
     file:
@@ -37,7 +37,7 @@ steps:
       mode: "0640"
   - file:
       path: !tpl /etc/nginx/sites-available/{{ vars.domain }}
-      template: site.tmpl
+      template: templates/site.tmpl
       validate: nginx -t
     notify: nginx.reload
   - link:

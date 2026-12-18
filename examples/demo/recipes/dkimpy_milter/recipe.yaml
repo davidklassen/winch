@@ -9,7 +9,7 @@ steps:
     notify: restart
   - file:
       path: /etc/dkimpy-milter/dkimpy-milter.conf
-      template: dkimpy-milter.conf.tmpl
+      template: templates/dkimpy-milter.conf.tmpl
     notify: restart
   - service:
       name: dkimpy-milter

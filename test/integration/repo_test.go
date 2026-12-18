@@ -300,7 +300,7 @@ func TestRepoAfterAbsentStep(t *testing.T) {
       url: ` + signedURL + `
       suite: ` + suite + `
       components: [main]
-      key: signed.asc
+      key: files/signed.asc
 `,
 		"recipes/signed/files/signed.asc": string(vmtest.RepoKey),
 	})
@@ -336,7 +336,7 @@ func TestMirrorSource(t *testing.T) {
       url: ` + signedURL + `
       suite: ` + osRelease().codename + `
       components: [main]
-      key: signed.asc
+      key: files/signed.asc
   - pkg:
       name: winch-signed
 `,
@@ -378,7 +378,7 @@ func TestPlanAfterRepo(t *testing.T) {
 	vm.MustRun(t, "rm -f /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list.d/winch-debian.sources && apt-get update -q >/dev/null && "+oldSigned)
 	suite := osRelease().codename
 	repo := func(name, url string) string {
-		return "  - repo:\n      name: " + name + "\n      url: " + url + "\n      suite: " + suite + "\n      components: [main]\n      key: signed.asc\n"
+		return "  - repo:\n      name: " + name + "\n      url: " + url + "\n      suite: " + suite + "\n      components: [main]\n      key: files/signed.asc\n"
 	}
 	project := func(steps ...string) string {
 		return vmtest.WriteProject(t, map[string]string{

@@ -45,12 +45,12 @@ steps:
   - name: Virtual users only (a later file cannot drop the system auth include)
     file:
       path: /etc/dovecot/conf.d/10-auth.conf
-      source: 10-auth.conf
+      source: files/10-auth.conf
       validate: doveconf -n
     notify: restart
   - file:
       path: /etc/dovecot/conf.d/99-local.conf
-      template: 99-local.conf.tmpl
+      template: templates/99-local.conf.tmpl
       validate: doveconf -n
     notify: restart
   - dir:
@@ -59,7 +59,7 @@ steps:
     notify: restart
   - file:
       path: /etc/dovecot/users
-      template: users.tmpl
+      template: templates/users.tmpl
       group: dovecot
       mode: "0640"
 
@@ -70,7 +70,7 @@ steps:
   - name: Global Sieve scripts (vmail cannot compile them here)
     file:
       path: !tpl /etc/dovecot/sieve/{{ item }}
-      source: !tpl sieve/{{ item }}
+      source: !tpl files/sieve/{{ item }}
     loop: [spam.sieve, report-spam.sieve, report-ham.sieve]
     then: >-
       sievec -P sieve_extprograms -P sieve_imapsieve

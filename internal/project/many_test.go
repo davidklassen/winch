@@ -453,7 +453,7 @@ groups:
 	"recipes/monit/recipe.yaml": `steps:
   - file:
       path: /etc/monit/peers
-      template: peers.tmpl
+      template: templates/peers.tmpl
 `,
 	"recipes/monit/templates/peers.tmpl": `{{ for peer in vars.monit_peers -}}
 {{ peer.name }} {{ peer.short }} {{ peer.address }} {{ join(peer.groups, ",") }} mail={{ peer.vars.mail_server }}
@@ -596,7 +596,7 @@ func TestMatchComputedDefault(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			step := "  - file:\n      path: /x\n      content: " + tt.content + "\n"
 			if tt.tmpl != "" {
-				step = "  - file:\n      path: /x\n      template: peers.tmpl\n"
+				step = "  - file:\n      path: /x\n      template: templates/peers.tmpl\n"
 			}
 			files := with(matchFiles, map[string]string{
 				"inventories/test.yaml":              "hosts:\n  mail.acme.com:\n    vars:\n      mail_server: true\n      role: relay\n  monitor.acme.com: {}\ngroups:\n  mon:\n    hosts: [monitor.acme.com]\n",
@@ -645,7 +645,7 @@ func TestPeerVarsByName(t *testing.T) {
 				"winch.yaml":                         matchFiles["winch.yaml"] + "  vars: a\n",
 				"inventories/test.yaml":              "hosts:\n  mail.acme.com:\n    vars:\n      mail_server: true\n  monitor.acme.com: {}\ngroups:\n  mon:\n    hosts: [monitor.acme.com]\n",
 				"pipelines/site.yaml":                "stages:\n  - name: monit\n    hosts: mail.acme.com\n    steps:\n      - recipe: monit\n        vars:\n          monit_peers: !expr 'match(\"mon\")'\n",
-				"recipes/monit/recipe.yaml":          "vars:\n  monit_peers: []\nsteps:\n  - file:\n      path: /x\n      template: peers.tmpl\n",
+				"recipes/monit/recipe.yaml":          "vars:\n  monit_peers: []\nsteps:\n  - file:\n      path: /x\n      template: templates/peers.tmpl\n",
 				"recipes/monit/templates/peers.tmpl": tt.tmpl,
 			})
 			dir := writeProject(t, files)
@@ -688,7 +688,7 @@ func TestMatchSecret(t *testing.T) {
 		"recipes/monit/recipe.yaml": `steps:
   - file:
       path: /etc/monit/peers
-      template: peers.tmpl
+      template: templates/peers.tmpl
   - file:
       path: /etc/monit/token
       content: !tpl "{{ vars.monit_token }}\n"
