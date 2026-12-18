@@ -465,9 +465,18 @@ func AddRecipient(dir, key string) (*RecipientEdit, error) {
 		}
 		lines = slices.Insert(lines, last.Line, line[:last.Col-1]+key+"\n")
 		text = strings.Join(lines, "")
+	} else {
+		lines := strings.SplitAfter(text, "\n")
+		line := strings.TrimSuffix(lines[v.Pos.Line-1], "\n")
+		head, list := line[:v.Pos.Col-1], line[v.Pos.Col-1:]
+		if rest, ok := strings.CutPrefix(strings.TrimLeft(strings.TrimPrefix(list, "["), " "), "]"); ok {
+			indent := strings.Repeat(" ", n.Pairs[i].KeyPos.Col-1)
+			lines[v.Pos.Line-1] = strings.TrimRight(head, " ") + rest + "\n" + indent + "  - " + key + "\n"
+			text = strings.Join(lines, "")
+		}
 	}
-	// The edit assumes a block list of one-line items; a check of the result
-	// catches every other layout.
+	// The edit assumes a block list of one-line items, or an empty flow list
+	// on one line; a check of the result catches every other layout.
 	var after Config
 	if n, err := yamlx.Parse(file, []byte(text)); err != nil || yamlx.Decode(n, &after) != nil ||
 		!slices.Equal(after.Recipients, append(cfg.Recipients, key)) {
