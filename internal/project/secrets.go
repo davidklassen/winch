@@ -707,12 +707,15 @@ func scanProject(dir, project string, named *stepFiles, plain func([]byte)) ([]*
 			continue
 		}
 		files = append(files, file)
-		kinds[file] = "source"
 		switch f := named.byPath[file]; {
 		case f.asTemplate:
 			kinds[file] = "template"
 		case f.inDir:
 			kinds[file] = "source directory"
+		case f.included:
+			kinds[file] = "include"
+		default:
+			kinds[file] = "source"
 		}
 	}
 	var out []*yamlx.Error
@@ -743,7 +746,7 @@ func scanProject(dir, project string, named *stepFiles, plain func([]byte)) ([]*
 
 // scanFile returns a warning for each private key or token in data, the
 // content of the file file of kind "project", "inventory", "recipe",
-// "template", "source", or "source directory".
+// "template", "source", "source directory", or "include".
 func scanFile(file, kind string, data []byte) []*yamlx.Error {
 	found := secret.Scan(data)
 	if len(found) == 0 {
@@ -758,6 +761,8 @@ func scanFile(file, kind string, data []byte) []*yamlx.Error {
 		fix = "put it in a variable with !secret, and use template in place of source to read it with .vars"
 	case "source directory":
 		fix = "put it in a variable with !secret, add the file to exclude, and write it with a file step with template"
+	case "include":
+		fix = "put it in a variable with !secret"
 	case "inventory":
 		fix = "move it into vars with !secret"
 		fallthrough

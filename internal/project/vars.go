@@ -54,6 +54,7 @@ func (l *loader) declare(n *yamlx.Node, recipe string) []error {
 			errs = append(errs, yamlx.Errorf(p.KeyPos, "vars.%s has two defaults; the first is at %s", p.Key, first.Pos))
 			continue
 		}
+		errs = append(errs, l.include(p.Value)...)
 		if p.Value.Kind == yamlx.Null {
 			errs = append(errs, yamlx.Errorf(p.KeyPos, "vars.%s: null is not a value; give it a default, or remove it", p.Key))
 			continue
@@ -335,7 +336,11 @@ func parseValue(text, what, flag, key string) (*yamlx.Node, error) {
 }
 
 // number returns the number that YAML reads in n when its text differs, else "".
+// A number that is not from YAML text has no text.
 func number(n *yamlx.Node) string {
+	if n.Text == "" {
+		return ""
+	}
 	var s string
 	switch v := n.Value.(type) {
 	case int64:

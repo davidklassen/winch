@@ -24,7 +24,7 @@ var fileArgs = map[string][]string{
 	"unit": {"source"},
 }
 
-// stepFile is a file that a step names.
+// stepFile is a file that a step or an !include names.
 type stepFile struct {
 	data       []byte
 	executable bool
@@ -38,10 +38,13 @@ type stepFile struct {
 	err        error
 	reported   bool
 	reads      []varRead
+	// included is true when an !include names the file.
+	included bool
 }
 
-// stepFiles are the files with a static name, by path: from the project
-// directory, or absolute. Nothing adds a file after load.
+// stepFiles are the files with a static name and the files of each !include,
+// by path: from the project directory, or absolute. Nothing adds a file after
+// load.
 type stepFiles struct {
 	dir    string
 	byPath map[string]*stepFile

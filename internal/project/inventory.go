@@ -155,6 +155,7 @@ func (l *loader) values(n *yamlx.Node) ([]source, []error) {
 	var errs []error
 	for _, p := range n.Pairs {
 		l.given = append(l.given, varRead{name: p.Key, pos: p.KeyPos})
+		errs = append(errs, l.include(p.Value)...)
 		if p.Value.Kind == yamlx.Null {
 			errs = append(errs, yamlx.Errorf(p.Value.Pos, "vars.%s: null is not a value", p.Key))
 			continue

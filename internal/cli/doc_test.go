@@ -231,6 +231,17 @@ func TestDocSecretsKeyKinds(t *testing.T) {
 	}
 }
 
+// spec: Variables/Sources
+func TestDocInclude(t *testing.T) {
+	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "variables")
+	out := strings.Join(strings.Fields(r.out), " ")
+	for _, want := range []string{"!include ../app/manifest.json", ".json, .yaml, or .yml", "in a default and in the vars of an inventory", "plan hash"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("winch doc variables lacks %q:\n%s", want, r.out)
+		}
+	}
+}
+
 // spec: Recipes (static and dynamic names)
 func TestDocDynamicNames(t *testing.T) {
 	for topic, wants := range map[string][]string{
