@@ -83,6 +83,15 @@ func TestRepoModule(t *testing.T) {
 			WantState: module.State{Sources: true},
 		},
 		{
+			Name:      "a field that the step does not write",
+			Setup:     signedSource("bookworm") + " && printf 'X-Repolib-Name: winch\\n' >> " + signedFile,
+			State:     module.State{IndexFresh: true, Refreshed: true},
+			Args:      args(),
+			Want:      module.Result{Status: module.Change, Action: module.Modify, Changes: []string{"rewrite " + signedFile, "-Suites: bookworm", "+Suites: " + suite, "-X-Repolib-Name: winch", refresh}},
+			WantState: module.State{Sources: true},
+			After:     "grep -qx 'Suites: " + suite + "' " + signedFile + " && ! grep -q X-Repolib-Name " + signedFile,
+		},
+		{
 			Name:      "change the url",
 			Setup:     strings.Replace(signedSource(suite), "URIs: "+signedURL, "URIs: http://10.0.2.100:80/signed", 1) + " && apt-get update -q >/dev/null && ls /var/lib/apt/lists | grep -q '^10.0.2.100:80_signed_'",
 			State:     module.State{IndexFresh: true},
