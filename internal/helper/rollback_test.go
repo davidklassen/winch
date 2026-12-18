@@ -1298,6 +1298,101 @@ func TestEndKeepsTheOtherFilesInADirectoryThatTheRunCreated(t *testing.T) {
 	}
 }
 
+// spec: Running a pipeline/Lockout protection (the files of the recipe's
+// other steps stay, also in a directory that the run created)
+func TestEndRemovesADirectoryOfANotifyingStepOnlyWhenEmpty(t *testing.T) {
+	// A step is "<kind> <path>", with "!" in front when it notifies the
+	// handler. The kind cmd is a command that creates the file and its
+	// parents, as the file module does for root.
+	for _, tt := range []struct {
+		name  string
+		steps []string
+		// back, stay, and gone are paths below the test directory.
+		back, stay, gone []string
+	}{
+		{"dir step, file of another step", []string{"!dir new", "file new/x"}, nil, []string{"new/x"}, nil},
+		{"dir step, empty", []string{"!dir new"}, []string{"new"}, nil, []string{"new"}},
+		{"dir step and file step", []string{"!dir new", "!file new/y"}, []string{"new/y", "new"}, nil, []string{"new"}},
+		{"file step that created its parents", []string{"!cmd new/s1/s2/y"}, []string{"new/s1/s2/y"}, nil, []string{"new"}},
+		{"file step that created its parents, file of another step", []string{"!cmd new/s1/s2/y", "file new/x"}, []string{"new/s1/s2/y"}, []string{"new/x"}, []string{"new/s1"}},
+		{"file step below the directory of another step", []string{"dir new", "!cmd new/sub/y"}, []string{"new/sub/y"}, []string{"new"}, []string{"new/sub"}},
+		{"dir step, then a second dir step on its path", []string{"!dir new", "file new/x", "!dir700 new"}, nil, []string{"new/x"}, nil},
+		{"empty directory of another step between", []string{"!dir new", "dir new/sub", "!file new/sub/y"}, []string{"new/sub/y"}, []string{"new/sub"}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l := startLockout(t)
+			root := filepath.Dir(l.a)
+			full := func(rel []string) []string {
+				var out []string
+				for _, p := range rel {
+					out = append(out, filepath.Join(root, p))
+				}
+				return out
+			}
+			uid, gid := yamlx.NameOrID(strconv.Itoa(os.Getuid())), yamlx.NameOrID(strconv.Itoa(os.Getgid()))
+			for _, st := range tt.steps {
+				kind, rel, _ := strings.Cut(strings.TrimPrefix(st, "!"), " ")
+				p := filepath.Join(root, rel)
+				s := protocol.Step{Module: kind, Guard: protocol.Guard{Store: "ssh", Save: true}}
+				if strings.HasPrefix(st, "!") {
+					s.Guard.Handlers = []string{"ssh.reload"}
+					s.Notify = s.Guard.Handlers
+				}
+				switch kind {
+				case "dir", "dir700":
+					mode := map[string]string{"dir": "0750", "dir700": "0700"}[kind]
+					s.Module = "dir"
+					s.Args, _ = json.Marshal(module.Dir{Path: p, Owner: uid, Group: gid, Mode: mode})
+				case "file":
+					s.Args = fileArgs(p, "new\n")
+				case "cmd":
+					s.Args, _ = json.Marshal(module.Cmd{Command: "mkdir -p " + filepath.Dir(p) + " && echo new > " + p, Changes: []string{p}})
+				}
+				if r := l.c.call(t, "apply", s); r.Error != "" {
+					t.Fatalf("%s: %s", st, r.Error)
+				}
+			}
+			want := protocol.Ended{}
+			if tt.back != nil {
+				want.PutBack = []protocol.PutBack{{Handler: "ssh.reload", Paths: full(tt.back)}}
+			}
+			if got := l.endResult(t); !reflect.DeepEqual(got, want) {
+				t.Errorf("end = %+v, want %+v", got, want)
+			}
+			for _, p := range full(tt.stay) {
+				if _, err := os.Lstat(p); err != nil {
+					t.Errorf("%s is gone: %v", p, err)
+				}
+			}
+			for _, p := range full(tt.gone) {
+				if _, err := os.Lstat(p); !os.IsNotExist(err) {
+					t.Errorf("%s stays: %v", p, err)
+				}
+			}
+			if p := pendingAll(t, l.c); len(p.Handlers) != 0 {
+				t.Errorf("pending handlers %v, want none", p.Handlers)
+			}
+		})
+	}
+}
+
+// spec: Running a pipeline/Lockout protection (apply prints one line per
+// handler)
+func TestEndReportsANewDirectoryForEachHandler(t *testing.T) {
+	l := startLockout(t)
+	dir := filepath.Join(filepath.Dir(l.a), "new")
+	uid, gid := yamlx.NameOrID(strconv.Itoa(os.Getuid())), yamlx.NameOrID(strconv.Itoa(os.Getgid()))
+	args, _ := json.Marshal(module.Dir{Path: dir, Owner: uid, Group: gid, Mode: "0700"})
+	g := protocol.Guard{Store: "ssh", Save: true, Handlers: []string{"ssh.reload", "nftables.reload"}}
+	if r := l.c.call(t, "apply", protocol.Step{Module: "dir", Args: args, Guard: g, Notify: g.Handlers}); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	want := protocol.Ended{PutBack: []protocol.PutBack{{Handler: "ssh.reload", Paths: []string{dir}}, {Handler: "nftables.reload", Paths: []string{dir}}}}
+	if got := l.endResult(t); !reflect.DeepEqual(got, want) {
+		t.Errorf("end = %+v, want %+v", got, want)
+	}
+}
+
 // endResult sends end and returns its result.
 func (l *lockout) endResult(t *testing.T) protocol.Ended {
 	t.Helper()
