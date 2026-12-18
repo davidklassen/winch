@@ -544,3 +544,53 @@ func TestRepoAbsentRefresh(t *testing.T) {
 		t.Errorf("second plan: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 	}
 }
+
+// knownOnlyToApt adds a package to the files of apt's index that match
+// lists, and keeps the time of each file. No source has the package, so a
+// refresh that downloads the file again loses it.
+func knownOnlyToApt(lists, name string) string {
+	return "for f in " + lists + "; do touch -r \"$f\" /root/list-time && " +
+		"printf '\\nPackage: " + name + "\\nVersion: 1\\nArchitecture: all\\nMaintainer: winch\\nDescription: test\\nFilename: pool/" + name + "_1_all.deb\\nSize: 1\\nSHA256: " + strings.Repeat("0", 64) + "\\n' >> \"$f\" && " +
+		"touch -r /root/list-time \"$f\"; done && apt-cache policy " + name + " | grep -q 'Candidate: 1'"
+}
+
+// spec: Modules/pkg; Modules/repo
+func TestFirstIndexStartsFromAptLists(t *testing.T) {
+	t.Parallel()
+	vm := lab.StartVM(t, "repo-first")
+	suite := osRelease().codename
+	// apt has the lists of the test source, which has no Release file, and of
+	// the signed source under another URL.
+	vendor := strings.NewReplacer(signedFile, "/etc/apt/sources.list.d/vendor.sources", signedAsc, "/etc/apt/keyrings/vendor.asc", signedURL, "http://10.0.2.100:80/signed").Replace(signedSource(suite))
+	vm.MustRun(t, "mkdir -p /etc/apt/keyrings && "+vendor+" && apt-get update -q >/dev/null && [ ! -e /var/lib/winch/apt/lists ] && "+
+		knownOnlyToApt(testIndex, "winch-seeded")+" && "+knownOnlyToApt("/var/lib/apt/lists/10.0.2.100:80_signed_*Packages", "winch-seeded-signed"))
+	dir := vmtest.WriteProject(t, map[string]string{
+		"winch.yaml":            "name: demo\ninventory: test\n",
+		"inventories/test.yaml": "hosts:\n  repo-first: {}\n",
+		"pipelines/site.yaml":   "stages:\n  - name: apt\n    hosts: all\n    steps:\n      - recipe: signed\n",
+		"recipes/signed/recipe.yaml": "steps:\n  - repo:\n      name: winch-signed\n      url: " + signedURL + "\n      suite: " + suite + "\n      components: [main]\n      key: files/signed.asc\n" +
+			"  - pkg:\n      name: winch-seeded\n  - pkg:\n      name: winch-seeded-signed\n  - pkg:\n      name: winch-signed\n",
+		"recipes/signed/files/signed.asc": string(vmtest.RepoKey),
+	})
+	const apt = "find /etc/apt /var/lib/apt/lists -printf '%p %s %T@ %m\\n' | sort"
+	before := vm.MustRun(t, apt)
+	r := lab.Winch(t, dir, "plan", "site")
+	if r.Code != 0 || !strings.Contains(r.Stdout, "install winch-seeded\n") || !strings.Contains(r.Stdout, "install winch-seeded-signed\n") || !strings.Contains(r.Stdout, "install winch-signed\n") {
+		t.Errorf("plan: exit %d, stdout %q, stderr %q, want the packages of the lists that apt has, and winch-signed of the new source", r.Code, r.Stdout, r.Stderr)
+	}
+	if after := vm.MustRun(t, apt); after != before {
+		t.Errorf("the plan changed apt's files:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	// An old date makes a refresh fetch a list again. winch's index has its
+	// own copy by now, so the plan does not read apt's list again.
+	vm.MustRun(t, "touch -d 2000-01-01 "+testIndex)
+	if r := lab.Winch(t, dir, "plan", "site"); r.Code != 0 || !strings.Contains(r.Stdout, "install winch-seeded\n") {
+		t.Errorf("second plan: exit %d, stdout %q, stderr %q, want winch-seeded from winch's index", r.Code, r.Stdout, r.Stderr)
+	}
+	// A first index from an old list of apt gets the list of the source.
+	vm.MustRun(t, "rm -rf /var/lib/winch/apt/lists")
+	r = lab.Winch(t, dir, "plan", "site")
+	if want := "apt does not know winch-seeded; check the name, or add its source with a repo step"; r.Code == 0 || !strings.Contains(r.Stderr, want) {
+		t.Errorf("plan from an old list: exit %d, stdout %q, stderr %q, want an error with %q", r.Code, r.Stdout, r.Stderr, want)
+	}
+}

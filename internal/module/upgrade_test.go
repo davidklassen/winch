@@ -2,6 +2,7 @@ package module
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -209,4 +210,243 @@ func TestUpgradesSSHServer(t *testing.T) {
 			t.Errorf("%s: UpgradesSSHServer = %t, want %t", tt.name, got, tt.want)
 		}
 	}
+}
+
+// spec: Modules/pkg (the first refresh of winch's index)
+func TestCopyLists(t *testing.T) {
+	from, to := t.TempDir(), filepath.Join(t.TempDir(), "lists")
+	old := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for _, name := range []string{"deb.debian.org_debian_dists_trixie_InRelease", "deb.debian.org_debian_dists_trixie_main_binary-arm64_Packages.lz4", "lock"} {
+		p := filepath.Join(from, name)
+		if err := os.WriteFile(p, []byte(name), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(from, "partial"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(from, "partial", "half"), []byte("half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/srv/repo/Packages", filepath.Join(from, "_srv_repo_._Packages")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(to, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyLists(t.Context(), from, to); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(to, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, fmt.Sprintf("%s %s %q", e.Name(), info.ModTime().UTC().Format(time.DateTime), data))
+	}
+	want := []string{
+		`deb.debian.org_debian_dists_trixie_InRelease 2026-01-02 03:04:05 "deb.debian.org_debian_dists_trixie_InRelease"`,
+		`deb.debian.org_debian_dists_trixie_main_binary-arm64_Packages.lz4 2026-01-02 03:04:05 "deb.debian.org_debian_dists_trixie_main_binary-arm64_Packages.lz4"`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("copied lists:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// spec: Modules/pkg (the first refresh of winch's index)
+func TestSeedIndex(t *testing.T) {
+	write := func(t *testing.T, name string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(filepath.Base(name)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// names are the entries of dir, and of its directories.
+	names := func(t *testing.T, dir string) string {
+		t.Helper()
+		var out []string
+		err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if p != dir && err == nil {
+				out = append(out, strings.TrimPrefix(p, dir+"/"))
+			}
+			return err
+		})
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return strings.Join(out, " ")
+	}
+	tests := []struct {
+		name string
+		// setup fills apt's index from and winch's index to.
+		setup    func(t *testing.T, from, to string)
+		ctx      func(t *testing.T) context.Context
+		wantErr  bool
+		wantFrom string
+		wantTo   string
+	}{
+		{
+			name: "an index that does not exist",
+			setup: func(t *testing.T, from, to string) {
+				write(t, filepath.Join(from, "lock"))
+				write(t, filepath.Join(from, "a_Packages"))
+			},
+			wantFrom: "a_Packages lock",
+			wantTo:   "lists lists/a_Packages",
+		},
+		{
+			name: "an index with only a lock and directories, and a copy that an earlier run left",
+			setup: func(t *testing.T, from, to string) {
+				write(t, filepath.Join(from, "lock"))
+				write(t, filepath.Join(from, "a_Packages"))
+				write(t, filepath.Join(to, "lock"))
+				write(t, filepath.Join(to, "partial", "half"))
+				write(t, to+".new/a_Packages")
+				write(t, to+".new/old_Packages")
+			},
+			wantFrom: "a_Packages lock",
+			wantTo:   "lists lists/a_Packages",
+		},
+		{
+			name: "an index with a list",
+			setup: func(t *testing.T, from, to string) {
+				write(t, filepath.Join(from, "lock"))
+				write(t, filepath.Join(from, "a_Packages"))
+				write(t, filepath.Join(to, "b_Packages"))
+			},
+			wantFrom: "a_Packages lock",
+			wantTo:   "lists lists/b_Packages",
+		},
+		{
+			name: "an index with only a linked list",
+			setup: func(t *testing.T, from, to string) {
+				write(t, filepath.Join(from, "lock"))
+				write(t, filepath.Join(from, "a_Packages"))
+				if err := os.MkdirAll(to, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("/srv/repo/Packages", filepath.Join(to, "_srv_repo_._Packages")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			wantFrom: "a_Packages lock",
+			wantTo:   "lists lists/_srv_repo_._Packages",
+		},
+		{
+			name: "apt has no lock file",
+			setup: func(t *testing.T, from, to string) {
+				write(t, filepath.Join(from, "a_Packages"))
+			},
+			wantFrom: "a_Packages",
+		},
+		{
+			name: "a copy that fails",
+			setup: func(t *testing.T, from, to string) {
+				write(t, filepath.Join(from, "lock"))
+				write(t, filepath.Join(from, "a_Packages"))
+			},
+			ctx: func(t *testing.T) context.Context {
+				ctx, cancel := context.WithCancel(t.Context())
+				cancel()
+				return ctx
+			},
+			wantErr:  true,
+			wantFrom: "a_Packages lock",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			from, to := filepath.Join(dir, "apt"), filepath.Join(dir, "winch", "lists")
+			tt.setup(t, from, to)
+			ctx := t.Context()
+			if tt.ctx != nil {
+				ctx = tt.ctx(t)
+			}
+			if err := seedIndex(ctx, from, to, func(string) {}); (err != nil) != tt.wantErr {
+				t.Fatalf("error = %v, want an error: %v", err, tt.wantErr)
+			}
+			if got := names(t, from); got != tt.wantFrom {
+				t.Errorf("apt's index = %q, want %q", got, tt.wantFrom)
+			}
+			if got := names(t, filepath.Dir(to)); got != tt.wantTo {
+				t.Errorf("winch's directory = %q, want %q", got, tt.wantTo)
+			}
+		})
+	}
+}
+
+// spec: CLI/Output (progress of a refresh)
+func TestRefreshProgress(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "apt-get"), []byte("#!/bin/sh\nexec sleep 6\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	var said []string
+	if err := aptUpdate(t.Context(), func(text string) { said = append(said, text) }); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"package index refresh: still running (5s)"}; !slices.Equal(said, want) {
+		t.Errorf("progress = %q, want %q", said, want)
+	}
+}
+
+// spec: CLI/Output (progress of a refresh)
+func TestSayAfter(t *testing.T) {
+	t.Run("a slow call", func(t *testing.T) {
+		said := make(chan string, 1)
+		stop := sayAfter(time.Millisecond, "package index refresh: still running (5s)", func(text string) { said <- text })
+		defer stop()
+		select {
+		case got := <-said:
+			if got != "package index refresh: still running (5s)" {
+				t.Errorf("progress = %q", got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("no progress line")
+		}
+	})
+	t.Run("stop waits for a progress line that started", func(t *testing.T) {
+		started, release, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		stop := sayAfter(time.Millisecond, "slow", func(string) {
+			close(started)
+			<-release
+		})
+		<-started
+		go func() {
+			stop()
+			close(stopped)
+		}()
+		select {
+		case <-stopped:
+			t.Error("stop returned while progress ran")
+		case <-time.After(50 * time.Millisecond):
+		}
+		close(release)
+		<-stopped
+	})
+	t.Run("a fast call", func(t *testing.T) {
+		var said []string
+		stop := sayAfter(time.Hour, "late", func(text string) { said = append(said, text) })
+		stop()
+		if len(said) > 0 {
+			t.Errorf("progress = %q, want none", said)
+		}
+	})
 }

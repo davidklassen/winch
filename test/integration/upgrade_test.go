@@ -486,10 +486,11 @@ sed -i "/^Package: winch-stock$/,/^$/{/^MD5sum:\|^SHA1:\|^SHA512:/d;s/^Size: .*/
 	})
 
 	// upgraded upgrades winch-up to version 2 while apt's index names version
-	// 1, so only winch's index has version 2, and cleans apt's cache.
+	// 1, so only winch's index has version 2, and cleans apt's cache. The old
+	// date makes the refresh of a first index of winch fetch the list again.
 	upgraded := func(t *testing.T) {
 		t.Helper()
-		vm.MustRun(t, reset+" && "+installV1("winch-up")+" && apt-get update -q >/dev/null && sed -i '/^Package: winch-up$/,/^$/{s/^Version: 2$/Version: 1/;s/winch-up_2_all/winch-up_1_all/}' "+testIndex)
+		vm.MustRun(t, reset+" && "+installV1("winch-up")+" && apt-get update -q >/dev/null && sed -i '/^Package: winch-up$/,/^$/{s/^Version: 2$/Version: 1/;s/winch-up_2_all/winch-up_1_all/}' "+testIndex+" && touch -d 2000-01-01 "+testIndex)
 		if r := lab.Winch(t, project("  - upgrade:\n      mode: safe\n"), "apply", "site", "--yes"); r.Code != 0 {
 			t.Fatalf("apply the upgrade: exit %d, stdout %q, stderr %q", r.Code, r.Stdout, r.Stderr)
 		}

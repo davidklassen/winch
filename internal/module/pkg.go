@@ -103,11 +103,31 @@ func aptGet(ctx context.Context, args ...string) (string, error) {
 	return runLimited(ctx, 0, KillDelay, aptEnv, "", "apt-get", slices.Concat(args, []string{"-o", aptSolver})...)
 }
 
+// refreshSlow is the time after which a refresh tells that it still runs.
+const refreshSlow = 5 * time.Second
+
 // aptUpdate refreshes a package index. Its error shows only apt's warnings
 // and errors, without a line for each index file.
-func aptUpdate(ctx context.Context, args ...string) error {
+func aptUpdate(ctx context.Context, progress func(string), args ...string) error {
+	stop := sayAfter(refreshSlow, fmt.Sprintf("package index refresh: still running (%ds)", int(refreshSlow/time.Second)), progress)
+	defer stop()
 	_, err := aptGet(ctx, slices.Concat([]string{"update", "-qq", "--error-on=any"}, args)...)
 	return err
+}
+
+// sayAfter tells progress text when stop does not run within d. stop returns
+// after progress does: the caller writes to the same stream.
+func sayAfter(d time.Duration, text string, progress func(string)) (stop func()) {
+	said := make(chan struct{})
+	t := time.AfterFunc(d, func() {
+		progress(text)
+		close(said)
+	})
+	return func() {
+		if !t.Stop() {
+			<-said
+		}
+	}
 }
 
 func (p *Pkg) Check(ctx context.Context, st *State, say Say) (Result, error) {
@@ -116,7 +136,7 @@ func (p *Pkg) Check(ctx context.Context, st *State, say Say) (Result, error) {
 	lists := filepath.Dir(indexLock)
 	if st.Sources {
 		var err error
-		if index, err = refreshWinchIndex(ctx, st); err != nil {
+		if index, err = refreshWinchIndex(ctx, st, say.Progress); err != nil {
 			return Result{}, err
 		}
 		lists = winchLists
@@ -633,7 +653,7 @@ func (p *Pkg) Apply(ctx context.Context, say Say) error {
 		if err := waitIndexLock(ctx, say.Progress); err != nil {
 			return err
 		}
-		if err := aptUpdate(ctx); err != nil {
+		if err := aptUpdate(ctx, say.Progress); err != nil {
 			return err
 		}
 	}
