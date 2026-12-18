@@ -317,8 +317,9 @@ func RecordAdd(record *string, line string) string {
 
 // Diff returns the diff of old, the content on the host, to the new lines,
 // in the unified diff format without the file header. A removed line shows as the line of record that
-// it fits. A removed line that fits none is hidden when a new line holds a
-// secret or when there is a record. With showOther, a record does not hide it:
+// it fits, or else as the new line that it fits. A removed line that fits
+// none is hidden when a new line holds a secret or when there is a record.
+// With showOther, a record does not hide it:
 // a line step changes one line, and the record holds no plain line that this
 // step wrote. Each line of a private key block shows as Mark, after its sign.
 func Diff(old []byte, record *string, lines []Line, showOther bool) []byte {
@@ -341,6 +342,28 @@ func Diff(old []byte, record *string, lines []Line, showOther bool) []byte {
 	if record != nil {
 		known = recordLines(*record)
 	}
+	// A new line whose plain text is only white space fits old lines that it
+	// says nothing about. A record line without plain text does too, so the
+	// new lines come before those.
+	var fresh []recordLine
+	for i, l := range lines {
+		head, _, _ := strings.Cut(l.Show, "\n")
+		show, _, _ := strings.Cut(shows[i], "\n")
+		r := recordLine{show, []string{head}}
+		if l.Secret {
+			r.pieces = strings.Split(head, Mark)
+			if strings.TrimSpace(strings.Join(r.pieces, "")) == "" {
+				continue
+			}
+		}
+		fresh = append(fresh, r)
+	}
+	slices.SortStableFunc(fresh, func(a, b recordLine) int { return b.plain() - a.plain() })
+	at := len(known)
+	if i := slices.IndexFunc(known, func(l recordLine) bool { return l.plain() == 0 }); i >= 0 {
+		at = i
+	}
+	known = slices.Insert(known, at, fresh...)
 	hunks := diff.Hunks(x, y)
 	// other holds the old text of each masked line, for the note.
 	other := map[string][]string{}
@@ -430,9 +453,13 @@ func recordLines(record string) []recordLine {
 		show := strings.TrimSuffix(shows[i], "\n")
 		lines = append(lines, recordLine{show, strings.Split(strings.TrimSuffix(l, "\n"), Mark)})
 	}
-	plain := func(l recordLine) int { return len(strings.Join(l.pieces, "")) }
-	slices.SortStableFunc(lines, func(a, b recordLine) int { return plain(b) - plain(a) })
+	slices.SortStableFunc(lines, func(a, b recordLine) int { return b.plain() - a.plain() })
 	return lines
+}
+
+// plain returns the length of the text of the line between its marks.
+func (l recordLine) plain() int {
+	return len(strings.Join(l.pieces, ""))
 }
 
 // fit returns the first line of known that old fits.

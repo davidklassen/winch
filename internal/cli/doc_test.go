@@ -253,6 +253,15 @@ func TestDocDynamicNames(t *testing.T) {
 	}
 }
 
+// spec: Variables/Secrets in output (file diffs)
+func TestDocSecretsRemovedLines(t *testing.T) {
+	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "secrets")
+	want := "Any other removed line that fits a line of the new content shows as that line."
+	if out := strings.Join(strings.Fields(r.out), " "); !strings.Contains(out, want) {
+		t.Errorf("winch doc secrets lacks %q:\n%s", want, r.out)
+	}
+}
+
 // spec: Running a pipeline/Failures
 func TestDocPipelineFailures(t *testing.T) {
 	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "pipeline")

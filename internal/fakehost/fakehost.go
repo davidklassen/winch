@@ -420,6 +420,17 @@ func (h *Hosts) SetMasked(host, path, content string) {
 	h.masked[host+" "+path] = &content
 }
 
+// Masked returns the record of the masked content of the file at path.
+func (h *Hosts) Masked(host, path string) (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.masked[host+" "+path]
+	if !ok {
+		return "", false
+	}
+	return *c, true
+}
+
 // Fix ends the failures that FailCheck, FailApply, and FailCommand set for
 // key.
 func (h *Hosts) Fix(key string) {
