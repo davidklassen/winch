@@ -346,11 +346,9 @@ func TestExecVarWithoutValue(t *testing.T) {
 	if r.code != exitOK || r.out != "web1\n  up\n\n" || r.err != "" {
 		t.Errorf("exec: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
 	}
-	for _, args := range [][]string{{"plan", "site"}, {"run", "web1", "pkg", "name=htop", "--yes"}} {
-		r = winch(t, dir, fakehost.New(), false, "", args...)
-		if r.code != exitInvalid || !strings.Contains(r.err, `pipelines/site.yaml:7:20: vars.release has no value: set it in the inventory, or give it a default`) {
-			t.Errorf("%s: exit %d, stderr %q", args[0], r.code, r.err)
-		}
+	r = winch(t, dir, fakehost.New(), false, "", "plan", "site")
+	if r.code != exitInvalid || !strings.Contains(r.err, `pipelines/site.yaml:7:20: vars.release has no value: set it in the inventory, or give it a default`) {
+		t.Errorf("plan: exit %d, stderr %q", r.code, r.err)
 	}
 
 	identity, id := newIdentity(t)
@@ -365,6 +363,30 @@ func TestExecVarWithoutValue(t *testing.T) {
 	r = winchWith(t, dir, "", identity, "", h, false, "", "exec", "web1", "--", "cat", "/etc/pw")
 	if r.code != exitOK || r.out != "web1\n  pw=(secret)\n\n" {
 		t.Errorf("exec with a secret: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+	}
+}
+
+// spec: Variables (a variable without a value)
+func TestVarOfOtherPipeline(t *testing.T) {
+	dir := vmtest.WriteProject(t, map[string]string{
+		"winch.yaml":            "name: acme\ninventory: test\n",
+		"inventories/test.yaml": "hosts:\n  web1: {}\n",
+		"pipelines/site.yaml":   strings.Replace(motd, `"hello\n"`, "!expr vars.release", 1),
+		"pipelines/db.yaml":     motd,
+	})
+	r := winch(t, dir, fakehost.New(), false, "", "run", "web1", "pkg", "name=htop", "--yes")
+	if r.code != exitOK || r.err != "" {
+		t.Errorf("run: exit %d, stderr %q", r.code, r.err)
+	}
+	r = winch(t, dir, fakehost.New(), false, "", "plan", "db")
+	if r.code != exitOK || r.err != "" {
+		t.Errorf("plan db: exit %d, stderr %q", r.code, r.err)
+	}
+	for _, args := range [][]string{{"plan", "site"}, {"validate"}} {
+		r = winch(t, dir, fakehost.New(), false, "", args...)
+		if r.code != exitInvalid || !strings.Contains(r.err, `pipelines/site.yaml:7:20: vars.release has no value: set it in the inventory, or give it a default`) {
+			t.Errorf("%s: exit %d, stderr %q", args[0], r.code, r.err)
+		}
 	}
 }
 

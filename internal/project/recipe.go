@@ -23,6 +23,7 @@ type Recipe struct {
 	Steps   []Step
 	// Handlers are in declared order.
 	Handlers []*Handler
+	reads    []varRead
 }
 
 // Handler is a handler of a recipe, or of a stage with Recipe nil.
@@ -144,6 +145,7 @@ func (l *loader) loadRecipes() error {
 	for _, name := range slices.Sorted(maps.Keys(l.files)) {
 		rf := l.files[name]
 		r := &Recipe{Name: name}
+		start := len(l.reads)
 		var rerrs []error
 		for _, rn := range rf.Require {
 			req, err := compileRequire(rn)
@@ -162,6 +164,7 @@ func (l *loader) loadRecipes() error {
 			errs = append(errs, err)
 			continue
 		}
+		r.reads = slices.Clone(l.reads[start:])
 		l.recipes[name] = r
 	}
 	return errors.Join(errs...)
