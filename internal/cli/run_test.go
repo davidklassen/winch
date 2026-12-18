@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -611,11 +612,9 @@ func TestExecStdin(t *testing.T) {
 	dir := runProject(t)
 	in := "select 1;\n\xff\x00" + strings.Repeat("0123456789abcdef", 10<<10)
 	read := fmt.Sprintf("exec psql (stdin %q)", in)
-	const none = `exec psql (stdin "")`
 	for _, tt := range []struct {
 		name string
 		args []string
-		env  Env
 		down string
 		want map[string]string
 	}{
@@ -623,7 +622,6 @@ func TestExecStdin(t *testing.T) {
 		{name: "two hosts", args: []string{"all", "--", "psql"}, want: map[string]string{"web1": read, "web2": read}},
 		{name: "--json", args: []string{"web1", "--json", "--", "psql"}, want: map[string]string{"web1": read}},
 		{name: "one of two hosts is unreachable", args: []string{"all", "--", "psql"}, down: "web1", want: map[string]string{"web2": read}},
-		{name: "stdin is a terminal", args: []string{"all", "--", "psql"}, env: Env{Terminal: true}, want: map[string]string{"web1": none, "web2": none}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := fakehost.New()
@@ -631,7 +629,7 @@ func TestExecStdin(t *testing.T) {
 			if tt.down != "" {
 				h.SetUnreachable(tt.down)
 			}
-			r := winchExec(t, dir, "", h, strings.NewReader(in), tt.env, tt.args...)
+			r := winchExec(t, dir, "", h, strings.NewReader(in), Env{}, tt.args...)
 			for _, host := range []string{"web1", "web2"} {
 				if got := strings.Join(h.Log[host], "\n"); got != tt.want[host] {
 					t.Errorf("%s ran %.80q (%d bytes), want %.80q (%d bytes); exit %d, stderr %q", host, got, len(got), tt.want[host], len(tt.want[host]), r.code, r.err)
@@ -642,15 +640,74 @@ func TestExecStdin(t *testing.T) {
 }
 
 // spec: CLI (winch exec, stdin)
-func TestExecStdinTerminalFile(t *testing.T) {
-	// Stdin is a terminal and stderr is not, so Terminal is false.
-	_, terminal := vmtest.OpenPTY(t)
-	h := fakehost.New()
-	h.ExecReads = true
-	r := winchExec(t, runProject(t), "", h, terminal, Env{}, "web1", "--", "psql")
-	if want := []string{`exec psql (stdin "")`}; r.code != exitOK || !slices.Equal(h.Log["web1"], want) {
-		t.Errorf("exit %d, web1 ran %q, want %q; stderr %q", r.code, h.Log["web1"], want, r.err)
+func TestPassStdin(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { r.Close(); w.Close() })
+	file, err := os.Create(filepath.Join(t.TempDir(), "in.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	for _, tt := range []struct {
+		name string
+		f    *os.File
+		want bool
+	}{
+		{"a pipe", r, true},
+		{"a regular file", file, true},
+		{"/dev/null", devNull(t), false},
+		{"a socket", socket(t), false},
+	} {
+		if got := passStdin(tt.f); got != tt.want {
+			t.Errorf("%s: passStdin = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// spec: CLI (winch exec, stdin)
+func TestExecStdinNotPassed(t *testing.T) {
+	dir := runProject(t)
+	_, terminal := vmtest.OpenPTY(t)
+	for _, tt := range []struct {
+		name string
+		in   *os.File
+	}{
+		{"a terminal", terminal},
+		{"/dev/null", devNull(t)},
+		{"a socket", socket(t)},
+	} {
+		h := fakehost.New()
+		h.ExecReads = true
+		r := winchExec(t, dir, "", h, tt.in, Env{}, "web1", "--", "psql")
+		if want := []string{"exec psql (no stdin)"}; r.code != exitOK || !slices.Equal(h.Log["web1"], want) {
+			t.Errorf("%s: exit %d, web1 ran %q, want %q; stderr %q", tt.name, r.code, h.Log["web1"], want, r.err)
+		}
+	}
+}
+
+func devNull(t *testing.T) *os.File {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+// socket returns one end of a socket pair whose other end stays open.
+func socket(t *testing.T) *os.File {
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syscall.CloseOnExec(fds[0])
+	syscall.CloseOnExec(fds[1])
+	a, b := os.NewFile(uintptr(fds[0]), "a"), os.NewFile(uintptr(fds[1]), "b")
+	t.Cleanup(func() { a.Close(); b.Close() })
+	return a
 }
 
 // spec: CLI (winch exec, stdin)
@@ -676,6 +733,8 @@ func TestDocExecForms(t *testing.T) {
 		"winch exec db1 -- psql < fix.sql",
 		"winch exec db1 -- pg_dump app | gzip > app.sql.gz",
 		"Your shell handles <, >, and |, so the files are on the machine that runs winch.",
+		"When stdin is a pipe or a regular file, the command on each host reads it.",
+		"For any other stdin, such as a terminal, /dev/null, or a socket, the command reads /dev/null.",
 	}
 	for _, args := range [][]string{{"exec", "--help"}, {"doc", "remote"}} {
 		r := winch(t, t.TempDir(), fakehost.New(), false, "", args...)

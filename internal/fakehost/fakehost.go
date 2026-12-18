@@ -1308,9 +1308,9 @@ func (h *Hosts) SetExecStderr(host, text string) {
 
 // Exec records the command in Log, with its timeout when it has one, and
 // returns the result that SetExec set. With ExecReads, the command reads its
-// stdin to the end, and the Log entry shows what it read. With stdout, the
-// output goes to stdout and stderr in parts of ExecPart bytes, not into the
-// result.
+// stdin to the end, and the Log entry shows what it read, or that it had no
+// stdin. With stdout, the output goes to stdout and stderr in parts of
+// ExecPart bytes, not into the result.
 func (c *Conn) Exec(ctx context.Context, e protocol.Exec, stdin <-chan []byte, stdout, stderr io.Writer) (module.ExecResult, error) {
 	if err := c.dead(); err != nil {
 		return module.ExecResult{}, err
@@ -1325,9 +1325,13 @@ func (c *Conn) Exec(ctx context.Context, e protocol.Exec, stdin <-chan []byte, s
 	if e.Timeout != 0 {
 		entry += " (timeout " + module.Seconds(e.Timeout) + ")"
 	}
-	if c.hosts.ExecReads {
+	switch {
+	case !c.hosts.ExecReads:
+	case stdin == nil:
+		entry += " (no stdin)"
+	default:
 		var read []byte
-		for open := stdin != nil; open; {
+		for open := true; open; {
 			select {
 			case part, ok := <-stdin:
 				read, open = append(read, part...), ok

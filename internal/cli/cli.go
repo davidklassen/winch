@@ -552,7 +552,7 @@ func execCommand(ctx context.Context, env Env, f *flags, args []string) int {
 	connect, opts := o.sessions(f, p.SSHConfig)
 	hosts, e := p.Pipeline.Stages[0].Targets, protocol.Exec{Command: f.command, Timeout: timeout}
 	var in io.Reader
-	if file, ok := env.In.(*os.File); !env.Terminal && (!ok || !IsTerminal(file)) {
+	if file, ok := env.In.(*os.File); !ok || passStdin(file) {
 		in = env.In
 	}
 	var results []run.ExecResult
@@ -579,6 +579,11 @@ func execCommand(ctx context.Context, env Env, f *flags, args []string) int {
 		}
 	}
 	return o.end(worst(code, failedCode(failed)), summary{})
+}
+
+func passStdin(f *os.File) bool {
+	info, err := f.Stat()
+	return err == nil && (info.Mode()&os.ModeNamedPipe != 0 || info.Mode().IsRegular())
 }
 
 // loadCommand loads the project with the pipeline of c. An error of the age

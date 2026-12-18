@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"syscall"
@@ -120,6 +121,37 @@ func TestExec(t *testing.T) {
 		sum := fmt.Sprintf("%x  -", sha256.Sum256([]byte(in)))
 		if want := "exec-a\n  " + sum + "\n  a\n\nexec-b\n  " + sum + "\n  b\n\n"; r.Code != 0 || r.Stdout != want {
 			t.Errorf("exit %d, stdout %q, want %q", r.Code, r.Stdout, want)
+		}
+	})
+
+	t.Run("only a pipe or a file on stdin reaches the command", func(t *testing.T) {
+		null, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer null.Close()
+		path := t.TempDir() + "/in"
+		if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		for _, tt := range []struct {
+			name string
+			in   io.Reader
+			want string
+		}{
+			{"/dev/null", null, "character special file\n"},
+			{"a pipe", strings.NewReader("data"), "fifo\n"},
+			{"a regular file", file, "fifo\n"},
+		} {
+			r := lab.WinchStdin(t, dir, tt.in, "exec", "exec-a", "--", "stat -L -c %F /dev/stdin")
+			if r.Code != 0 || r.Stdout != tt.want {
+				t.Errorf("%s: exit %d, stdout %q, want %q; stderr %q", tt.name, r.Code, r.Stdout, tt.want, r.Stderr)
+			}
 		}
 	})
 
