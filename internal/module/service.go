@@ -562,6 +562,11 @@ func shellWord(s string) string {
 
 // withJournal adds the last 10 lines of the journal of unit to err.
 func withJournal(ctx context.Context, unit string, err error) error {
+	// journald reads its sockets after the sender has gone on: without the
+	// sync, the lines of the failure can still be on their way.
+	if _, serr := run(ctx, "journalctl", "--sync"); serr != nil {
+		return errors.Join(err, serr)
+	}
 	journal, jerr := run(ctx, "journalctl", "--unit="+unit, "-n", "10", "--no-pager", "-o", "cat")
 	if jerr != nil {
 		return errors.Join(err, jerr)

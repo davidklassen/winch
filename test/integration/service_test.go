@@ -848,6 +848,13 @@ systemctl daemon-reload && systemctl show -P UnitFileState mnt-winchgen.mount | 
 			WantErr: "\n/etc/systemd/system/winch-bad.service:2: Neither a valid executable name nor an absolute path: relative/path",
 		},
 		{
+			Name: "a bad load state shows a journal line that journald has not read yet",
+			Setup: `printf '[Service]\nExecStart=relative/late\n' > /etc/systemd/system/winch-badlate.service
+pid=$(systemctl show -P MainPID systemd-journald) && kill -STOP $pid && { setsid sh -c "sleep 3; kill -CONT $pid" >/dev/null 2>&1 < /dev/null & }`,
+			Args:    &module.Service{Name: "winch-badlate", Running: new(true)},
+			WantErr: "\n/etc/systemd/system/winch-badlate.service:2: Neither a valid executable name nor an absolute path: relative/late",
+		},
+		{
 			Name:  "a unit without ExecStart that must not run is ok",
 			Setup: `systemctl show -P LoadState winch-noexec | grep -qx bad-setting`,
 			Args:  &module.Service{Name: "winch-noexec", Enabled: new(false), Running: new(false)},
