@@ -1200,6 +1200,10 @@ func (l *loader) loadStep(n *yamlx.Node, r *Recipe, kind stepKind) (Step, error)
 			errs = append(errs, yamlx.Errorf(p.KeyPos, "a step has one module; this one also has %q", st.Module))
 			continue
 		}
+		if p.Value.Tag == "!include" {
+			errs = append(errs, yamlx.Errorf(p.Value.Pos, "%s", includeNotHere))
+			continue
+		}
 		if p.Value.Tag != "" {
 			errs = append(errs, yamlx.Errorf(p.Value.Pos, "%s: the arguments are a map; put %s on single values", p.Key, p.Value.Tag))
 			continue

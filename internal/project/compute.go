@@ -258,6 +258,9 @@ func get(args ...any) (any, error) {
 func compile(n *yamlx.Node, sc scope) (*computed, error) {
 	text, _ := n.Value.(string)
 	c := &computed{pos: n.Pos}
+	if n.Tag == "!include" {
+		return nil, yamlx.Errorf(n.Pos, "%s", includeNotHere)
+	}
 	if n.Tag == "!tpl" {
 		t, err := parseInline(n.Pos, text, sc)
 		if err != nil {

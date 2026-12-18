@@ -522,3 +522,27 @@ func TestHashOutsideFile(t *testing.T) {
 		t.Errorf("an edit of a template outside the project keeps the hash %s", got)
 	}
 }
+
+// spec: Running a pipeline/Plan; Variables/Sources
+func TestHashInclude(t *testing.T) {
+	hash := func(manifest string) string {
+		dir := vmtest.WriteProject(t, map[string]string{
+			"infra/winch.yaml":            "name: acme\ninventory: test\nvars:\n  app_manifest: !include ../app/manifest.json\n",
+			"infra/inventories/test.yaml": "hosts:\n  web1: {}\n",
+			"infra/pipelines/site.yaml":   steps("      - file:\n          path: /etc/app.name\n          content: !expr vars.app_manifest.name\n"),
+			"app/manifest.json":           manifest,
+		})
+		p, err := project.Load(t.Context(), filepath.Join(dir, "infra"), "", "site", nil, project.Keys{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run.MakePlan(context.Background(), p, fakehost.New().Connector(), run.Options{}).Hash()
+	}
+	base := hash(`{"name": "shop"}`)
+	if again := hash(`{"name": "shop"}`); again != base {
+		t.Errorf("two plans of the same state: %s and %s", base, again)
+	}
+	if got := hash(`{"name": "shop", "unused": 1}`); got == base {
+		t.Errorf("an edit of an included file keeps the hash %s", got)
+	}
+}

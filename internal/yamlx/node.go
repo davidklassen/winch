@@ -35,7 +35,7 @@ type Node struct {
 	Items []*Node
 	Pos   Pos
 	// Tag is "!expr" for an expression, "!tpl" for a template, "!secret" for
-	// a secret, else empty.
+	// a secret, "!include" for the name of a file, else empty.
 	Tag string
 	// Text is the source text of a scalar from a file.
 	Text string
@@ -169,7 +169,7 @@ type converter struct {
 }
 
 func winchTag(tag string) bool {
-	return tag == "!expr" || tag == "!tpl" || tag == "!secret"
+	return tag == "!expr" || tag == "!tpl" || tag == "!secret" || tag == "!include"
 }
 
 func (c *converter) pos(n *yaml.Node) Pos {
@@ -208,7 +208,7 @@ func (c *converter) convert(n *yaml.Node) *Node {
 			c.errorf(n, "the %s tag needs a string, got %s", n.Tag, kind)
 			return out
 		case n.Kind != yaml.ScalarNode || n.Tag != "!!str":
-			c.errorf(n, `unknown tag; the tags are !expr, !tpl, and !secret; quote a value that starts with "!"`)
+			c.errorf(n, `unknown tag; the tags are !expr, !tpl, !secret, and !include; quote a value that starts with "!"`)
 			return out
 		}
 	}
