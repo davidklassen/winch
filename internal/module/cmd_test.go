@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -175,7 +176,9 @@ func TestCmdUnless(t *testing.T) {
 // spec: Modules/cmd
 func TestCmdUnlessStderr(t *testing.T) {
 	tests := []struct{ name, unless, want string }{
-		{"stderr", "echo out; echo a >&2; echo b >&2; echo c >&2; echo d >&2; exit 1", "b\nc\nd"},
+		{"stderr", "echo out; echo a >&2; echo b >&2; echo c >&2; echo d >&2; exit 1", "a\nb\nc\nd"},
+		{"cause before a trace", "echo 'undefined method' >&2; for i in $(seq 20); do echo frame >&2; done; exit 1", "undefined method" + strings.Repeat("\nframe", 20)},
+		{"long", "echo " + strings.Repeat("x", 70000) + " >&2; for i in 1 2 3 4 5; do echo $i >&2; done; exit 1", "(output cut to the last 64 KiB)\n1\n2\n3\n4\n5"},
 		{"one line", `echo 'role "root" does not exist' >&2; exit 2`, `role "root" does not exist`},
 		{"only stdout", "echo out; exit 1", ""},
 		{"no output", "exit 1", ""},
