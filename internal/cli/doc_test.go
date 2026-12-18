@@ -195,6 +195,20 @@ func TestDocHealthTemplate(t *testing.T) {
 	}
 }
 
+// spec: Variables/Secrets (recipients)
+func TestDocSecretsKeyKinds(t *testing.T) {
+	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "secrets")
+	out := strings.Join(strings.Fields(r.out), " ")
+	for _, want := range []string{
+		"makes a classic age key", "62 characters", "about 130 characters", "quantum computer",
+		"age-keygen -pq", "1959 characters", "about 2100 characters", "one kind of key",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("winch doc secrets lacks %q:\n%s", want, r.out)
+		}
+	}
+}
+
 // spec: Running a pipeline/Failures
 func TestDocPipelineFailures(t *testing.T) {
 	r := winch(t, t.TempDir(), fakehost.New(), false, "", "doc", "pipeline")

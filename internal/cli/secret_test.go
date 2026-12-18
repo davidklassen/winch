@@ -1261,3 +1261,151 @@ func TestSecretDecryptPaths(t *testing.T) {
 		}
 	}
 }
+
+// newHybridIdentity writes a post-quantum key file as age-keygen does, and
+// returns its path and its public key.
+func newHybridIdentity(t *testing.T) (string, string) {
+	t.Helper()
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := id.Recipient().String()
+	path := filepath.Join(t.TempDir(), "age.key")
+	if err := os.WriteFile(path, []byte("# created: 2026-12-18T10:00:00+01:00\n# public key: "+pub+"\n"+id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, pub
+}
+
+// spec: Variables/Secrets (winch secret init, recipients)
+func TestPostQuantumKeys(t *testing.T) {
+	project := func(t *testing.T, recipients ...string) string {
+		t.Helper()
+		cfg := "name: acme\ninventory: test\n"
+		if len(recipients) > 0 {
+			cfg += "recipients:\n  - " + strings.Join(recipients, "\n  - ") + "\n"
+		}
+		return vmtest.WriteProject(t, map[string]string{
+			"winch.yaml":            cfg,
+			"inventories/test.yaml": "hosts:\n  web1:\n    vars:\n      pw: PW\n",
+			"pipelines/site.yaml":   secretPipeline,
+		})
+	}
+	const mixed = "a project uses classic age keys or post-quantum age keys, not both; run winch doc secrets"
+
+	t.Run("two members", func(t *testing.T) {
+		alice, alicePub := newHybridIdentity(t)
+		bob, bobPub := newHybridIdentity(t)
+		dir := project(t)
+		r := winchWith(t, dir, "", alice, "", fakehost.New(), false, "", "secret", "init")
+		if want := "uses the age key " + alice + "\npublic key: " + alicePub + "\nadded the public key to recipients in winch.yaml\n"; r.code != exitOK || r.out != want {
+			t.Fatalf("init: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+		setPassword(t, dir, encrypt(t, dir, "hunter2"))
+		r = winchWith(t, dir, "", bob, "", fakehost.New(), false, "", "secret", "init")
+		if r.code != exitOK || !strings.HasSuffix(r.out, "a member who can read the secrets must run winch secret rekey\n") {
+			t.Fatalf("second init: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+		cfg, err := os.ReadFile(filepath.Join(dir, "winch.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "name: acme\ninventory: test\nrecipients:\n  - " + alicePub + "\n  - " + bobPub + "\n"; string(cfg) != want {
+			t.Errorf("winch.yaml:\n%s\nwant:\n%s", cfg, want)
+		}
+		r = winchWith(t, dir, "", bob, "", fakehost.New(), false, "", "secret", "decrypt", "inventories.test.hosts.web1.vars.pw")
+		if r.code != exitInvalid || !strings.Contains(r.err, "the secrets are not encrypted for the age key "+bob+" yet; a member who can read them must run winch secret rekey") {
+			t.Errorf("decrypt before rekey: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+		r = winchWith(t, dir, "", alice, "", fakehost.New(), false, "", "secret", "rekey")
+		if r.code != exitOK || r.out != "rekeyed 1 secret in 1 file\n  inventories/test.yaml\n" {
+			t.Fatalf("rekey: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+		for _, key := range []string{alice, bob} {
+			r = winchWith(t, dir, "", key, "", fakehost.New(), false, "", "secret", "decrypt", "inventories.test.hosts.web1.vars.pw")
+			if r.code != exitOK || r.out != "hunter2" {
+				t.Errorf("decrypt after rekey: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+			}
+		}
+		setPassword(t, dir, encrypt(t, dir, "hunter3"))
+		r = winchWith(t, dir, "", bob, "", fakehost.New(), false, "", "validate")
+		if r.code != exitOK || r.out != "ok\n" || strings.Contains(r.err, "winch secret rekey") {
+			t.Errorf("validate: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+		r = winchWith(t, dir, "", bob, "", fakehost.New(), false, "", "secret", "decrypt", "inventories.test.hosts.web1.vars.pw")
+		if r.code != exitOK || r.out != "hunter3" {
+			t.Errorf("decrypt a value for two keys: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+	})
+
+	t.Run("one key of each kind", func(t *testing.T) {
+		_, pub := newHybridIdentity(t)
+		_, classic := newIdentity(t)
+		for _, recipients := range [][]string{{classic.Recipient().String(), pub}, {pub, classic.Recipient().String()}} {
+			dir := project(t, recipients...)
+			want := "winch.yaml:4:3: recipients: " + mixed + "\n"
+			for _, args := range [][]string{{"validate"}, {"secret", "encrypt"}, {"secret", "rekey"}} {
+				r := winch(t, dir, fakehost.New(), false, "hunter2", args...)
+				if r.code != exitInvalid || !strings.HasSuffix(r.err, want) || strings.Contains(r.err, "incompatible") {
+					t.Errorf("%v: exit %d, stdout %q, stderr %q; want %q", args, r.code, r.out, r.err, want)
+				}
+			}
+		}
+	})
+
+	t.Run("from classic keys to post-quantum keys", func(t *testing.T) {
+		old, classic := newIdentity(t)
+		pq, pub := newHybridIdentity(t)
+		dir := project(t, classic.Recipient().String())
+		setPassword(t, dir, encrypt(t, dir, "hunter2"))
+		cfg := "name: acme\ninventory: test\nrecipients:\n  - " + pub + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "winch.yaml"), []byte(cfg), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		r := winchWith(t, dir, "", old, "", fakehost.New(), false, "", "secret", "rekey")
+		if r.code != exitOK || r.out != "rekeyed 1 secret in 1 file\n  inventories/test.yaml\n" {
+			t.Fatalf("rekey: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+		r = winchWith(t, dir, "", pq, "", fakehost.New(), false, "", "secret", "decrypt", "inventories.test.hosts.web1.vars.pw")
+		if r.code != exitOK || r.out != "hunter2" {
+			t.Errorf("decrypt: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+	})
+
+	t.Run("init with a key of the other kind", func(t *testing.T) {
+		pq, pub := newHybridIdentity(t)
+		_, classic := newIdentity(t)
+
+		dir := project(t, classic.Recipient().String())
+		before, err := os.ReadFile(filepath.Join(dir, "winch.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := winchWith(t, dir, "", pq, "", fakehost.New(), false, "", "secret", "init")
+		if want := "the public key is post-quantum, and the recipients in winch.yaml are classic: " + mixed + "\n"; r.code != exitInvalid || !strings.HasSuffix(r.err, want) {
+			t.Errorf("a post-quantum key: exit %d, stdout %q, stderr %q; want %q", r.code, r.out, r.err, want)
+		}
+		if after, err := os.ReadFile(filepath.Join(dir, "winch.yaml")); err != nil || string(after) != string(before) {
+			t.Errorf("init changed winch.yaml: %v", err)
+		}
+
+		dir = project(t, pub)
+		before, err = os.ReadFile(filepath.Join(dir, "winch.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		home := t.TempDir()
+		key := filepath.Join(home, ".config", "winch", "age.key")
+		r = winchWith(t, dir, home, "", "", fakehost.New(), false, "", "secret", "init")
+		if want := "the public key is classic, and the recipients in winch.yaml are post-quantum: " + mixed + "\n"; r.code != exitInvalid || !strings.HasSuffix(r.err, want) {
+			t.Errorf("no key: exit %d, stdout %q, stderr %q; want %q", r.code, r.out, r.err, want)
+		}
+		if _, err := os.Lstat(key); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("init made a key that the project cannot use: %v", err)
+		}
+		if after, err := os.ReadFile(filepath.Join(dir, "winch.yaml")); err != nil || string(after) != string(before) {
+			t.Errorf("init changed winch.yaml: %v", err)
+		}
+	})
+}

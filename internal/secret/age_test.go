@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -97,8 +98,15 @@ func TestDecryptCutShort(t *testing.T) {
 // spec: Variables/Secrets
 func TestRecipients(t *testing.T) {
 	two := []string{newIdentity(t).Recipient().String(), newIdentity(t).Recipient().String()}
-	if rec, err := ParseRecipients(two); err != nil || len(rec) != 2 {
-		t.Errorf("ParseRecipients(two) = %d, %v", len(rec), err)
+	rec, err := ParseRecipients(two)
+	if err != nil || len(rec) != 2 {
+		t.Fatalf("ParseRecipients(two) = %d, %v", len(rec), err)
+	}
+	// winch doc secrets states these lengths.
+	one, err1 := Encrypt("hunter2", rec[:1])
+	both, err2 := Encrypt("hunter2", rec)
+	if err1 != nil || err2 != nil || len(two[0]) != 62 || len(both)-len(one) != 132 {
+		t.Errorf("a public key has %d characters, and a recipient adds %d; want 62 and 132 (%v, %v)", len(two[0]), len(both)-len(one), err1, err2)
 	}
 	for _, bad := range []string{"age1nope", "", "ssh-ed25519 AAAA"} {
 		if _, err := ParseRecipients([]string{bad}); err == nil {
@@ -107,6 +115,60 @@ func TestRecipients(t *testing.T) {
 	}
 	if _, err := Encrypt("x", nil); err == nil {
 		t.Error("Encrypt without recipients: no error")
+	}
+}
+
+// spec: Variables/Secrets (recipients)
+func TestPostQuantumRecipients(t *testing.T) {
+	var ids []age.Identity
+	var pubs []string
+	for range 2 {
+		id, err := age.GenerateHybridIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		pubs = append(pubs, id.Recipient().String())
+		if got, want := Scan([]byte("key: "+id.String()+"\n")), []Finding{{5, "an age key"}}; !slices.Equal(got, want) {
+			t.Errorf("Scan of a post-quantum key = %v, want %v", got, want)
+		}
+	}
+	if got := PublicKeys(ids); !slices.Equal(got, pubs) {
+		t.Errorf("PublicKeys = %v, want %v", got, pubs)
+	}
+	rec, err := ParseRecipients(pubs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := Encrypt("hunter2", rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if got, err := Decrypt(text, []age.Identity{id}); err != nil || got != "hunter2" {
+			t.Errorf("Decrypt = %q, %v", got, err)
+		}
+	}
+	if n, err := Stanzas(text); err != nil || n != 2 {
+		t.Errorf("Stanzas = %d, %v; want 2", n, err)
+	}
+	// winch doc secrets states these lengths.
+	one, err := Encrypt("hunter2", rec[:1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pubs[0]) != 1959 || len(text)-len(one) != 2076 {
+		t.Errorf("a public key has %d characters, and a recipient adds %d; want 1959 and 2076", len(pubs[0]), len(text)-len(one))
+	}
+	if _, err := Decrypt(text, []age.Identity{newIdentity(t)}); !errors.Is(err, ErrNotRecipient) {
+		t.Errorf("Decrypt with a classic key: %v", err)
+	}
+
+	classic := newIdentity(t).Recipient().String()
+	for _, keys := range [][]string{{classic, pubs[0]}, {pubs[0], classic}, {pubs[0], pubs[1], classic}} {
+		if _, err := ParseRecipients(keys); !errors.Is(err, ErrMixed) {
+			t.Errorf("ParseRecipients of both kinds: %v, want %v", err, ErrMixed)
+		}
 	}
 }
 

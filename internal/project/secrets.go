@@ -448,6 +448,14 @@ func AddRecipient(dir, key string) (*RecipientEdit, error) {
 	if slices.Contains(cfg.Recipients, key) {
 		return nil, nil
 	}
+	want := append(slices.Clone(cfg.Recipients), key)
+	if _, err := secret.ParseRecipients(want); errors.Is(err, secret.ErrMixed) {
+		is, are := "classic", "post-quantum"
+		if strings.HasPrefix(key, "age1pq1") {
+			is, are = are, is
+		}
+		return nil, fmt.Errorf("the public key is %s, and the recipients in %s are %s: %w", is, file, are, err)
+	}
 	text := string(data)
 	i := slices.IndexFunc(n.Pairs, func(p yamlx.Pair) bool { return p.Key == "recipients" })
 	if i < 0 {
@@ -479,7 +487,7 @@ func AddRecipient(dir, key string) (*RecipientEdit, error) {
 	// on one line; a check of the result catches every other layout.
 	var after Config
 	if n, err := yamlx.Parse(file, []byte(text)); err != nil || yamlx.Decode(n, &after) != nil ||
-		!slices.Equal(after.Recipients, append(cfg.Recipients, key)) {
+		!slices.Equal(after.Recipients, want) {
 		return nil, fmt.Errorf("cannot add the public key to recipients in %s; add it by hand", file)
 	}
 	return &RecipientEdit{File: file, path: path, text: []byte(text)}, nil

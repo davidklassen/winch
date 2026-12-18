@@ -41,6 +41,11 @@ func secretInit(ctx context.Context, env Env, f *flags, args []string) int {
 		env.fail(usage("%v", err))
 		return exitInvalid
 	}
+	edit, addErr := project.AddRecipient(env.Dir, key)
+	if errors.Is(addErr, secret.ErrMixed) {
+		env.fail(addErr)
+		return exitInvalid
+	}
 	if made != nil {
 		if err := identity.WriteKey(made); err != nil {
 			env.fail(usage("%v", err))
@@ -51,9 +56,8 @@ func secretInit(ctx context.Context, env Env, f *flags, args []string) int {
 		fmt.Fprintf(env.stdout, "uses the age key %s\n", identity)
 	}
 	fmt.Fprintf(env.stdout, "public key: %s\n", key)
-	edit, err := project.AddRecipient(env.Dir, key)
-	if err != nil {
-		env.fail(err)
+	if addErr != nil {
+		env.fail(addErr)
 		return exitInvalid
 	}
 	if edit == nil {

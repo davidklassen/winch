@@ -21,15 +21,27 @@ import (
 	"filippo.io/age"
 )
 
+// ErrMixed is the error for classic and post-quantum public keys in one
+// list. age refuses to encrypt for both kinds.
+var ErrMixed = errors.New("a project uses classic age keys or post-quantum age keys, not both; run winch doc secrets")
+
 func ParseRecipients(keys []string) ([]age.Recipient, error) {
 	var out []age.Recipient
-	for _, k := range keys {
+	var first bool
+	for i, k := range keys {
 		rec, err := age.ParseRecipients(strings.NewReader(k))
 		if err != nil {
 			return nil, fmt.Errorf("%q is not an age public key", k)
 		}
 		if len(rec) != 1 {
 			return nil, fmt.Errorf("%q is not one age public key", k)
+		}
+		_, pq := rec[0].(*age.HybridRecipient)
+		if i == 0 {
+			first = pq
+		}
+		if pq != first {
+			return nil, ErrMixed
 		}
 		out = append(out, rec...)
 	}
