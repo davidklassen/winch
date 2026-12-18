@@ -850,15 +850,33 @@ func TestSecretInit(t *testing.T) {
 		}
 	})
 
+	t.Run("an empty flow list", func(t *testing.T) {
+		dir := vmtest.WriteProject(t, map[string]string{"winch.yaml": "name: acme # the project\nrecipients: []\n\n# Variables.\nvars: {}\n"})
+		path, id := newIdentity(t)
+		r := winchWith(t, dir, "", path, "", fakehost.New(), false, "", "secret", "init")
+		if r.code != exitOK || r.out != "uses the age key "+path+"\npublic key: "+id.Recipient().String()+"\nadded the public key to recipients in winch.yaml\n" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+		want := "name: acme # the project\nrecipients:\n  - " + id.Recipient().String() + "\n\n# Variables.\nvars: {}\n"
+		if got := read(t, filepath.Join(dir, "winch.yaml")); got != want {
+			t.Errorf("winch.yaml %q; want %q", got, want)
+		}
+		r = winchWith(t, dir, "", path, "", fakehost.New(), false, "", "secret", "generate")
+		if r.code != exitOK || !strings.HasPrefix(r.out, "!secret ") {
+			t.Errorf("secret generate: exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
+		}
+	})
+
 	t.Run("a flow list", func(t *testing.T) {
-		dir := vmtest.WriteProject(t, map[string]string{"winch.yaml": "name: acme\nrecipients: []\n"})
+		cfg := "name: acme\nrecipients: [" + other.Recipient().String() + "]\n"
+		dir := vmtest.WriteProject(t, map[string]string{"winch.yaml": cfg})
 		home := t.TempDir()
 		r := winchWith(t, dir, home, "", "", fakehost.New(), false, "", "secret", "init")
 		key := filepath.Join(home, ".config", "winch", "age.key")
 		if r.code != exitInvalid || !strings.HasPrefix(r.out, "made the age key "+key+"\npublic key: age1") || r.err != "cannot add the public key to recipients in winch.yaml; add it by hand\n" {
 			t.Errorf("exit %d, stdout %q, stderr %q", r.code, r.out, r.err)
 		}
-		if got := read(t, filepath.Join(dir, "winch.yaml")); got != "name: acme\nrecipients: []\n" {
+		if got := read(t, filepath.Join(dir, "winch.yaml")); got != cfg {
 			t.Errorf("winch.yaml changed: %q", got)
 		}
 		if _, err := os.Stat(key); err != nil {
