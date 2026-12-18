@@ -67,9 +67,6 @@ func TestOneFileLoad(t *testing.T) {
 			t.Errorf("hosts: %v", p.Inventory.Hosts)
 		}
 	})
-	asFile := func(arg string) string {
-		return strings.Replace(oneFile, "      - unit:\n          name: app.service\n          content: \"[Service]\\n\"", "      - file:\n          path: /x\n          "+arg, 1)
-	}
 	files := func(cfg string) map[string]string {
 		return map[string]string{"winch.yaml": cfg, "inventories/test.yaml": "", "pipelines/site.yaml": ""}
 	}
@@ -86,15 +83,9 @@ func TestOneFileLoad(t *testing.T) {
 		{name: "a recipe directory without recipe.yaml", files: map[string]string{"winch.yaml": withKey, "inventories/test.yaml": "", "pipelines/site.yaml": "", "recipes/app/templates/x": "x"},
 			want: `winch.yaml:14:3: recipe "app" is also recipes/app/; keep one of the two`},
 		{name: "a bad recipe name", files: files(withKey + "  App:\n    steps: []\n"), want: `winch.yaml:35:3: recipe "App": a recipe name has only lowercase letters, digits, and _`},
-		{name: "template in a recipe in winch.yaml", files: files(asFile("template: x.tmpl")), want: "winch.yaml:18:21: a recipe in winch.yaml cannot use template; use content with !tpl"},
-		{name: "source of file in a recipe in winch.yaml", files: files(asFile("source: x")), want: "winch.yaml:18:19: a recipe in winch.yaml cannot use source; use content"},
-		{name: "source of unit in a recipe in winch.yaml", files: files(strings.Replace(oneFile, `content: "[Service]\n"`, "source: app.service", 1)),
-			want: "winch.yaml:18:19: a recipe in winch.yaml cannot use source; use content"},
-		{name: "key in a recipe in winch.yaml", files: files(strings.Replace(oneFile, "key_content: KEY", "key: vendor.asc", 1)),
-			want: "winch.yaml:24:16: a recipe in winch.yaml cannot use key; use key_content"},
 		{name: "key_content that is not a key", files: files(oneFile), want: "winch.yaml:24:24: key_content is not an ASCII-armored OpenPGP public key"},
 		{name: "unit with content and source", files: map[string]string{"pipelines/site.yaml": stage("      - recipe: app\n"),
-			"recipes/app/recipe.yaml":       "steps:\n  - unit: {name: app.service, content: x, source: app.service}\n",
+			"recipes/app/recipe.yaml":       "steps:\n  - unit: {name: app.service, content: x, source: files/app.service}\n",
 			"recipes/app/files/app.service": "x"},
 			want: "a unit step has at most one of content and source"},
 		{name: "unit with content and an empty source", files: map[string]string{"pipelines/site.yaml": stage("      - recipe: app\n"),
@@ -103,7 +94,7 @@ func TestOneFileLoad(t *testing.T) {
 		{name: "unit without content", files: map[string]string{"pipelines/site.yaml": stage("      - unit: {name: app.service}\n")},
 			want: "a unit step needs content or source"},
 		{name: "repo with key and key_content", files: map[string]string{"pipelines/site.yaml": stage("      - recipe: app\n"),
-			"recipes/app/recipe.yaml": "steps:\n  - repo: {name: v, url: https://a.example.com, suite: s/, key: k.asc, key_content: x}\n",
+			"recipes/app/recipe.yaml": "steps:\n  - repo: {name: v, url: https://a.example.com, suite: s/, key: files/k.asc, key_content: x}\n",
 			"recipes/app/files/k.asc": "x"},
 			want: "a repo step has at most one of key and key_content"},
 		{name: "repo with an empty key and key_content", files: map[string]string{"pipelines/site.yaml": stage("      - recipe: app\n"),
@@ -292,7 +283,6 @@ func TestMessagesNameWinchYML(t *testing.T) {
 		{"no pipeline", "name: acme\nhosts: {web1: {}}\n", "", "no pipeline: add steps to winch.yml, or a file to pipelines/"},
 		{"a pipeline name", "name: acme\nhosts: {web1: {}}\nsteps: []\n", "site", `pipeline "site": the steps at the top of winch.yml are the only pipeline`},
 		{"no pipeline name", "name: acme\nhosts: {web1: {}}\n" + pipelines, "", "name a pipeline: site, web; only steps at the top of winch.yml run without a name"},
-		{"a recipe with template", "name: acme\nhosts: {web1: {}}\nrecipes:\n  app:\n    steps:\n      - file: {path: /x, template: a.tmpl}\nsteps:\n  - recipe: app\n", "", "a recipe in winch.yml cannot use template"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

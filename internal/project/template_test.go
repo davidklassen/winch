@@ -68,7 +68,7 @@ func TestTemplateEngine(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := evalOne(t, engineVars, "  - file:\n      path: /a\n      template: t.tmpl\n",
+			got := evalOne(t, engineVars, "  - file:\n      path: /a\n      template: templates/t.tmpl\n",
 				map[string]string{"recipes/r/templates/t.tmpl": tt.text})
 			if got != tt.want {
 				t.Errorf("got  %q\nwant %q", got, tt.want)
@@ -103,12 +103,12 @@ func TestInlineTemplate(t *testing.T) {
 
 // spec: Templates and expressions
 func TestTemplateItem(t *testing.T) {
-	step := "  - file:\n      path: !tpl /srv/{{ item }}\n      template: t.tmpl\n    loop: [a]\n"
+	step := "  - file:\n      path: !tpl /srv/{{ item }}\n      template: templates/t.tmpl\n    loop: [a]\n"
 	if got := evalOne(t, engineVars, step, map[string]string{"recipes/r/templates/t.tmpl": "{{ item }}"}); got != "a" {
 		t.Errorf("got %q, want %q", got, "a")
 	}
-	got := evalOne(t, engineVars, "  - file:\n      path: /a\n      template: t.tmpl\n", map[string]string{"recipes/r/templates/t.tmpl": "{{ item }}"})
-	want := "load error: recipes/r/recipe.yaml:4:17: template: t.tmpl reads item; item is defined only in a step with loop"
+	got := evalOne(t, engineVars, "  - file:\n      path: /a\n      template: templates/t.tmpl\n", map[string]string{"recipes/r/templates/t.tmpl": "{{ item }}"})
+	want := "load error: recipes/r/recipe.yaml:4:17: template: recipes/r/templates/t.tmpl reads item; item is defined only in a step with loop"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}

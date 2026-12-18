@@ -408,7 +408,6 @@ func TestUnitValidate(t *testing.T) {
 		{"no source", "name: app.service\n", `t.yaml:1:1: a unit step needs content or source`},
 		{"content", "name: app.service\ncontent: \"\"\n", ""},
 		{"content and source", "name: app.service\ncontent: a\nsource: a\n", `t.yaml:2:10: a unit step has at most one of content and source`},
-		{"source outside files", "name: app.service\nsource: ../app.service\n", `t.yaml:2:9: source: must be a clean relative path, such as "a/b.conf"`},
 		{"absent", "name: app.service\nabsent: true\n", ""},
 		{"absent template", "name: app@.service\nabsent: true\n", ""},
 		{"absent with source", "name: app.service\nsource: a\nabsent: true\n", `t.yaml:2:9: source: not with absent: true`},

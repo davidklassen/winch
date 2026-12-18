@@ -57,7 +57,7 @@ func TestDefaultCycleThroughHosts(t *testing.T) {
 func TestPeerDefaultFails(t *testing.T) {
 	const want = "vars.zone has no value on host monitor.acme.com"
 	for name, content := range map[string]string{
-		"template":   "template: peers.tmpl",
+		"template":   "template: templates/peers.tmpl",
 		"expression": `content: !expr 'join(map(match("all"), .vars.role), ",")'`,
 	} {
 		t.Run(name, func(t *testing.T) {

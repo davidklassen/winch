@@ -44,13 +44,13 @@ steps:
   - name: Site
     file:
       path: /etc/nginx/sites-available/demo
-      source: demo.conf
+      source: files/demo.conf
   - file:
       path: /var/www/demo/index.html
-      template: index.html.tmpl
+      template: templates/index.html.tmpl
   - file:
       path: /var/www/demo/blob.bin
-      source: blob/blob.bin
+      source: files/blob/blob.bin
   - link:
       path: /etc/nginx/sites-enabled/demo
       target: /etc/nginx/sites-available/demo

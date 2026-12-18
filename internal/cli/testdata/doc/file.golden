@@ -8,8 +8,8 @@ parent directories, owned by root with mode 0755.
 Keys:
   path       string      required  absolute
   content    string      -         literal text
-  template   string      -         file in the recipe's templates/
-  source     string      -         file in the recipe's files/
+  template   string      -         path of a template file
+  source     string      -         path of a file
   copy_from  string      -         file on the host
   stock      boolean     false     content that the package ships
   owner      name or ID  root

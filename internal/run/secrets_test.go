@@ -66,7 +66,7 @@ func secretProject(t *testing.T) (*project.Project, *secret.Filter) {
 steps:
   - file:
       path: /etc/monit/conf.d/settings
-      template: settings.tmpl
+      template: templates/settings.tmpl
       mode: "0600"
   - name: Key file
     file:

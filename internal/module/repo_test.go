@@ -46,8 +46,6 @@ func TestRepoValidate(t *testing.T) {
 		{"no components", "name: a\nurl: https://example.com/apt\nsuite: trixie\n", `t.yaml:3:8: suite: needs components, such as [main]; only a flat suite, which ends in "/", has none`},
 		{"empty components", "name: a\nurl: https://example.com/apt\nsuite: trixie\ncomponents: []\n", `t.yaml:3:8: suite: needs components, such as [main]; only a flat suite, which ends in "/", has none`},
 		{"flat with components", "name: a\nurl: https://example.com/apt\nsuite: ./\ncomponents: [main]\n", `t.yaml:4:13: components: a flat suite, which ends in "/", has no components`},
-		{"key outside files", "name: a\n" + base + "key: ../rspamd.asc\n", `t.yaml:5:6: key: must be a clean relative path, such as "a/b.conf"`},
-		{"absolute key", "name: a\n" + base + "key: /etc/rspamd.asc\n", `t.yaml:5:6: key: must be a clean relative path, such as "a/b.conf"`},
 		{"unknown key", "name: a\n" + base + "keyring: x\n", `t.yaml:5:1: unknown key "keyring"`},
 		{"no suite", "name: a\nurl: https://example.com/apt\ncomponents: [main]\n", `t.yaml:1:1: a repo step needs suite`},
 		{"absent", "name: a\nabsent: true\n", ""},

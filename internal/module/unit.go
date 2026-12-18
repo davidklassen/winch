@@ -15,11 +15,10 @@ import (
 
 type Unit struct {
 	Name      string    `yaml:"name,required" json:"name" line:"file name with its type" doc:"File name with its type, such as app.service or app@.service."`
-	Source    string    `yaml:"source" json:"-" line:"file in the recipe's files/" doc:"File in the recipe's files/ directory. A step has source or content."`
+	Source    string    `yaml:"source" json:"-" line:"path of the unit file" doc:"Path of the unit file, relative to the directory of the file that holds the step, or absolute. A step has source or content."`
 	SourcePos yamlx.Pos `json:"-"`
 	Content   *string   `yaml:"content" json:"-" line:"unit file text" doc:"Unit file text. A step has source or content."`
-	// Data is the content, or the content of the source file in the recipe's
-	// files.
+	// Data is the content, or the content of the source file.
 	Data       []byte `json:"data"`
 	DataSHA256 string `json:"data_sha256,omitempty"`
 	Absent     bool   `yaml:"absent" json:"absent,omitempty" line:"stop the unit and remove it" doc:"Stop the unit, remove its enable links and its file, and run systemctl daemon-reload. For a template unit, it also stops each running instance and removes their enable links. The check fails when another unit file of the same name exists, such as one from a package."`
@@ -77,8 +76,6 @@ func (u *Unit) CheckField(key string) error {
 		case len(u.Name) > 255:
 			return &yamlx.FieldError{Field: "name", Msg: fmt.Sprintf("has %d characters; a unit name has at most 255", len(u.Name))}
 		}
-	case "source":
-		return CheckRelative("source", u.Source)
 	}
 	return nil
 }

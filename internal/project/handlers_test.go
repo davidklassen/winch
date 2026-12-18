@@ -181,9 +181,6 @@ func TestLoadHandlers(t *testing.T) {
 		{name: "stage-handler-recipe-step", files: map[string]string{
 			"pipelines/site.yaml": pl + "    handlers:\n      reload:\n        - recipe: db\n",
 		}},
-		{name: "stage-handler-template", files: map[string]string{
-			"pipelines/site.yaml": pl + "    handlers:\n      reload:\n        - file:\n            path: /etc/x\n            template: x.tmpl\n",
-		}},
 		{name: "stage-handler-match", files: map[string]string{
 			"pipelines/site.yaml": pl + "    handlers:\n      reload:\n        - cmd:\n            command: !expr 'match(\"nosuch\")[0].name'\n",
 		}},

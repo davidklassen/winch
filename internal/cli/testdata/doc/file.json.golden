@@ -29,8 +29,8 @@
       "type": "string",
       "default": "",
       "required": false,
-      "line": "file in the recipe's templates/",
-      "text": "File in the recipe's templates/ directory. Its output is the content.",
+      "line": "path of a template file",
+      "text": "Path of a template file, relative to the directory of the file that holds the step, or absolute. Its output is the content.",
       "keys": []
     },
     {
@@ -39,8 +39,8 @@
       "type": "string",
       "default": "",
       "required": false,
-      "line": "file in the recipe's files/",
-      "text": "File in the recipe's files/ directory. Its bytes are the content.",
+      "line": "path of a file",
+      "text": "Path of a file, relative to the directory of the file that holds the step, or absolute. Its bytes are the content.",
       "keys": []
     },
     {

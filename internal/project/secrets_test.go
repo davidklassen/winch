@@ -231,7 +231,7 @@ func TestEvalSecrets(t *testing.T) {
 			data: "user:hunter2\n", lines: "user:(secret)\n", main: "/a"},
 		{name: "a derived value that the secret does not change", step: "  - file:\n      path: /a\n      content: !tpl \"set={{ vars.has_pw }}\\n\"\n",
 			data: "set=true\n", lines: "set=(secret)\n", main: "/a"},
-		{name: "a map value is secret, its key is not", step: "  - file:\n      path: /a\n      template: users.tmpl\n",
+		{name: "a map value is secret, its key is not", step: "  - file:\n      path: /a\n      template: templates/users.tmpl\n",
 			data: "alice:$6$aaa$alicehash\nbob:plain-bob\n", lines: "alice:(secret)\nbob:plain-bob\n", main: "/a"},
 		{name: "a secret from winch.yaml", step: "  - file:\n      path: /a\n      content: !expr 'vars.token + \"\\n\"'\n",
 			data: "winch-yaml-token\n", lines: "(secret)\n", main: "/a"},
@@ -276,7 +276,7 @@ func TestEvalSecrets(t *testing.T) {
 
 func TestSecretContentFailsWithPlaceholders(t *testing.T) {
 	files := map[string]string{
-		"recipes/r/recipe.yaml":      "vars:\n  r_m: {hunter2: found}\nsteps:\n  - file:\n      path: !tpl \"/etc/{{ vars.short }}\"\n      template: t.tmpl\n",
+		"recipes/r/recipe.yaml":      "vars:\n  r_m: {hunter2: found}\nsteps:\n  - file:\n      path: !tpl \"/etc/{{ vars.short }}\"\n      template: templates/t.tmpl\n",
 		"recipes/r/templates/t.tmpl": "{{ vars.r_m[vars.pw] }}\n",
 	}
 	steps, _, err := evalSecret(t, "", files)
@@ -333,7 +333,7 @@ func TestSecretFilterPlainLines(t *testing.T) {
 steps:
   - file:
       path: /etc/peer.conf
-      template: peer.tmpl
+      template: templates/peer.tmpl
 `,
 		"recipes/r/templates/peer.tmpl": "[Peer]\nEndpoint = {{ vars.r_wg }}\n",
 		"inventories/test.yaml":         secretProject["inventories/test.yaml"] + "        carol: |\n          [Interface]\n",
@@ -359,7 +359,7 @@ func TestSecretErrors(t *testing.T) {
 			want: `recipes/r/recipe.yaml:4:16: content: invalid operation: int((secret))`},
 		{name: "expr error that holds a changed value", step: "  - file:\n      path: /a\n      content: !expr 'string(int(upper(vars.pw)))'\n",
 			want: `recipes/r/recipe.yaml:4:16: content: invalid operation: int((secret))`},
-		{name: "template error that holds the value", step: "  - file:\n      path: /a\n      template: t.tmpl\n",
+		{name: "template error that holds the value", step: "  - file:\n      path: /a\n      template: templates/t.tmpl\n",
 			files: map[string]string{"recipes/r/templates/t.tmpl": "{{ int(vars.pw) }}"},
 			want:  `invalid operation: int((secret))`},
 		{name: "a type error that shows the value", step: "  - file:\n      path: /a\n      content: x\n    when: !expr vars.pw\n",
@@ -472,8 +472,9 @@ func TestLoadWarnings(t *testing.T) {
 	slack := fakeSecret(t, "slack_bot.txt")
 	key := "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat(line+"\n", 3) + "-----END PRIVATE KEY-----\n"
 	files := map[string]string{
-		"inventories/test.yaml":          "hosts:\n  web1:\n    vars:\n      pw: {{secret:" + strings.ReplaceAll(key, "\n", `\n`) + "}}\n      token: " + fakeSecret(t, "ghp.txt") + "\n      users: {k: \"-----BEGIN PRIVATE KEY-----\\n" + strings.Repeat(line, 3) + "\\n-----END PRIVATE KEY-----\"}\n",
-		"recipes/r/recipe.yaml":          recipe("  - file:\n      path: /a\n      template: t.tmpl\n  - file:\n      path: /b\n      source: k.pem\n"),
+		"inventories/test.yaml": "hosts:\n  web1:\n    vars:\n      pw: {{secret:" + strings.ReplaceAll(key, "\n", `\n`) + "}}\n      token: " + fakeSecret(t, "ghp.txt") + "\n      users: {k: \"-----BEGIN PRIVATE KEY-----\\n" + strings.Repeat(line, 3) + "\\n-----END PRIVATE KEY-----\"}\n",
+		"recipes/r/recipe.yaml": recipe("  - file:\n      path: /a\n      template: templates/t.tmpl\n  - file:\n      path: /b\n      source: files/k.pem\n" +
+			"  - file:\n      path: /c\n      source: files/sub/deeper.key\n  - file:\n      path: /d\n      template: templates/key.tmpl\n      mode: \"0600\"\n"),
 		"recipes/r/templates/t.tmpl":     "id {{ vars.short }}\naws " + fakeSecret(t, "aws.txt") + "\nexample " + fakeSecret(t, "aws_example.txt") + "\n",
 		"recipes/r/files/k.pem":          key,
 		"recipes/r/files/unused.pem":     key,
@@ -489,9 +490,8 @@ func TestLoadWarnings(t *testing.T) {
 		"inventories/test.yaml:5:14: this looks like a GitHub token; use !secret",
 		"inventories/test.yaml:6:19: this looks like a private key; use !secret",
 		"pipelines/other.yaml:1:3: this looks like a Slack token; put it in a variable with !secret, and read the variable here",
-		"recipes/r/files/k.pem:1:1: this looks like a private key; put it in a variable with !secret, move the file to templates/, and use template in place of source to read it with .vars",
-		"recipes/r/files/sub/deeper.key:2:1: this looks like a private key; put it in a variable with !secret, move the file to templates/, and use template in place of source to read it with .vars",
-		"recipes/r/files/unused.pem:1:1: this looks like a private key; put it in a variable with !secret, move the file to templates/, and use template in place of source to read it with .vars",
+		"recipes/r/files/k.pem:1:1: this looks like a private key; put it in a variable with !secret, and use template in place of source to read it with .vars",
+		"recipes/r/files/sub/deeper.key:2:1: this looks like a private key; put it in a variable with !secret, and use template in place of source to read it with .vars",
 		"recipes/r/templates/key.tmpl:2:1: this looks like a private key; put it in a variable with !secret, and read it with .vars",
 		"recipes/r/templates/t.tmpl:2:5: this looks like an AWS access key ID; put it in a variable with !secret, and read it with .vars",
 		"winch.yaml:10:3: this looks like a Slack token; put it in a variable with !secret, and read the variable here",
@@ -548,7 +548,7 @@ func TestLoadSecretFileModeWarning(t *testing.T) {
 		{"other host's secret with 0600", "content: !expr 'match(\"db1\")[0].vars.dbpw'\n      mode: \"0600\"", peer, ""},
 		{"other host's plain variable", `content: !expr 'match("db1")[0].vars.dbpw'`, db1("dbpw: plain"), ""},
 		{"inline template reads other host's secret", `content: !tpl '{{ match("db1")[0].vars.dbpw }}'`, peer, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads other hosts' secret", "template: t.tmpl", with(peer, map[string]string{"recipes/r/templates/t.tmpl": "{{ for h in hosts }}{{ h.vars.dbpw }}{{ end }}\n"}), "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads other hosts' secret", "template: templates/t.tmpl", with(peer, map[string]string{"recipes/r/templates/t.tmpl": "{{ for h in hosts }}{{ h.vars.dbpw }}{{ end }}\n"}), "recipes/r/recipe.yaml:2:5: " + msg},
 		{"default reads other host's secret", "content: !expr vars.r_peer\nvars:\n  r_peer: !expr 'match(\"db1\")[0].vars.dbpw'", peer, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"loop reads other host's secret", "content: !expr item\n    loop: !expr '[match(\"db1\")[0].vars.dbpw]'", peer, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"loop over other hosts reads a secret", "content: !expr item.vars.dbpw\n    loop: !expr 'match(\"db1\")'", peer, "recipes/r/recipe.yaml:2:5: " + msg},
@@ -560,53 +560,53 @@ func TestLoadSecretFileModeWarning(t *testing.T) {
 		{"plain content", `content: "x"`, nil, ""},
 		{"secret default", `content: !expr vars.token`, nil, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"default reads secret", `content: !expr vars.line`, nil, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ vars.line }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template without secret", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ vars.short }}\n"}, ""},
-		{"template reads the keys of a secret map", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in keys(vars.users) }}{{ k }}{{ end }}\n"}, ""},
-		{"template reads the values of a secret map", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in keys(vars.users) }}{{ vars.users[k] }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the values of a secret map with values()", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for v in values(vars.users) }}{{ v }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ vars.line }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template without secret", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ vars.short }}\n"}, ""},
+		{"template reads the keys of a secret map", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in keys(vars.users) }}{{ k }}{{ end }}\n"}, ""},
+		{"template reads the values of a secret map", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in keys(vars.users) }}{{ vars.users[k] }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the values of a secret map with values()", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for v in values(vars.users) }}{{ v }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"inline template reads the keys of a secret map", `content: !tpl "{{ for k in keys(vars.users) }}{{ k }}{{ end }}"`, nil, ""},
-		{"template reads the values of a secret map in if", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in keys(vars.users) }}{{ if vars.users[k] != \"\" }}x{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the values of a secret map in if", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in keys(vars.users) }}{{ if vars.users[k] != \"\" }}x{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"default reads the values of a secret map", "content: !expr vars.r_vals\nvars:\n  r_vals: !tpl \"{{ for k in keys(vars.users) }}{{ vars.users[k] }}{{ end }}\"", nil, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"default reads the keys of a secret map", "content: !expr vars.r_names\nvars:\n  r_names: !tpl \"{{ for k in keys(vars.users) }}{{ k }}{{ end }}\"", nil, ""},
-		{"template reads the keys of a secret map in a loop", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, pw in vars.users }}{{ name }}{{ end }}\n"}, ""},
-		{"template reads the values of a secret map in a loop", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, pw in vars.users }}{{ pw }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template loops over a secret map", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for pw in vars.users }}{{ pw }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads a plain field of secret elements with an index", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for i, key in vars.keys }}{{ i }}{{ key.name }}{{ end }}\n"}, ""},
-		{"template reads the secret field of elements with an index", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for i, key in vars.keys }}{{ key.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the keys of a map of secret elements", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, z in vars.cfg }}{{ name }}{{ end }}\n"}, ""},
-		{"template reads the secret field of the values of a map", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, z in vars.cfg }}{{ z.k }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads a plain field of secret elements", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ key.name }}{{ end }}\n"}, ""},
-		{"template reads the secret field of elements", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ key.name }}={{ key.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the secret field of elements by variable", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in vars.keys }}{{ k.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads secret elements whole", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ json(key) }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the secret field of elements in a condition", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ if key.secret != \"\" }}x{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the secret field of elements in else", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ if key.name == \"\" }}{{ else }}{{ key.secret }}{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the secret field of elements in a nested loop", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ for i in [1] }}{{ key.secret }}{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads a plain field of elements in a nested loop", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ for i in [1] }}{{ key.name }}{{ end }}{{ end }}\n"}, ""},
-		{"template reads a plain field of elements in an inner loop", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for z in vars.zones }}{{ for key in vars.keys }}{{ key.name }}{{ end }}{{ end }}\n"}, ""},
-		{"template reads secret elements whole in a nested loop list", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ for v in values(key) }}{{ v }}{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the secret field of elements by a constant key", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ key[\"secret\"] }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the keys of a secret map in a loop", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, pw in vars.users }}{{ name }}{{ end }}\n"}, ""},
+		{"template reads the values of a secret map in a loop", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, pw in vars.users }}{{ pw }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template loops over a secret map", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for pw in vars.users }}{{ pw }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads a plain field of secret elements with an index", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for i, key in vars.keys }}{{ i }}{{ key.name }}{{ end }}\n"}, ""},
+		{"template reads the secret field of elements with an index", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for i, key in vars.keys }}{{ key.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the keys of a map of secret elements", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, z in vars.cfg }}{{ name }}{{ end }}\n"}, ""},
+		{"template reads the secret field of the values of a map", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for name, z in vars.cfg }}{{ z.k }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads a plain field of secret elements", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ key.name }}{{ end }}\n"}, ""},
+		{"template reads the secret field of elements", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ key.name }}={{ key.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the secret field of elements by variable", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for k in vars.keys }}{{ k.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads secret elements whole", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ json(key) }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the secret field of elements in a condition", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ if key.secret != \"\" }}x{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the secret field of elements in else", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ if key.name == \"\" }}{{ else }}{{ key.secret }}{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the secret field of elements in a nested loop", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ for i in [1] }}{{ key.secret }}{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads a plain field of elements in a nested loop", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ for i in [1] }}{{ key.name }}{{ end }}{{ end }}\n"}, ""},
+		{"template reads a plain field of elements in an inner loop", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for z in vars.zones }}{{ for key in vars.keys }}{{ key.name }}{{ end }}{{ end }}\n"}, ""},
+		{"template reads secret elements whole in a nested loop list", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ for v in values(key) }}{{ v }}{{ end }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the secret field of elements by a constant key", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for key in vars.keys }}{{ key[\"secret\"] }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"inline template reads a plain field of secret elements", `content: !tpl "{{ for key in vars.keys }}{{ key.name }}{{ end }}"`, nil, ""},
 		{"default reads a plain field of secret elements", "content: !expr vars.r_names\nvars:\n  r_names: !tpl \"{{ for key in vars.keys }}{{ key.name }}{{ end }}\"", nil, ""},
 		{"default reads the secret field of elements", "content: !expr vars.r_vals\nvars:\n  r_vals: !tpl \"{{ for key in vars.keys }}{{ key.secret }}{{ end }}\"", nil, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template reads the elements of a nested value", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for x in values(vars.cfg.zone) }}{{ x.inner.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"template loops over secret map values", "template: t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for user in values(vars.users) }}{{ user }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template reads the elements of a nested value", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for x in values(vars.cfg.zone) }}{{ x.inner.secret }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"template loops over secret map values", "template: templates/t.tmpl", map[string]string{"recipes/r/templates/t.tmpl": "{{ for user in values(vars.users) }}{{ user }}{{ end }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"absent", "absent: true", nil, ""},
 		{"loop over secrets", "content: !expr item\n    loop: !expr values(vars.users)", nil, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"plain content in loop over secrets", "content: x\n    loop: !expr values(vars.users)", nil, ""},
-		{"computed template name in loop over secrets", "template: !expr '\"t.tmpl\"'\n    loop: !expr values(vars.users)", map[string]string{"recipes/r/templates/t.tmpl": "{{ item }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name in a literal loop", "template: !tpl \"{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, ""},
-		{"computed template name by expr in a literal loop", "template: !expr 'item + \".conf.tmpl\"'\n    loop: [http, https]", loopTemplates, ""},
-		{"computed template name in a literal loop selects a secret", "template: !tpl \"{{ item }}.conf.tmpl\"\n    loop: [http, secret]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads a variable", "template: !tpl \"{{ vars.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads a fact", "template: !expr 'facts.os.id + item + \".conf.tmpl\"'\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads a variable in a branch", "template: !tpl \"{{ if item == \\\"none\\\" }}{{ vars.short }}{{ end }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name in a loop with a computed element", "template: !tpl \"{{ item }}.conf.tmpl\"\n    loop: [http, !expr '\"secret\"']", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name in a computed loop", "template: !tpl \"zones/{{ item.name }}.zone\"\n    loop: !expr vars.zones", with(loopTemplates, map[string]string{"recipes/r/templates/zones/a.zone": "x\n"}), ""},
-		{"computed template name in a computed loop matches a secret", "template: !tpl \"{{ item.name }}.conf.tmpl\"\n    loop: !expr vars.zones", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name by expr in a computed loop", "template: !expr '\"zones/\" + item.name + \".zone\"'\n    loop: !expr vars.zones", with(loopTemplates, map[string]string{"recipes/r/templates/zones/a.zone": "x\n"}), "recipes/r/recipe.yaml:2:5: " + msg},
-		{"computed template name reads the host", "template: !tpl \"{{ host.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name in loop over secrets", "template: !tpl \"templates/{{ vars.short }}.tmpl\"\n    loop: !expr values(vars.users)", map[string]string{"recipes/r/templates/t.tmpl": "{{ item }}\n"}, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name in a literal loop", "template: !tpl \"templates/{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, ""},
+		{"computed template name by expr in a literal loop", "template: !expr '\"templates/\" + item + \".conf.tmpl\"'\n    loop: [http, https]", loopTemplates, ""},
+		{"computed template name in a literal loop selects a secret", "template: !tpl \"templates/{{ item }}.conf.tmpl\"\n    loop: [http, secret]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name reads a variable", "template: !tpl \"templates/{{ vars.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name reads a fact", "template: !tpl \"templates/{{ facts.os.id }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name reads a variable in a branch", "template: !tpl \"templates/{{ if item == \\\"none\\\" }}{{ vars.short }}{{ end }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name in a loop with a computed element", "template: !tpl \"templates/{{ item }}.conf.tmpl\"\n    loop: [http, !expr '\"secret\"']", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name in a computed loop", "template: !tpl \"templates/zones/{{ item.name }}.zone\"\n    loop: !expr vars.zones", with(loopTemplates, map[string]string{"recipes/r/templates/zones/a.zone": "x\n"}), ""},
+		{"computed template name in a computed loop matches a secret", "template: !tpl \"templates/{{ item.name }}.conf.tmpl\"\n    loop: !expr vars.zones", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name by expr in a computed loop", "template: !expr '\"templates/zones/\" + item.name + \".zone\"'\n    loop: !expr vars.zones", with(loopTemplates, map[string]string{"recipes/r/templates/zones/a.zone": "x\n"}), "recipes/r/recipe.yaml:2:5: " + msg},
+		{"computed template name reads the host", "template: !tpl \"templates/{{ host.short }}{{ item }}.conf.tmpl\"\n    loop: [http, https]", loopTemplates, "recipes/r/recipe.yaml:2:5: " + msg},
 		{"handler", "content: x\nhandlers:\n  h:\n    - file:\n        path: /etc/h\n        content: !expr vars.token", nil, "recipes/r/recipe.yaml:7:7: " + msg},
 		{"recipe step value", "", map[string]string{
 			"recipes/r/recipe.yaml": "steps:\n  - file:\n      path: /a\n      content: !expr vars.r_pw\n",
@@ -1549,14 +1549,14 @@ func TestScanProjectFix(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, _, err := scanProject(dir, "winch.yaml", func([]byte) {})
+	got, _, err := scanProject(dir, "winch.yaml", &stepFiles{byPath: map[string]*stepFile{"recipes/app/files/b.txt": {data: []byte(files["recipes/app/files/b.txt"])}}}, func([]byte) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
 		"inventories/test.yaml:3:14: this looks like a GitHub token; " + inv,
 		"inventories/test.yaml:7:10: this looks like a GitHub token; " + vars,
-		"recipes/app/files/b.txt:1:1: this looks like a GitHub token; put it in a variable with !secret, move the file to templates/, and use template in place of source to read it with .vars",
+		"recipes/app/files/b.txt:1:1: this looks like a GitHub token; put it in a variable with !secret, and use template in place of source to read it with .vars",
 		"recipes/app/recipe.yaml:2:10: this looks like a GitHub token; " + vars,
 		"recipes/app/recipe.yaml:6:16: this looks like a GitHub token; " + step,
 		"winch.yaml:3:6: this looks like a GitHub token; " + vars,
@@ -1593,8 +1593,7 @@ func TestRekeyCannotReadOnce(t *testing.T) {
 // spec: Running a pipeline/Plan ("the content of each project file that the run loads")
 func TestScanProjectLinkedDir(t *testing.T) {
 	dir := writeProject(t, map[string]string{
-		"winch.yaml":                "name: acme\n",
-		"recipes/app/recipe.yaml":   "steps: []\n",
+		"recipes/app/recipe.yaml":   "steps:\n  - file:\n      path: /a\n      template: !tpl 'templates/{{ host.name }}.tmpl'\n  - file:\n      path: /b\n      source: files/app.txt\n",
 		"shared/templates/app.tmpl": "a\n",
 		"shared/files/app.txt":      "b\n",
 	})
@@ -1603,10 +1602,11 @@ func TestScanProjectLinkedDir(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, sums, err := scanProject(dir, "winch.yaml", func([]byte) {})
+	p, err := Load(t.Context(), dir, "", "site", nil, Keys{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	sums := p.Sums()
 	for _, file := range []string{"recipes/app/templates/app.tmpl", "recipes/app/files/app.txt"} {
 		if sums[file] == "" {
 			t.Errorf("no SHA-256 of %s: %v", file, sums)

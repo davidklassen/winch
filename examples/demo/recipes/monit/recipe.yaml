@@ -8,7 +8,7 @@ steps:
       name: [monit, python3-dnspython]
   - file:
       path: /usr/local/bin/postfix-queue-age
-      source: postfix-queue-age
+      source: files/postfix-queue-age
       mode: "0755"
   - name: Debian's stock monitrc
     file:
@@ -17,7 +17,7 @@ steps:
     notify: reload
   - file:
       path: !tpl /etc/monit/conf.d/{{ item }}
-      template: !tpl '{{ item }}.tmpl'
+      template: !tpl 'templates/{{ item }}.tmpl'
       mode: "0600"
       validate: monit -t
     loop: [settings, inside, outside]

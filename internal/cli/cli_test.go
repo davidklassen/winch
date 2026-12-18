@@ -462,7 +462,7 @@ func TestLoadErrorPrintable(t *testing.T) {
 	}{
 		{name: "template-path", files: map[string]string{
 			"pipelines/site.yaml":       pipeline("recipe: nginx"),
-			"recipes/nginx/recipe.yaml": "steps:\n  - file:\n      path: /a\n      template: a" + rlo + "b.tmpl\n",
+			"recipes/nginx/recipe.yaml": "steps:\n  - file:\n      path: /a\n      template: templates/a" + rlo + "b.tmpl\n",
 		}},
 		{name: "recipe-name", files: map[string]string{
 			"pipelines/site.yaml":               pipeline("recipe: a" + rlo + "b"),

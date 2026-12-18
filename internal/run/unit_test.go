@@ -23,7 +23,7 @@ func TestUnitFromLoop(t *testing.T) {
 		"recipes/web/recipe.yaml": `steps:
   - unit:
       name: !expr item
-      source: !expr item
+      source: !tpl 'files/{{ item }}'
     loop: [a.service, a.timer]
 `,
 		"recipes/web/files/a.service": files["a.service"],
@@ -69,7 +69,7 @@ func TestUnitComputedErrors(t *testing.T) {
 				"recipes/web/recipe.yaml": `steps:
   - unit:
       name: !expr item
-      source: !expr item
+      source: !tpl 'files/{{ item }}'
     loop: [` + tt.item + `]
 `,
 			})
@@ -104,13 +104,13 @@ func TestServiceGetsNewUnitFile(t *testing.T) {
 		"recipes/web/recipe.yaml": `steps:
   - unit:
       name: a.service
-      source: a.service
+      source: files/a.service
   - unit:
       name: b@.service
-      source: b@.service
+      source: files/b@.service
   - unit:
       name: c.service
-      source: c.service
+      source: files/c.service
   - service:
       name: a
       enabled: true

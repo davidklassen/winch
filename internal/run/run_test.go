@@ -256,13 +256,13 @@ func TestPlanContentReasons(t *testing.T) {
 		"recipes/app/recipe.yaml": `steps:
   - file:
       path: /etc/latin1.conf
-      source: latin1.conf
+      source: files/latin1.conf
   - file:
       path: /etc/blob
-      source: blob
+      source: files/blob
   - file:
       path: /etc/big.txt
-      source: big.txt
+      source: files/big.txt
 `,
 		"recipes/app/files/latin1.conf": "caf\xe9\n",
 		"recipes/app/files/blob":        "a\x00b",
@@ -411,10 +411,10 @@ steps:
   - name: Site
     file:
       path: /etc/nginx/site
-      template: site.tmpl
+      template: templates/site.tmpl
   - file:
       path: /etc/nginx/logo.png
-      source: logo.png
+      source: files/logo.png
 `,
 	"recipes/nginx/templates/site.tmpl": "server_name {{ host.name }};\n",
 	"recipes/nginx/files/logo.png":      "\x89PNG\r\n\x1a\n\x00\x00\xff",
@@ -424,7 +424,7 @@ steps:
 steps:
   - file:
       path: /etc/tools
-      template: tools.tmpl
+      template: templates/tools.tmpl
 `,
 	"recipes/tools/templates/tools.tmpl": "{{ if host.name == \"web2\" }}{{ host.groups[3] }}{{ end }}\n",
 }
@@ -576,7 +576,7 @@ steps:
     loop: !expr vars.site_names
   - file:
       path: /etc/site/mail.conf
-      template: mail.tmpl
+      template: templates/mail.tmpl
     when: !expr vars.mail_server
   - file:
       path: /etc/site/port
@@ -656,7 +656,7 @@ func TestPlanCopyFromAnEarlierBinaryFile(t *testing.T) {
 		"recipes/app/recipe.yaml": `steps:
   - file:
       path: /etc/app/blob
-      source: blob
+      source: files/blob
   - file:
       path: /etc/app/copy
       copy_from: /etc/app/blob

@@ -158,7 +158,7 @@ func TestPackageSources(t *testing.T) {
       url: ` + signedURL + `
       suite: !expr facts.os.codename
       components: [main]
-      key: winch-signed.asc
+      key: files/winch-signed.asc
   - debconf:
       package: winch-signed
       question: winch-signed/greeting

@@ -537,7 +537,7 @@ func TestSecretAtBrokenRecipe(t *testing.T) {
 		"winch.yaml":                   "name: acme\ninventory: test\nrecipients:\n  - " + k.id.Recipient().String() + "\n",
 		"inventories/test.yaml":        "hosts:\n  web1:\n",
 		"pipelines/site.yaml":          readsPipeline("db_password"),
-		"recipes/db/recipe.yaml":       "steps:\n  - file:\n      path: /etc/db.conf\n      template: db.conf\n",
+		"recipes/db/recipe.yaml":       "steps:\n  - file:\n      path: /etc/db.conf\n      template: templates/db.conf\n",
 		"recipes/db/templates/db.conf": "{{ vars.db_password ",
 	})
 	if _, err := writeSecret(dir, "inventories.test.groups.all.vars.db_password"); err != nil {

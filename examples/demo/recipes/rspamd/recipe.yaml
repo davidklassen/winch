@@ -1,8 +1,8 @@
 vars:
   # The source of the packages. The demo uses the lab's signed source.
   rspamd_repo_url: https://rspamd.com/apt-stable
-  # The key of the source in files/, from https://rspamd.com/apt-stable/gpg.key.
-  rspamd_repo_key: rspamd.asc
+  # The key of the source, from https://rspamd.com/apt-stable/gpg.key.
+  rspamd_repo_key: files/rspamd.asc
 
 steps:
   - name: Rspamd upstream (Debian's 3.12 gets no security fixes)
@@ -22,7 +22,7 @@ steps:
       name: [rspamd, valkey-server]
   - file:
       path: !tpl /etc/rspamd/local.d/{{ item }}
-      source: !expr item
+      source: !tpl files/{{ item }}
       validate: rspamadm configtest
     loop: [dmarc.conf, greylist.conf, milter_headers.conf, redis.conf]
     notify: reload

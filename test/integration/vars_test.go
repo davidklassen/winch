@@ -49,7 +49,7 @@ steps:
     loop: !expr vars.site_users
   - file:
       path: !tpl "{{ vars.site_dir }}/relay.conf"
-      template: relay.tmpl
+      template: templates/relay.tmpl
     when: !expr vars.relay
 `,
 		"recipes/site/templates/relay.tmpl": "relay for {{ join(vars.site_users, \", \") }}\n",
