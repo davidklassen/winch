@@ -162,7 +162,9 @@ var commands = []command{
 		description: []string{
 			"Validate loads the project and checks it. It connects to no host.",
 			`It checks the schemas, the names, the module arguments, the variable
-reads and values, the expressions, and the templates.`,
+reads and values, the expressions, and the templates. The plan finds
+what depends on the host, such as two steps of one host that manage
+the same path with different arguments.`,
 			`It loads the inventory of --inventory, or of inventory in winch.yaml.
 Without both, it checks every inventory.`,
 			`It does not decrypt secrets and needs no age key. It checks that
