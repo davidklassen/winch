@@ -689,7 +689,7 @@ func TestRepoUpdateUsesAptGet(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	r := &Repo{Name: "x"}
-	if err := r.update(t.Context()); err != nil {
+	if err := r.update(t.Context(), Silent{}.Progress); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(log)

@@ -660,15 +660,15 @@ func (r *Repo) Apply(ctx context.Context, say Say) error {
 	if err := waitIndexLock(ctx, say.Progress); err != nil {
 		return undo(r.writes, err)
 	}
-	if err := r.update(ctx); err != nil {
+	if err := r.update(ctx, say.Progress); err != nil {
 		return undo(r.writes, fmt.Errorf("refresh the index of source %s: %w; the old files are back", r.Name, err))
 	}
 	return nil
 }
 
 // update refreshes the index of this source only.
-func (r *Repo) update(ctx context.Context) error {
-	return aptUpdate(ctx, slices.Concat([]string{"-o", "Dir::Etc::SourceList=" + r.SourcePath(), "-o", "Dir::Etc::SourceParts=-",
+func (r *Repo) update(ctx context.Context, progress func(string)) error {
+	return aptUpdate(ctx, progress, slices.Concat([]string{"-o", "Dir::Etc::SourceList=" + r.SourcePath(), "-o", "Dir::Etc::SourceParts=-",
 		"-o", "APT::Get::List-Cleanup=0"}, noBinaryCache)...)
 }
 

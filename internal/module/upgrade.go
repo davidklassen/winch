@@ -2,9 +2,13 @@ package module
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -54,13 +58,16 @@ const noUpdateHooks = "#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post
 
 // refreshWinchIndex refreshes winch's index, once until a step changes a
 // source, and returns the apt flags that read it.
-func refreshWinchIndex(ctx context.Context, st *State) ([]string, error) {
+func refreshWinchIndex(ctx context.Context, st *State, progress func(string)) ([]string, error) {
 	index := winchIndex
 	if st.Sources {
 		index = plannedIndex
 	}
 	if st.Refreshed {
 		return index, nil
+	}
+	if err := seedIndex(ctx, filepath.Dir(indexLock), winchLists, progress); err != nil {
+		return nil, fmt.Errorf("create the package index: %w", err)
 	}
 	if err := os.MkdirAll(path.Join(winchLists, "partial"), 0o700); err != nil {
 		return nil, fmt.Errorf("create the package index: %w", err)
@@ -69,7 +76,7 @@ func refreshWinchIndex(ctx context.Context, st *State) ([]string, error) {
 	if err := os.WriteFile(conf, []byte(noUpdateHooks), 0o600); err != nil {
 		return nil, fmt.Errorf("create the package index: %w", err)
 	}
-	if err := aptUpdate(ctx, slices.Concat([]string{"-c", conf}, index)...); err != nil {
+	if err := aptUpdate(ctx, progress, slices.Concat([]string{"-c", conf}, index)...); err != nil {
 		if st.Sources {
 			return nil, fmt.Errorf("refresh the index of the sources that the run will have: %w", err)
 		}
@@ -79,8 +86,105 @@ func refreshWinchIndex(ctx context.Context, st *State) ([]string, error) {
 	return index, nil
 }
 
+// seedIndex copies the lists of apt's index from into the index to when to
+// has no list. The refresh then downloads only the lists that changed. It
+// holds the lock of from, so the copy is not a mix of two refreshes of apt.
+func seedIndex(ctx context.Context, from, to string, progress func(string)) error {
+	entries, err := os.ReadDir(to)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// apt links the list of a file: source.
+	if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return isList(e) || e.Type()&fs.ModeSymlink != 0 }) {
+		return nil
+	}
+	// A plan creates no lock file for apt. apt creates it at its first refresh.
+	lock := filepath.Join(from, "lock")
+	if _, err := os.Stat(lock); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	unlock, err := lockFiles(ctx, []string{lock}, progress)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// The copy becomes the index in one rename: a killed copy leaves no file
+	// that the refresh takes for a full list.
+	seed := to + ".new"
+	if err := os.RemoveAll(seed); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(seed, 0o700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(seed)
+	if err := copyLists(ctx, from, seed); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(to); err != nil {
+		return err
+	}
+	return os.Rename(seed, to)
+}
+
+func isList(e fs.DirEntry) bool { return e.Type().IsRegular() && e.Name() != "lock" }
+
+// copyLists copies the lists of the package index from to the directory to.
+// Each copy keeps the modification time: apt asks a source for a list that
+// is newer than that time.
+func copyLists(ctx context.Context, from, to string) error {
+	entries, err := os.ReadDir(from)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !isList(e) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := copyList(filepath.Join(from, e.Name()), filepath.Join(to, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func copyList(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	info, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	// apt keeps a list without a look at its content when the source did
+	// not change, so a copy that a power loss cut must not become the index.
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		return err
+	}
+	if err := dst.Sync(); err != nil {
+		dst.Close()
+		return err
+	}
+	if err := dst.Close(); err != nil {
+		return err
+	}
+	return os.Chtimes(to, info.ModTime(), info.ModTime())
+}
+
 func (u *Upgrade) Check(ctx context.Context, st *State, say Say) (Result, error) {
-	index, err := refreshWinchIndex(ctx, st)
+	index, err := refreshWinchIndex(ctx, st, say.Progress)
 	if err != nil {
 		return Result{}, err
 	}
