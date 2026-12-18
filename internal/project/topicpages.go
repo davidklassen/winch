@@ -735,7 +735,7 @@ winch apply site --batch
 		doc.Paragraph(`Only one winch run works on a host at a time. When another run holds the host, the error names that run and the process ID of its helper. When that run is gone, end the process.`),
 		doc.Heading("The session"),
 		doc.Paragraph(`A session is one ssh process with the helper at the other end. All work on a host goes through it. It opens at the first work of the host and stays open across stages and through the question. The host lock stays held while the question waits; Ctrl-C releases it. A session closes when its host has no more work. The access checks open their own connections.`),
-		doc.Paragraph(`winch keeps the helper in /var/lib/winch/bin/ and sends it when it is missing. The helper exits when the session ends and leaves no process, except a confirm_access timer until it ends.`),
+		doc.Paragraph(`winch keeps the helper in /var/lib/winch/bin/ and sends it when it is missing. A helper that starts on a host for the first time deletes every other helper there. After an upgrade of winch, the first run therefore removes the old helper. When two winch versions work on one host, the version that was there first sends its helper once more, then both helpers stay. A helper also goes at the first run that comes 7 days after its last use. The helper exits when the session ends and leaves no process, except a confirm_access timer until it ends.`),
 		doc.Paragraph(`The helpers for amd64 and arm64 are inside the winch binary. A winch built with go install has none: plan, apply, run, and exec fail before they contact a host. Install a release.`),
 		doc.Heading("How commands run"),
 		doc.Paragraph(`Every command on the host, also one that a module runs, such as apt-get or systemctl, runs as root in /, with only this environment, except a cmd with user or dir:`),
@@ -757,6 +757,7 @@ winch apply site --batch
 		doc.Paragraph(`winch keeps its files in /var/lib/winch/:`),
 		doc.Table([][]string{
 			{"bin/", "the helper"},
+			{"helpers", "the helpers that have started on the host"},
 			{"handlers/<project>", "pending handlers"},
 			{"masked/<project>/", "the masked content of each file that holds a secret"},
 			{"then/<project>", "pending then commands"},

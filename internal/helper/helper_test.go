@@ -366,39 +366,105 @@ func TestLockBusyDuringRequest(t *testing.T) {
 	}
 }
 
-// spec: Remote execution/Helper
-func TestHelloDeletesOldHelpers(t *testing.T) {
-	dir := t.TempDir()
-	bin := filepath.Join(dir, "bin")
-	if err := os.MkdirAll(bin, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().AddDate(0, 0, -31)
-	for _, name := range []string{"old", "new", "self"} {
-		p := filepath.Join(bin, name)
-		if err := os.WriteFile(p, nil, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if name != "new" {
-			if err := os.Chtimes(p, old, old); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	c := start(t, dir, filepath.Join(bin, "self"))
+// session runs one session of the helper self, from hello to its end.
+func session(t *testing.T, dir, self string) {
+	t.Helper()
+	c := start(t, dir, self)
 	if r := c.call(t, "hello", hello("r1")); r.Error != "" {
 		t.Fatal(r.Error)
 	}
-	entries, _ := os.ReadDir(bin)
-	var names []string
+	c.w.Close()
+	<-c.exited
+}
+
+// helperFile writes a file in bin that was last used age ago.
+func helperFile(t *testing.T, bin, name string, age time.Duration) {
+	t.Helper()
+	p := filepath.Join(bin, name)
+	write(t, p, "")
+	at := time.Now().Add(-age)
+	if err := os.Chtimes(p, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func binNames(t *testing.T, bin string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := []string{}
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if !slices.Equal(names, []string{"new", "self"}) {
-		t.Errorf("bin holds %v, want [new self]", names)
+	return names
+}
+
+const day = 24 * time.Hour
+
+// spec: Remote execution/Helper
+func TestNewHelperDeletesOtherHelpers(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	mkdir(t, bin)
+	helperFile(t, bin, "old1", 0)
+	helperFile(t, bin, "old2", day)
+	helperFile(t, bin, "other.123", 0)
+	helperFile(t, bin, "stale.123", 8*day)
+	helperFile(t, bin, "self", 8*day)
+	session(t, dir, filepath.Join(bin, "self"))
+	if names := binNames(t, bin); !slices.Equal(names, []string{"other.123", "self"}) {
+		t.Errorf("bin holds %v, want [other.123 self]", names)
 	}
 	if fi, err := os.Stat(filepath.Join(bin, "self")); err != nil || time.Since(fi.ModTime()) > time.Hour {
 		t.Errorf("the helper did not update the modification time of its own file")
+	}
+}
+
+// spec: Remote execution/Helper
+func TestKnownHelperDeletesAfterSevenDays(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	mkdir(t, bin)
+	helperFile(t, bin, "self", 0)
+	session(t, dir, filepath.Join(bin, "self"))
+	helperFile(t, bin, "young", 6*day)
+	helperFile(t, bin, "old", 8*day)
+	helperFile(t, bin, "young.123", 6*day)
+	helperFile(t, bin, "old.123", 8*day)
+	helperFile(t, bin, "self", 8*day)
+	session(t, dir, filepath.Join(bin, "self"))
+	if names := binNames(t, bin); !slices.Equal(names, []string{"self", "young", "young.123"}) {
+		t.Errorf("bin holds %v, want [self young young.123]", names)
+	}
+	if fi, err := os.Stat(filepath.Join(bin, "self")); err != nil || time.Since(fi.ModTime()) > time.Hour {
+		t.Errorf("a known helper did not update the modification time of its own file")
+	}
+}
+
+// spec: Remote execution/Helper
+func TestTwoHelpersInTurn(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	mkdir(t, bin)
+	var uploads []string
+	for round := 1; round <= 4; round++ {
+		for _, name := range []string{"a", "b"} {
+			p := filepath.Join(bin, name)
+			if _, err := os.Stat(p); errors.Is(err, os.ErrNotExist) {
+				uploads = append(uploads, fmt.Sprintf("%s in round %d", name, round))
+				write(t, p, "")
+			}
+			session(t, dir, p)
+		}
+	}
+	want := []string{"a in round 1", "b in round 1", "a in round 2"}
+	if !slices.Equal(uploads, want) {
+		t.Errorf("uploads: %v, want %v", uploads, want)
+	}
+	if names := binNames(t, bin); !slices.Equal(names, []string{"a", "b"}) {
+		t.Errorf("bin holds %v, want [a b]", names)
 	}
 }
 
