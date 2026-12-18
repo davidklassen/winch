@@ -360,9 +360,10 @@ host name, then the output. Hosts with the same output and exit code
 share one block. A command that exits non-zero adds "exit status N" to
 its block. A block keeps the last 1 MiB of the output, and a control
 character shows as "?".`,
-			`When stdin is not a terminal, the command on each host reads it.
-winch does not wait for the end of stdin: it ends when the commands
-end. When stdin is a terminal, the command reads /dev/null.`,
+			`When stdin is a pipe or a regular file, the command on each host
+reads it. winch does not wait for the end of stdin: it ends when the
+commands end. For any other stdin, such as a terminal, /dev/null, or a
+socket, the command reads /dev/null.`,
 			`Your shell handles <, >, and |, so the files are on the machine that
 runs winch.`,
 			`winch exits with code 1 when the command fails on a host.`,
