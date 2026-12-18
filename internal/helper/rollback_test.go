@@ -774,6 +774,163 @@ func TestStoreSavesAPathBelowAMissingDirectory(t *testing.T) {
 	}
 }
 
+// spec: Running a pipeline/Lockout protection (the helper keeps the old
+// state of every path that the changed steps wrote in this run; an untested
+// sshd or firewall file never stays on the host)
+func TestStoreThatStaysDropsItsMissingEntries(t *testing.T) {
+	for _, tt := range []struct{ name, store, handler string }{
+		{"recipe", "ssh", "ssh.reload"},
+		{"stage", "site\tweb", "site\tweb\treload"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rb := &rollbacks{dir: t.TempDir(), project: "acme"}
+			store := rb.store(tt.store)
+			handlers := records{dir: filepath.Join(rb.dir, "handlers"), project: "acme"}
+			if _, err := handlers.add([]string{tt.handler}); err != nil {
+				t.Fatal(err)
+			}
+			files := t.TempDir()
+			at := func(name string) string { return filepath.Join(files, name) }
+			// The earlier run: old exists, the other paths are missing.
+			write(t, at("old"), "old\n")
+			for _, name := range []string{"new/x", "z", "w", "notified", "new2/notified", "sshd", "old"} {
+				if _, _, err := rb.save(store, &module.File{Path: at(name)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// It ended without its end: the files of a notifying step and an
+			// untested sshd file stay.
+			line, _ := json.Marshal(notifiedStep{Handler: tt.handler, Paths: []string{at("notified"), at("new2/notified")}, Dirs: []string{at("new2")}})
+			if _, err := rb.notified().add([]string{string(line)}); err != nil {
+				t.Fatal(err)
+			}
+			line, _ = json.Marshal(untestedFile{Store: tt.store, Path: at("sshd")})
+			if _, err := rb.sshd().add([]string{string(line)}); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{"notified", "new2/notified", "sshd"} {
+				write(t, at(name), "untested\n")
+			}
+			// A plan and then an apply are two sessions.
+			for range 2 {
+				if err := rb.clear(handlers); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// These appear outside winch.
+			write(t, at("new/x"), "outside\n")
+			write(t, at("w"), "outside\n")
+
+			// z is still missing: a second change keeps that state.
+			for _, c := range []string{"", "one\n"} {
+				if c != "" {
+					write(t, at("z"), c)
+				}
+				saved, _, err := rb.save(store, &module.File{Path: at("z")})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := []module.Saved{{Path: at("z"), Missing: true}}; !slices.Equal(saved, want) {
+					t.Errorf("save of z with %q: saved %+v, want %+v", c, saved, want)
+				}
+			}
+			saved, _, err := rb.save(store, &module.File{Path: at("new/x")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(saved) != 1 || saved[0].Path != at("new/x") || saved[0].Archive == "" {
+				t.Errorf("save of x, which exists by now: saved %+v, want its content", saved)
+			}
+			for _, name := range []string{"notified", "new2/notified", "sshd"} {
+				saved, _, err := rb.save(store, &module.File{Path: at(name)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := []module.Saved{{Path: at(name), Missing: true, Untested: true}}; !slices.Equal(saved, want) {
+					t.Errorf("save of %s, which the earlier run left untested: saved %+v, want %+v", name, saved, want)
+				}
+			}
+			for _, name := range []string{"new/x", "z", "old", "notified", "new2/notified", "sshd"} {
+				write(t, at(name), "new\n")
+			}
+			all, err := readIndex(store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := module.Restore(t.Context(), all); err != nil {
+				t.Fatal(err)
+			}
+			// No step of this run saved w.
+			for _, name := range []string{"new/x", "w"} {
+				if got := content(t, at(name)); got != "outside\n" {
+					t.Errorf("%s after the rollback: %q, want the content before this run", name, got)
+				}
+			}
+			if got := content(t, at("old")); got != "old\n" {
+				t.Errorf("old after the rollback: %q, want the content before the earlier run", got)
+			}
+			for _, name := range []string{"z", "notified", "new2", "sshd"} {
+				if _, err := os.Lstat(at(name)); !os.IsNotExist(err) {
+					t.Errorf("%s stays after the rollback: %v", name, err)
+				}
+			}
+		})
+	}
+}
+
+// spec: Remote execution/Helper (a damaged record fails the request that
+// reads it)
+func TestHelloKeepsADamagedStore(t *testing.T) {
+	l := startLockout(t)
+	g := protocol.Guard{Store: "ssh", Save: true}
+	if r := l.c.call(t, "apply", protocol.Step{Module: "file", Args: fileArgs(l.a, "new\n"), Guard: g, Notify: []string{"ssh.reload"}}); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	l.end(t)
+	for _, name := range []string{"recipe-ssh/index", "notified", "sshd"} {
+		write(t, filepath.Join(l.dir, "rollback", "acme", name), "junk\n")
+	}
+	c := start(t, l.dir, "")
+	h := hello("r2")
+	h.Project = "acme"
+	if r := c.call(t, "hello", h); r.Error != "" {
+		t.Fatalf("hello: %s", r.Error)
+	}
+	r := c.call(t, "apply", protocol.Step{Module: "file", Args: fileArgs(l.a, "newer\n"), Guard: g})
+	if !strings.Contains(r.Error, "rollback store") {
+		t.Errorf("apply error %q, want the damaged rollback store", r.Error)
+	}
+}
+
+// spec: Running a pipeline/Lockout protection (after a reboot, the same run
+// goes on: a path keeps its first saved state)
+func TestStoreKeepsTheFirstStateAfterAReconnect(t *testing.T) {
+	l := startLockout(t)
+	p := filepath.Join(filepath.Dir(l.a), "new")
+	rb := &rollbacks{dir: filepath.Join(l.dir, "rollback"), project: "acme"}
+	g := protocol.Guard{Store: "ssh", Save: true}
+	if r := l.c.call(t, "apply", protocol.Step{Module: "file", Args: fileArgs(p, "one\n"), Guard: g, Notify: []string{"ssh.reload"}}); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	l.end(t)
+	c := start(t, l.dir, "")
+	h := hello("r1")
+	h.Project, h.Resume = "acme", true
+	if r := c.call(t, "hello", h); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	if r := c.call(t, "apply", protocol.Step{Module: "file", Args: fileArgs(p, "two\n"), Guard: g}); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	all, err := readIndex(rb.store("ssh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []module.Saved{{Path: p, Missing: true}}; !slices.Equal(all, want) {
+		t.Errorf("the store after the reconnect: %+v, want %+v", all, want)
+	}
+}
+
 // spec: Running a pipeline/Lockout protection (the timer job: the store of
 // the recipe and the undo step for confirm_access; the step's own paths for
 // another guarded step)
@@ -1092,6 +1249,42 @@ func TestEndKeepsTheFilesOfAHandlerThatRan(t *testing.T) {
 	l.end(t)
 	if got := content(t, l.a); got != "new\n" {
 		t.Errorf("a = %q, want the new file", got)
+	}
+}
+
+// spec: Running a pipeline/Lockout protection (the helper keeps the old
+// state of every path that the changed steps wrote in this run)
+func TestEndPutsBackAFileThatAppearedAfterAnEarlierRun(t *testing.T) {
+	l := startLockout(t)
+	p := filepath.Join(filepath.Dir(l.a), "new")
+	g := protocol.Guard{Store: "ssh", Save: true, Handlers: []string{"ssh.reload"}}
+	step := protocol.Step{Module: "file", Args: fileArgs(p, "new\n"), Guard: g, Notify: []string{"ssh.reload", "ssh.restart"}}
+	if r := l.c.call(t, "apply", step); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	// The end removes the file. The pending handler ssh.restart keeps the
+	// store, with the file as missing.
+	l.end(t)
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Fatalf("the file stays after the first run: %v", err)
+	}
+	write(t, p, "outside\n")
+
+	c := start(t, l.dir, "")
+	h := hello("r2")
+	h.Project = "acme"
+	if r := c.call(t, "hello", h); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	if r := c.call(t, "apply", step); r.Error != "" {
+		t.Fatal(r.Error)
+	}
+	c.w.Close()
+	if err := <-c.done; err != nil {
+		t.Fatal(err)
+	}
+	if got := content(t, p); got != "outside\n" {
+		t.Errorf("the file after the second run: %q, want the content before that run", got)
 	}
 }
 

@@ -377,15 +377,19 @@ func (r *rollbacks) save(dir string, m module.Module) (saved, all []module.Saved
 	if len(all) == have {
 		return saved, all, nil
 	}
+	return saved, all, writeIndex(dir, all)
+}
+
+func writeIndex(dir string, saved []module.Saved) error {
 	var lines []string
-	for _, s := range all {
+	for _, s := range saved {
 		line, err := json.Marshal(s)
 		if err != nil {
-			return nil, nil, err
+			return err
 		}
 		lines = append(lines, string(line))
 	}
-	return saved, all, index(dir).write(lines)
+	return index(dir).write(lines)
 }
 
 // timerLock is the descriptor of the timer process that holds the flock of its
@@ -523,7 +527,8 @@ func (r *rollbacks) timerResult(ctx context.Context) error {
 }
 
 // clear removes the stores of the project, except those of recipes and
-// stages with a pending handler. The caller checks that no timer runs.
+// stages with a pending handler. A store that stays loses its missing
+// entries, except the untested ones. The caller checks that no timer runs.
 func (r *rollbacks) clear(handlers records) error {
 	// A damaged file of pending handlers fails the pending request; until
 	// then the stores stay.
@@ -543,6 +548,15 @@ func (r *rollbacks) clear(handlers records) error {
 	for _, h := range pending {
 		keep[handlerStoreName(h)] = true
 	}
+	// The lines of the untested paths go below, so the stores come first.
+	untested := r.untested(pending)
+	for _, e := range entries {
+		if keep[e.Name()] {
+			if err := dropMissing(filepath.Join(dir, e.Name()), untested); err != nil {
+				return err
+			}
+		}
+	}
 	for _, e := range entries {
 		if keep[e.Name()] {
 			continue
@@ -552,6 +566,58 @@ func (r *rollbacks) clear(handlers records) error {
 		}
 	}
 	return nil
+}
+
+// untested returns the paths that the earlier run changed and that it neither
+// tested nor put back: those of the steps that notified a handler that is
+// still pending, with the directories that they created, and the untested
+// sshd files. A damaged file gives no paths; clear removes it.
+func (r *rollbacks) untested(pending []string) []string {
+	var out []string
+	lines, _ := r.notified().read()
+	for _, line := range lines {
+		var n notifiedStep
+		if json.Unmarshal([]byte(line), &n) == nil && slices.Contains(pending, n.Handler) {
+			out = append(append(out, n.Paths...), n.Dirs...)
+		}
+	}
+	lines, _ = r.sshd().read()
+	for _, line := range lines {
+		var u untestedFile
+		if json.Unmarshal([]byte(line), &u) == nil {
+			out = append(out, u.Path)
+		}
+	}
+	return out
+}
+
+// dropMissing drops the missing entries of the store in dir, which stays into
+// this run: such a path can exist by the time a step saves it again. The
+// rollback of the pending handler still removes an untested path, so its
+// entry stays, with a mark: the lines of the untested paths go with the first
+// session.
+func dropMissing(dir string, untested []string) error {
+	// A damaged index fails the save that reads it.
+	saved, err := readIndex(dir)
+	if err != nil {
+		return nil
+	}
+	changed := false
+	kept := saved[:0]
+	for _, s := range saved {
+		if s.Missing && !s.Untested {
+			changed = true
+			if !slices.Contains(untested, s.Path) {
+				continue
+			}
+			s.Untested = true
+		}
+		kept = append(kept, s)
+	}
+	if !changed {
+		return nil
+	}
+	return writeIndex(dir, kept)
 }
 
 // end runs when the run of the host ends, and again when the session ends,
