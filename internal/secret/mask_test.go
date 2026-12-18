@@ -396,8 +396,8 @@ func TestMaskedDiff(t *testing.T) {
 `},
 		{name: "a plain value becomes secret with a new value", oldTpl: monit, newTpl: monit, oldData: plain("plainpass"), newData: pw("n3wPa55!"), want: `@@ -1,3 +1,3 @@
  set httpd unixsocket /run/monit.sock
--(line hidden: may hold a secret)
-+  allow monit:(secret)
+-  allow monit:(secret)
++  allow monit:(secret) (secret value changed)
  set ssl { verify: enable }
 `},
 		{name: "a plain value becomes secret with the same value", oldTpl: monit, newTpl: monit, oldData: plain("samepass"), newData: pw("samepass"), want: ""},
@@ -528,8 +528,45 @@ func TestMaskedDiffRecord(t *testing.T) {
 			true, "@@ -1,1 +1,1 @@\n-workers = 2\n+workers = 3\n"},
 		{"a plain line step masks a line that fits the record", "pw = OLDPASSWORD\n", new("pw = (secret)\n"), []Line{plain("pw = open\n")},
 			true, "@@ -1,1 +1,1 @@\n-pw = (secret)\n+pw = open\n"},
-		{"a line step with a secret hides a line that fits no line of the record", "workers = 2\n", new("pw = (secret)\n"), []Line{secretLine("workers = NEWPASSWORD\n", "workers = (secret)\n")},
+		{"a line step with a secret masks an old line that fits its line", "workers = 2\n", new("pw = (secret)\n"), []Line{secretLine("workers = NEWPASSWORD\n", "workers = (secret)\n")},
+			true, "@@ -1,1 +1,1 @@\n-workers = (secret)\n+workers = (secret) (secret value changed)\n"},
+		{"a line step with a secret hides a line that fits no line", "threads 2\n", new("pw = (secret)\n"), []Line{secretLine("workers = NEWPASSWORD\n", "workers = (secret)\n")},
 			true, "@@ -1,1 +1,1 @@\n-(line hidden: may hold a secret)\n+workers = (secret)\n"},
+		{"no record, three secret lines in another order with new values", "A=OLDAAAA\nB=OLDBBBB\nC=OLDCCCC\n", nil,
+			[]Line{secretLine("C=NEWCCCC\n", "C=(secret)\n"), secretLine("B=NEWBBBB\n", "B=(secret)\n"), secretLine("A=NEWAAAA\n", "A=(secret)\n")},
+			false, "@@ -1,3 +1,3 @@\n-A=(secret)\n-B=(secret)\n-C=(secret)\n+C=(secret) (secret value changed)\n+B=(secret) (secret value changed)\n+A=(secret) (secret value changed)\n"},
+		{"no record, a secret line moves with the same secret", "A=SAMEAAAA\nB=SAMEBBBB\n", nil,
+			[]Line{secretLine("B=SAMEBBBB\n", "B=(secret)\n"), secretLine("A=SAMEAAAA\n", "A=(secret)\n")},
+			false, "@@ -1,2 +1,2 @@\n-A=(secret)\n B=(secret)\n+A=(secret)\n"},
+		{"no record, a line with a key that the new content lacks is hidden", "A=OLDAAAA\nD=OLDDDDD\n", nil,
+			[]Line{secretLine("A=NEWAAAA\n", "A=(secret)\n")},
+			false, "@@ -1,2 +1,1 @@\n-A=(secret)\n-(line hidden: may hold a secret)\n+A=(secret) (secret value changed)\n"},
+		{"no record, a plain line moves beside a secret line", "workers = 2\nA=OLDAAAA\n", nil,
+			[]Line{secretLine("A=OLDAAAA\n", "A=(secret)\n"), plain("workers = 2\n")},
+			false, "@@ -1,2 +1,2 @@\n-workers = 2\n A=(secret)\n+workers = 2\n"},
+		{"no record, a new line that is only a secret fits no line", "A=OLDAAAA\nkeep\n", nil,
+			[]Line{secretLine("NEWAAAA\n", "(secret)\n"), {Text: "NEWBBBB\n", Show: "(secret)\n", Secret: true, Block: true}, keep},
+			false, "@@ -1,2 +1,3 @@\n-(line hidden: may hold a secret)\n+(secret)\n+(secret)\n keep\n"},
+		{"no record, an empty line moves beside a secret line", "\nA=OLDAAAA\n", nil,
+			[]Line{secretLine("A=OLDAAAA\n", "A=(secret)\n"), plain("\n")},
+			false, "@@ -1,2 +1,2 @@\n-\n A=(secret)\n+\n"},
+		{"a line that fits no line of the record fits a new line", "A=OLDAAAA\nkeep\n", new("pw = (secret)\nkeep\n"),
+			[]Line{secretLine("A=NEWAAAA\n", "A=(secret)\n"), keep},
+			false, "@@ -1,2 +1,2 @@\n-A=(secret)\n+A=(secret) (secret value changed)\n keep\n"},
+		{"a line of the record wins over a new line", "A=OLDAAAA/v2\nkeep\n", new("A=(secret)\nkeep\n"),
+			[]Line{secretLine("A=NEWAAAA/v2\n", "A=(secret)/v2\n"), keep},
+			false, "@@ -1,2 +1,2 @@\n-A=(secret)\n+A=(secret)/v2\n keep\n"},
+		{"a new line wins over a line of the record that is only a secret", "A=OLDAAAA\nkeep\n", new("(secret)\nkeep\n"),
+			[]Line{secretLine("A=NEWAAAA\n", "A=(secret)\n"), keep},
+			false, "@@ -1,2 +1,2 @@\n-A=(secret)\n+A=(secret) (secret value changed)\n keep\n"},
+		{"no record, a new line with a secret and only white space fits no line", "  name: prod\n  port: 80\n", nil,
+			[]Line{secretLine("  NEWAAAA\n", "  (secret)\n")},
+			false, "@@ -1,2 +1,1 @@\n-(line hidden: may hold a secret)\n-(line hidden: may hold a secret)\n+  (secret)\n"},
+		{"no record, a key line fits a new line", "k=" + key1 + " t=OLDPASSWORD\nkeep\n", nil,
+			[]Line{keep, secretLine("k="+key1+" t=NEWPASSWORD\n", "k="+key1+" t=(secret)\n")},
+			false, "@@ -1,2 +1,2 @@\n-k=(secret) t=(secret)\n keep\n+k=(secret) t=(secret) (secret value changed)\n"},
+		{"no record, no secret, a new line holds the text of the mark", "password=hunter2\nkeep\n", nil, []Line{plain("password=(secret)\n"), keep},
+			false, "@@ -1,2 +1,2 @@\n-password=hunter2\n+password=(secret)\n keep\n"},
 		{"no record, no secret", "workers = 2\nkeep\n", nil, []Line{plain("workers = 3\n"), keep},
 			false, "@@ -1,2 +1,2 @@\n-workers = 2\n+workers = 3\n keep\n"},
 		{"a key line fits the record", "k=" + key1 + " t=OLDPASSWORD\nkeep\n", new("k=" + key1 + " t=(secret)\nkeep\n"), []Line{secretLine("k="+key1+" t=NEWPASSWORD\n", "k="+key1+" t=(secret)\n"), keep},
@@ -545,8 +582,12 @@ func TestMaskedDiffRecord(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := string(Diff([]byte(tt.old), tt.record, tt.lines, tt.showOther)); got != tt.want {
+			got := string(Diff([]byte(tt.old), tt.record, tt.lines, tt.showOther))
+			if got != tt.want {
 				t.Errorf("diff\n%s\nwant\n%s", got, tt.want)
+			}
+			if strings.Contains(got, "OLD") {
+				t.Errorf("the diff shows an old value:\n%s", got)
 			}
 		})
 	}
@@ -650,11 +691,17 @@ func FuzzMaskedDiff(f *testing.F) {
 		}
 		fl := NewFilter()
 		fl.Add(newPw)
-		raw := string(Diff(append(oldReal, extra...), record, lines, false))
+		old := append(oldReal, extra...)
+		raw := string(Diff(old, record, lines, false))
 		// The filter knows only the new secret, and it can cut an old secret
 		// that holds the new one.
 		if strings.Contains(raw, oldPw) {
 			t.Errorf("template %q, old %q, new %q: the diff shows the old secret:\n%s", tpl, oldPw, newPw, raw)
+		}
+		if slices.ContainsFunc(lines, func(l Line) bool { return l.Secret }) {
+			if first := string(Diff(old, nil, lines, false)); strings.Contains(first, oldPw) {
+				t.Errorf("template %q, old %q, new %q: the diff without a record shows the old secret:\n%s", tpl, oldPw, newPw, first)
+			}
 		}
 		if got := fl.Parts([]string{raw})[0]; strings.Contains(got, newPw) {
 			t.Errorf("template %q, old %q, new %q: the diff shows the new secret:\n%s", tpl, oldPw, newPw, got)

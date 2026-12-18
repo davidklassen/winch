@@ -102,6 +102,11 @@ func TestSecretRecord(t *testing.T) {
 	if !run.Apply(context.Background(), plan, h.Connector(), run.Text(plain(&out), plain(&errOut))).OK() {
 		t.Fatalf("apply: %s", errOut.String())
 	}
+	// The plan below gives the same lines without a record: each old line
+	// fits a new line.
+	if rec, _ := h.Masked("web1", path); !strings.Contains(rec, "  allow admin:(secret)\n") || strings.Contains(rec, "hunter2") {
+		t.Errorf("after an apply, the record is %q", rec)
+	}
 	h.SetFile("web1", path, "set httpd port 2812\n  allow admin:old-pass\n# Old-Pass\n")
 	out.Reset()
 	plan = run.MakePlan(context.Background(), p, h.Connector(), run.Options{})
