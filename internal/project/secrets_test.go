@@ -347,6 +347,50 @@ steps:
 	}
 }
 
+// spec: Variables/Secrets in output (text filter); CLI/Messages
+func TestLoadPlainSecretNote(t *testing.T) {
+	const step = "steps:\n  - file:\n      path: /etc/admin-staging.env\n      content: \"x\\n\"\n"
+	tests := []struct {
+		name   string
+		recipe string
+		files  map[string]string
+		want   bool
+	}{
+		{"no secret in plain text", "vars:\n  r_user: {{secret:hunter3}}\n" + step, nil, false},
+		{"a secret in a path", "vars:\n  r_user: {{secret:admin}}\n" + step, nil, true},
+		{"two secrets in a path", "vars:\n  r_user: {{secret:admin}}\n  r_env: {{secret:staging}}\n" + step, nil, true},
+		{"a secret that the output does not hide", "vars:\n  r_user: {{secret:adm}}\n  r_on: {{secret:true}}\nsteps:\n  - file:\n      path: /etc/adm-true.env\n      content: \"x\\n\"\n", nil, false},
+		{"a secret with white space around it", "vars:\n  r_user: {{secret: admin\n}}\n" + step, nil, true},
+		{"a secret in a file that a step names", "vars:\n  r_user: {{secret:hunter3}}\nsteps:\n  - file:\n      path: /etc/app.conf\n      template: templates/app.tmpl\n",
+			map[string]string{"recipes/r/templates/app.tmpl": "user = hunter3\n"}, true},
+		{"the base64 form of a secret in a path", "vars:\n  r_user: {{secret:admin}}\nsteps:\n  - file:\n      path: /etc/YWRtaW4.env\n      content: \"x\\n\"\n", nil, true},
+		{"a line of a secret inside a plain line", "vars:\n  r_user: {{secret:[Peer]\nadmin}}\n" + step, nil, true},
+		{"a line of a secret that is a plain line", "vars:\n  r_wg: {{secret:[Peer]\nwg-private-key-1}}\nsteps:\n  - file:\n      path: /etc/peer.conf\n      template: templates/peer.tmpl\n",
+			map[string]string{"recipes/r/templates/peer.tmpl": "[Peer]\n"}, false},
+	}
+	const note = "a secret value is also plain text in the project, and output hides that text; remove !secret from a value that is not a secret"
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p, _, err := loadSecrets(t, newKey(t), "", with(tt.files, map[string]string{"recipes/r/recipe.yaml": tt.recipe}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := ""
+			if tt.want {
+				want = note
+			}
+			if p.Note != want {
+				t.Errorf("note = %q, want %q", p.Note, want)
+			}
+			for _, s := range []string{"r_user", "r_env", "admin", "staging", "hunter3"} {
+				if strings.Contains(p.Note, s) {
+					t.Errorf("the note holds %q", s)
+				}
+			}
+		})
+	}
+}
+
 // spec: Variables/Secrets in output (two evaluations); CLI/Errors
 func TestSecretErrors(t *testing.T) {
 	tests := []struct {
