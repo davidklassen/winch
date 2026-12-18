@@ -67,6 +67,8 @@ func (p *Pkg) CheckField(key string) error {
 	}
 	for i, n := range p.Name {
 		switch {
+		case strings.Contains(n, "/"), strings.HasSuffix(n, ".deb"):
+			return &yamlx.FieldError{Field: "name", Msg: fmt.Sprintf("%q is not a package name; install a .deb file with a cmd step: apt-get install -y <path>, with an unless", n)}
 		case !pkgNameRe.MatchString(n):
 			return &yamlx.FieldError{Field: "name", Msg: fmt.Sprintf("%q is not a package name", n)}
 		case strings.HasSuffix(n, "-"):
