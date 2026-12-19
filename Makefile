@@ -23,8 +23,11 @@ build: helpers
 	go build -o bin/winch ./cmd/winch
 
 helpers:
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags=-s -o internal/helperbin/bin/helper-linux-amd64 ./cmd/winch-helper
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags=-s -o internal/helperbin/bin/helper-linux-arm64 ./cmd/winch-helper
+	set -e; for a in amd64 arm64; do \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$a go build -trimpath -ldflags=-s -o bin/helper-linux-$$a ./cmd/winch-helper; \
+		gzip -9 -n -c bin/helper-linux-$$a > internal/helperbin/bin/helper-linux-$$a.gz; \
+		sha256sum bin/helper-linux-$$a > internal/helperbin/bin/helper-linux-$$a.sha256; \
+	done
 
 tidy:
 	go mod tidy

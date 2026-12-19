@@ -2,7 +2,11 @@ package helperbin
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
 	"debug/elf"
+	"encoding/hex"
+	"io"
 	"testing"
 )
 
@@ -14,7 +18,18 @@ func TestBinariesMatchArch(t *testing.T) {
 		t.Fatalf("%d helpers, embedded %t; want %d", len(bins), Embedded(), len(machines))
 	}
 	for _, b := range bins {
-		f, err := elf.NewFile(bytes.NewReader(b.Data))
+		r, err := gzip.NewReader(bytes.NewReader(b.Gzip))
+		if err != nil {
+			t.Fatalf("%s: %v", b.Arch, err)
+		}
+		data, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatalf("%s: %v", b.Arch, err)
+		}
+		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != b.SHA256 {
+			t.Errorf("helper %s has the hash %x, want %s", b.Arch, sum, b.SHA256)
+		}
+		f, err := elf.NewFile(bytes.NewReader(data))
 		if err != nil {
 			t.Fatalf("%s: %v", b.Arch, err)
 		}

@@ -1,1 +1,2 @@
-make helpers builds the helper binaries into this directory.
+make helpers builds the helper binaries, compressed with gzip, into this
+directory, each with the SHA-256 hash of the unpacked helper.

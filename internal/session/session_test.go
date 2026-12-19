@@ -231,6 +231,36 @@ func TestOpenSendStatus(t *testing.T) {
 }
 
 // spec: Remote execution/Helper
+func TestOpenGzip(t *testing.T) {
+	fakeBin(t, "aarch64", "0", goodSudo)
+	helper := []byte("#!/bin/sh\nread line\necho '{\"id\":1,\"error\":\"ran gzip\"}'\n")
+	b := helperbin.New("arm64", helper)
+	dir := t.TempDir()
+	_, err := open(t, dir, []helperbin.Binary{b})
+	if err == nil || !strings.Contains(err.Error(), "ran gzip") {
+		t.Errorf("error = %v, want the unpacked helper started", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "bin", b.SHA256)); !bytes.Equal(data, helper) {
+		t.Errorf("helper = %q, want %q", data, helper)
+	}
+}
+
+// spec: Remote execution/Helper
+func TestOpenNotGzip(t *testing.T) {
+	fakeBin(t, "aarch64", "0", goodSudo)
+	b := fakeHelper("arm64")
+	b.Gzip = b.Gzip[:len(b.Gzip)/2]
+	dir := t.TempDir()
+	_, err := open(t, dir, []helperbin.Binary{b})
+	if err == nil || !strings.Contains(err.Error(), "the helper does not unpack") {
+		t.Errorf("error = %v", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, "bin")); len(entries) != 0 {
+		t.Errorf("bin holds %v after a cut upload", entries)
+	}
+}
+
+// spec: Remote execution/Helper
 func TestOpenBadHash(t *testing.T) {
 	fakeBin(t, "aarch64", "0", goodSudo)
 	bad := fakeHelper("arm64")
@@ -329,7 +359,8 @@ func TestOpenLooseUmask(t *testing.T) {
 func TestOpenCutHelper(t *testing.T) {
 	fakeBin(t, "aarch64", "0", goodSudo)
 	dir := t.TempDir()
-	bins := []helperbin.Binary{fakeHelper("arm64")}
+	helper := []byte("#!/bin/sh\nread line\necho '{\"id\":1,\"error\":\"ran arm64\"}'\n")
+	bins := []helperbin.Binary{helperbin.New("arm64", helper)}
 	_, _ = open(t, dir, bins)
 	path := filepath.Join(dir, "bin", bins[0].SHA256)
 	if err := os.Truncate(path, 10); err != nil {
@@ -342,7 +373,7 @@ func TestOpenCutHelper(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "ran arm64") {
 		t.Errorf("error = %v", err)
 	}
-	if data, _ := os.ReadFile(path); !bytes.Equal(data, bins[0].Data) {
+	if data, _ := os.ReadFile(path); !bytes.Equal(data, helper) {
 		t.Errorf("helper = %q, want the full helper", data)
 	}
 }
