@@ -102,6 +102,7 @@ func connect(sessions context.Context, stderr *color.Writer, display *progress.D
 			Binaries:  bins,
 			Hello:     hello,
 			Progress:  stderr,
+			Status:    func(text string) bool { return display.Show(h.Name, text) },
 			Note:      func(text string, warning bool) { note(run.Note{Host: h.Name, Text: text, Warning: warning}) },
 			Hold:      display.Hold,
 			Batch:     batch,

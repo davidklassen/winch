@@ -56,6 +56,10 @@ type Config struct {
 	Binaries  []helperbin.Binary
 	Hello     protocol.Hello
 	Progress  *color.Writer
+	// Status is nil, or sets the text of the status line of the host and
+	// reports whether the host has one. Without one, sending the helper
+	// prints a line.
+	Status func(text string) bool
 	// Note takes the notes of the helper: facts about the host that need no
 	// fix. With warning, the text is a problem on the host to fix.
 	Note func(text string, warning bool)
@@ -503,7 +507,10 @@ func (s *Session) start(cfg Config, line string) error {
 		if i < 0 {
 			return fmt.Errorf("no helper for %s", arch)
 		}
-		fmt.Fprintf(cfg.Progress, "%s: sending the helper (%s)\n", cfg.Host, arch)
+		shown := cfg.Status != nil && cfg.Status("sending the helper")
+		if !shown {
+			fmt.Fprintf(cfg.Progress, "%s: sending the helper (%s)\n", cfg.Host, arch)
+		}
 		if _, err := s.stdin.Write(cfg.Binaries[i].Data); err != nil {
 			return s.fail(err)
 		}
@@ -513,6 +520,9 @@ func (s *Session) start(cfg Config, line string) error {
 		}
 		if got = strings.TrimSpace(got); got != "got" {
 			return fmt.Errorf("unexpected output from the host: %s", got)
+		}
+		if shown {
+			cfg.Status("connecting")
 		}
 	} else if line != "have" {
 		return s.printed(line)
