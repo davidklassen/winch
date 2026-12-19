@@ -145,7 +145,7 @@ func TestHelperBytes(t *testing.T) {
 		name := "winch-" + p + ".tar.gz"
 		winch := unpack(t, name, readArchive(t, name))["winch"]
 		for _, b := range helperbin.Binaries() {
-			if !bytes.Contains(winch, b.Data) {
+			if !bytes.Contains(winch, b.Gzip) {
 				t.Errorf("%s does not hold the bytes of helper-linux-%s", name, b.Arch)
 			}
 		}
@@ -174,7 +174,7 @@ func TestHelperReproducible(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	for _, b := range helperbin.Binaries() {
-		data, err := os.ReadFile(filepath.Join(dir, "internal/helperbin/bin/helper-linux-"+b.Arch))
+		data, err := os.ReadFile(filepath.Join(dir, "bin/helper-linux-"+b.Arch))
 		if err != nil {
 			t.Fatal(err)
 		}

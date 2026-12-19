@@ -124,12 +124,12 @@ var archNames = map[string]string{"amd64": "x86_64", "arm64": "aarch64"}
 // hash, and starts it with the script's first argument.
 // It prints "have", or "need <arch>" and then "got" after it received the
 // helper. winch sends nothing else before "got", so head cannot read past the
-// helper.
+// compressed helper.
 func Script(bins []helperbin.Binary, dir string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "set -e\nc=$1\nd=%s\ncase $(uname -m) in\n", dir)
 	for _, bin := range bins {
-		fmt.Fprintf(&b, "%s) a=%s h=%s n=%d ;;\n", archNames[bin.Arch], bin.Arch, bin.SHA256, len(bin.Data))
+		fmt.Fprintf(&b, "%s) a=%s h=%s n=%d ;;\n", archNames[bin.Arch], bin.Arch, bin.SHA256, len(bin.Gzip))
 	}
 	b.WriteString(`*) echo "unsupported architecture $(uname -m)" >&2; exit 1 ;;
 esac
@@ -150,7 +150,7 @@ else
   chmod 700 "$d"
   t=$b.$$
   echo "need $a"
-  head -c "$n" > "$t"
+  head -c "$n" | gzip -d > "$t" 2>/dev/null || { rm -f "$t"; echo "the helper does not unpack with gzip -d" >&2; exit 1; }
   set -- $(sha256sum "$t")
   if [ "$1" != "$h" ]; then rm -f "$t"; echo "the helper has the wrong hash" >&2; exit 1; fi
   chmod 755 "$t"
@@ -511,7 +511,7 @@ func (s *Session) start(cfg Config, line string) error {
 		if !shown {
 			fmt.Fprintf(cfg.Progress, "%s: sending the helper (%s)\n", cfg.Host, arch)
 		}
-		if _, err := s.stdin.Write(cfg.Binaries[i].Data); err != nil {
+		if _, err := s.stdin.Write(cfg.Binaries[i].Gzip); err != nil {
 			return s.fail(err)
 		}
 		got, err := s.stdout.ReadString('\n')

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/davidklassen/winch/internal/helperbin"
 	"github.com/davidklassen/winch/internal/protocol"
 	"github.com/davidklassen/winch/internal/vmtest"
 )
@@ -494,16 +495,18 @@ func otherWinch(t *testing.T) string {
 	}
 	replace := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {
-		src := filepath.Join(root, "internal/helperbin/bin/helper-linux-"+arch)
-		data, err := os.ReadFile(src)
+		data, err := os.ReadFile(filepath.Join(root, "bin/helper-linux-"+arch))
 		if err != nil {
 			t.Fatal(err)
 		}
-		dst := filepath.Join(tmp, "helper-"+arch)
-		if err := os.WriteFile(dst, append(data, 0), 0o644); err != nil {
-			t.Fatal(err)
+		b := helperbin.New(arch, append(data, 0))
+		for ext, data := range map[string][]byte{".gz": b.Gzip, ".sha256": []byte(b.SHA256 + "\n")} {
+			dst := filepath.Join(tmp, "helper-"+arch+ext)
+			if err := os.WriteFile(dst, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			replace[filepath.Join(root, "internal/helperbin/bin/helper-linux-"+arch+ext)] = dst
 		}
-		replace[src] = dst
 	}
 	overlay, err := json.Marshal(map[string]any{"Replace": replace})
 	if err != nil {
