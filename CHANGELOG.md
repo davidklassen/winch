@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.5.1
+
+### Added
+
+- winch sends the helper to a host compressed with gzip. The upload is
+  less than half the size, 3.7 MB in place of 8.7 MB for amd64, so the
+  first run on a host is faster on a slow link. A host needs `gzip`.
+  Debian and Ubuntu have it by default.
+
+### Fixed
+
+- On a terminal, the status line of a host shows `sending the helper`
+  while winch sends the helper. Before, it showed `connecting`, and a
+  separate line said `web1: sending the helper (amd64)`. That line now
+  appears only without a terminal and in `winch exec`.
+
 ## v0.5.0
 
 ### Breaking changes
