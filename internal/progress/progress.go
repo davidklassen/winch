@@ -65,6 +65,20 @@ func (d *Display) Busy(host, text string) {
 	d.redraw()
 }
 
+// Show sets the text of the status line of host, from now on, and reports
+// whether host has a status line.
+func (d *Display) Show(host, text string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	i := slices.IndexFunc(d.busy, func(t *task) bool { return t.host == host })
+	if !d.terminal || i < 0 {
+		return false
+	}
+	d.busy[i] = &task{host: host, text: text, start: d.now()}
+	d.redraw()
+	return true
+}
+
 // Idle removes the status of host.
 func (d *Display) Idle(host string) {
 	d.mu.Lock()

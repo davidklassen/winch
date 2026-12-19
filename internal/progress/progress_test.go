@@ -56,6 +56,34 @@ func TestTerminalOneHost(t *testing.T) {
 }
 
 // spec: CLI/Output (progress in a terminal)
+func TestShow(t *testing.T) {
+	d, b, _ := newDisplay(true)
+	if d.Show("web1", "sending the helper") {
+		t.Errorf("Show on a host without a status line = true")
+	}
+	if b.Len() != 0 {
+		t.Errorf("Show on a host without a status line wrote %q", b.String())
+	}
+	d.Busy("web1", "connecting")
+	if !d.Show("web1", "sending the helper") {
+		t.Errorf("Show on a busy host = false")
+	}
+	want := lines("⠋ web1: connecting (0:00)\n") + clear1 + lines("⠋ web1: sending the helper (0:00)\n")
+	if b.String() != want {
+		t.Errorf("terminal:\n%q\nwant\n%q", b.String(), want)
+	}
+
+	d, b, _ = newDisplay(false)
+	d.Busy("web1", "connecting")
+	if d.Show("web1", "sending the helper") {
+		t.Errorf("Show without a terminal = true")
+	}
+	if b.Len() != 0 {
+		t.Errorf("Show without a terminal wrote %q", b.String())
+	}
+}
+
+// spec: CLI/Output (progress in a terminal)
 func TestTerminalSixHosts(t *testing.T) {
 	d, b, c := newDisplay(true)
 	for i := range 6 {

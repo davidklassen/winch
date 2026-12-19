@@ -182,6 +182,54 @@ func TestOpenUploadsOnce(t *testing.T) {
 	}
 }
 
+// spec: Output (progress)
+func TestOpenSendStatus(t *testing.T) {
+	fakeBin(t, "aarch64", "0", goodSudo)
+	var dir string
+	for _, tt := range []struct {
+		name         string
+		shown        bool
+		wantStatus   []string
+		wantProgress string
+	}{
+		{"status line", true, []string{"sending the helper", "connecting"}, ""},
+		{"no status line", false, []string{"sending the helper"}, "web1: sending the helper (arm64)\n"},
+		{"helper on the host", true, nil, ""},
+	} {
+		// The last case opens the state of the case before it.
+		if tt.wantStatus != nil {
+			dir = t.TempDir()
+		}
+		t.Run(tt.name, func(t *testing.T) {
+			var progress bytes.Buffer
+			var status []string
+			s, err := Open(context.Background(), Config{
+				Host:       "web1",
+				Address:    "web1",
+				Dir:        dir,
+				Binaries:   []helperbin.Binary{fakeHelper("arm64")},
+				Hello:      protocol.Hello{Run: "r1"},
+				Progress:   plain(&progress),
+				Status:     func(text string) bool { status = append(status, text); return tt.shown },
+				RetryDelay: retryDelay,
+				Batch:      true,
+			})
+			if s != nil {
+				s.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "ran arm64") {
+				t.Errorf("error = %v", err)
+			}
+			if !slices.Equal(status, tt.wantStatus) {
+				t.Errorf("status = %q, want %q", status, tt.wantStatus)
+			}
+			if progress.String() != tt.wantProgress {
+				t.Errorf("progress = %q, want %q", progress.String(), tt.wantProgress)
+			}
+		})
+	}
+}
+
 // spec: Remote execution/Helper
 func TestOpenBadHash(t *testing.T) {
 	fakeBin(t, "aarch64", "0", goodSudo)
