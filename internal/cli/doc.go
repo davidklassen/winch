@@ -76,11 +76,7 @@ func docFlags() string {
 a flag goes after the command; its value follows it, or comes after =:
   winch plan --hosts web,db1 --set vars.nginx_port=8080
   winch plan --hosts=web,db1
-a flag on a command that does not take it is an error
 --set can be given more than once; the other flags once
-a variable name has only lowercase letters, digits, and _, and does not
-start with a digit
-a name in --hosts or --stages that matches nothing is an error
 `)
 	return b.String()
 }
