@@ -28,8 +28,8 @@ type command struct {
 	more string
 }
 
-const pathHelp = `<path> names a value from the top of winch.yaml, such as vars.db_password
-a key with a dot goes in brackets, such as hosts["db1.shop.com"].vars.x`
+const pathHelp = `<path> is the path of a value in winch.yaml, such as vars.db_password;
+write a key that has a dot in brackets: hosts["db1.shop.com"].vars.x`
 
 const secretArgs = "init | encrypt | generate | decrypt | rekey"
 
@@ -40,22 +40,21 @@ var commands = []command{
 		more: "<hosts> is a list of group and host names, such as web,db1\neverything after -- is the command"},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key"},
 	{name: "fmt", text: "format the project files",
-		more: "it indents the files and orders the keys of each step, and keeps comments"},
+		more: "it rewrites the project files in place: it sets the indent and the order of\nthe keys of each step, and keeps comments"},
 	{name: "secret", args: secretArgs, text: "manage the secrets of the project"},
-	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show the reference of this version",
-		more: "without a topic, it lists the topics"},
+	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show the reference of this version"},
 	{name: "version", text: "show the version"},
 }
 
 var secretCommands = []command{
 	{name: "secret init", text: "make your age key if you have none, and add your public key to recipients"},
 	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value that you give",
-		more: "it reads the value from stdin; at a terminal, it asks for the value twice\nwithout a path, it prints the !secret line\n" + pathHelp},
-	{name: "secret generate", args: "[<path>]", text: "encrypt a random password and never show it",
-		more: "without a path, it prints the !secret line\n" + pathHelp},
+		more: "it reads the value from stdin; at a terminal, it asks for the value twice\nwith a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
+	{name: "secret generate", args: "[<path>]", text: "encrypt a random password without printing it",
+		more: "with a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
 	{name: "secret decrypt", args: "[<path>]", text: "print the plaintext of the secret at the path, or of a !secret line on stdin",
 		more: pathHelp},
-	{name: "secret rekey", text: "encrypt all secrets again for the current recipients"},
+	{name: "secret rekey", text: "encrypt all secrets again for the keys in recipients; run it after you change recipients"},
 }
 
 // Run runs winch with args, the command line without the program name.

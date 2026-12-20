@@ -18,15 +18,15 @@ var topics = []struct {
 	{"commands", "the commands of winch", docCommands},
 	{"flags", "the flags of the commands", docFlags},
 	{"exit-codes", "the exit codes of winch", docExitCodes},
-	{"project", "winch.yaml, !include, and stages", text(docProject)},
-	{"hosts", "hosts, groups, and the names that select hosts", text(docHosts)},
-	{"recipes", "recipes and their uses", text(docRecipes)},
-	{"steps", "the fields of a step, when, and loop", text(docSteps)},
-	{"values", "vars: where a value is set, and which one wins", text(docValues)},
+	{"project", "winch.yaml and its keys, !include, and stages", text(docProject)},
+	{"hosts", "hosts and groups", text(docHosts)},
+	{"steps", "the fields of a step", text(docSteps)},
+	{"handlers", "steps that run when a step changed something", text(docHandlers)},
+	{"recipes", "steps that you use many times", text(docRecipes)},
+	{"values", "where a value is set, and which one wins", text(docValues)},
 	{"expressions", "!expr, !tpl, and template files", text(docExpressions)},
-	{"facts", "the facts of a host", text(docFacts)},
-	{"handlers", "handlers and on_change", text(docHandlers)},
-	{"secrets", "!secret, recipients, and the age key", text(docSecrets)},
+	{"facts", "what winch knows about a host", text(docFacts)},
+	{"secrets", "encrypted values and the age key", text(docSecrets)},
 }
 
 func text(s string) func() string {
@@ -73,10 +73,10 @@ func docFlags() string {
 	}
 	fmt.Fprintf(&b, "%-25s  all\n  show the usage of the command\n", "-h, --help")
 	b.WriteString(`
-a flag goes after the command; its value follows it, or comes after =:
+A flag goes after the command. Give its value after a space or after =.
   winch plan --hosts web,db1 --set vars.nginx_port=8080
   winch plan --hosts=web,db1
---set can be given more than once; the other flags once
+--set can be given more than once, the other flags once.
 `)
 	return b.String()
 }
@@ -87,16 +87,16 @@ func docExitCodes() string {
 		text string
 	}{
 		{exitOK, "success"},
-		{exitFailed, "a host failed or was unreachable"},
+		{exitFailed, "a host failed or was unreachable; other hosts may have changed"},
 		{exitChange, "plan --exit-code: the plan has a change"},
-		{exitUsage, "the project or the command line is wrong, or apply has no terminal and no --yes; nothing changed"},
+		{exitUsage, "nothing changed: the project or the command line is wrong, or apply has no terminal and no --yes"},
 	}
 	var b strings.Builder
 	b.WriteString("exit codes\n\n")
 	for _, c := range codes {
 		fmt.Fprintf(&b, "  %d  %s\n", c.code, c.text)
 	}
-	fmt.Fprintf(&b, "\nwhen more than one applies, the first of %d, %d, %d, %d wins\n", exitUsage, exitFailed, exitChange, exitOK)
+	fmt.Fprintf(&b, "\nWhen several apply, winch exits with %d, else %d, else %d.\n", exitUsage, exitFailed, exitChange)
 	return b.String()
 }
 
