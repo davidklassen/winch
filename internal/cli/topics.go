@@ -2,45 +2,39 @@ package cli
 
 const docProject = `project
 
-A project is one file, winch.yaml, in the folder where you run winch.
-winch reads winch.yaml and the files it points to, and nothing else.
+The project is winch.yaml in the folder where you run winch:
 
   name: shop
   hosts:
     web1.shop.com: {groups: [web]}
   vars: {domain: shop.com}
-  steps: !include site.yaml
+  steps: !include steps.yaml
   handlers: !include handlers.yaml
   recipients: [age1...]
   ssh_config: ssh/config
 
-name is required. On each host, winch keeps the pending handlers and
-health checks of the project under its name, so a new name starts
-without them. A name has letters, digits, and the characters "." "_"
-"-", and does not start with ".".
+name is required. It has letters, digits, ".", "_", and "-", and does
+not start with ".". Two projects that change the same host need
+different names.
 
-!include <path> stands for the content of a YAML file. It works for any
-value, and it is the only way to make another file part of the project:
+!include <path> puts the content of another YAML file in place of a
+value. A relative path is relative to the file that it is written in:
 
   steps:
     - recipe: !include recipes/nginx.yaml
       vars: {nginx_port: 8080}
 
-A relative path in a project file, as in !include, ssh_config, or a
-step, is relative to the file that it is written in. A file that a step
-sends to a host, such as a template, is not YAML of the project:
-!include and tags do not work in it.
+A project has one set of hosts. For staging and production, make two
+projects that include the same files. For example:
 
-Each environment, such as staging and production, is a project in its
-own folder. The parts they share are files that both include:
+  staging/winch.yaml
+  prod/winch.yaml
+  steps.yaml           included by both
 
-  staging/winch.yaml     hosts and values of staging
-  prod/winch.yaml        hosts and values of production
-  site.yaml              the steps of both, included by each
+Stages
 
-stages order the work across hosts. The next stage starts when the
-previous one has finished on all its hosts. A project has steps or
-stages, not both. A project without stages is one stage.
+A project has steps or stages, not both. A stage finishes on all its
+hosts before the next one starts:
 
   stages:
     - steps: !include base.yaml
@@ -49,27 +43,25 @@ stages, not both. A project without stages is one stage.
       parallelism: 1
       healthcheck: {command: curl -sf http://localhost/, stable: 10s}
 
-  name          text for messages; --stages selects stages by it
-  steps         the steps of the stage, required
-  parallelism   how many hosts work on the stage at a time, 1 or more
-  healthcheck   command, required: a command that must pass on a host
-                  after the stage changed it
-                stable: how long it must keep passing (default 0s)
-                timeout: how long to wait for it (default 60s)
+  name          shown in messages; --stages selects stages by it
+  steps         required
+  parallelism   how many hosts change at a time; without it, all hosts
+  healthcheck   a command that must pass on a host after the stage
+                changed it:
+                  command   required; can be !tpl
+                  stable    how long it must keep passing; default 0s
+                  timeout   how long to wait for it; default 60s
 
-A stage name has no comma, white space, or control characters, and two
-stages cannot have the same name. command can be a !tpl. A stable that
-is not shorter than timeout is an error.
+Stage names are unique and have no commas or spaces.
 
-All files are YAML 1.2. Only true and false are booleans: yes, no, on,
-and off are text. An unknown key and a duplicate key are errors. Anchors
-and aliases are allowed; merge keys (<<) are not. A key cannot have a
-tag, such as !expr. A file has one YAML document. A duration is written
-as Go writes it, such as 90s, 10m, or 1h30m. A negative duration is an
-error, and so is a timeout of zero.
+YAML
 
-winch validate loads the project and shows every load error with its
-file, line, and column. It needs no SSH and no age key.
+Project files are YAML 1.2, so yes, no, on, and off are text, not
+booleans. Unknown keys, duplicate keys, and merge keys (<<) are errors.
+A duration is written as 90s, 10m, or 1h30m.
+
+winch validate shows every error in the project. It needs no SSH and
+no age key.
 `
 
 const docHosts = `hosts
