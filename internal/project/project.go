@@ -1,0 +1,1102 @@
+// Package project loads a project: winch.yaml and the files it points to.
+package project
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/davidklassen/winch/internal/eval"
+	"github.com/davidklassen/winch/internal/module"
+	"github.com/davidklassen/winch/internal/value"
+)
+
+// Project is winch.yaml with the files it includes.
+type Project struct {
+	Name       string
+	Dir        string // the absolute path of the folder of winch.yaml
+	SSHConfig  string // an absolute path, or ""
+	Recipients []string
+	Hosts      []*Host
+	Groups     []*Group
+	Vars       []value.Entry
+	Stages     []*Stage
+	Handlers   []*Handler
+	Secrets    []*value.Value
+
+	sets    []value.Entry // from --set
+	exprs   map[*value.Value]*eval.Expr
+	tpls    map[*value.Value]*eval.Template
+	reads   map[*value.Value][]read      // the reads of each !expr and !tpl
+	secrets map[*value.Value]eval.Secret // the plaintext of each !secret, once read
+}
+
+// Host is a server that winch manages.
+type Host struct {
+	Name    string
+	Address string
+	User    string
+	Groups  []string
+	Vars    []value.Entry
+}
+
+// Group is a group with values.
+type Group struct {
+	Name string
+	Vars []value.Entry
+}
+
+// Stage is steps that every host finishes before any host starts the next
+// stage.
+type Stage struct {
+	Name        string
+	Steps       []*Step
+	Parallelism int // 0 when the stage has none
+	Healthcheck *Healthcheck
+}
+
+// Healthcheck is the health check of a stage.
+type Healthcheck struct {
+	Command *value.Value // text or !tpl
+	Stable  time.Duration
+	Timeout time.Duration
+}
+
+// Handler is steps that run when a step that names it changed something.
+type Handler struct {
+	Name  string
+	Pos   value.Pos
+	Steps []*Step
+}
+
+// Recipe is a use of a recipe file.
+type Recipe struct {
+	Vars     []value.Entry // the defaults
+	Steps    []*Step
+	Handlers []*Handler
+	reads    map[string]bool // the names that the recipe reads
+	unknown  bool            // a read in the recipe can name any value
+}
+
+// Step is a step: a module or a recipe.
+type Step struct {
+	Pos       value.Pos
+	Name      *value.Value
+	Hosts     []string // nil for all hosts
+	When      *value.Value
+	Loop      *value.Value
+	OnChange  *Handler
+	Module    *module.Module
+	Fields    map[string]*value.Value
+	Files     map[string]string         // the absolute paths of the fields of a file type
+	Templates map[string]*eval.Template // the template files
+	Recipe    *Recipe
+	Vars      []value.Entry // the values for this use of the recipe
+
+	hostSet map[string]bool
+	reads   []read // the reads of the fields, in the scope of the step
+}
+
+// read is a read of vars.<name>.
+type read struct {
+	name string
+	pos  value.Pos
+	host bool // through the vars of a host: a name without a value is nil
+}
+
+type loader struct {
+	p       *Project
+	modules []*module.Module
+	errs    []error
+	files   map[string]*eval.Template // template files by path
+	// A file included twice is one value, so that each is loaded once.
+	recipes   map[*value.Value]*Recipe
+	varLists  map[*value.Value][]value.Entry
+	stepLists map[*value.Value][]*Step
+	fileErrs  map[string]bool
+	allReads  map[string]bool // every name read anywhere
+	allVars   bool            // something reads the vars of a host not by name
+	recipe    *Recipe         // the recipe whose scope the values being read are in
+	handlers  []*Handler      // the handlers of the recipe being read
+	item      bool            // the values being read can read item
+	unread    []error         // the values that nothing reads
+}
+
+// Load loads the project in dir. sets are the values of --set. With
+// stepReads, it checks that each value a step reads has a value.
+func Load(ctx context.Context, dir string, sets []value.Entry, modules []*module.Module, stepReads bool) (*Project, []error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, []error{err}
+	}
+	root, errs := value.Load(ctx, filepath.Join(dir, "winch.yaml"), dir)
+	p := &Project{Dir: dir, sets: sets, exprs: map[*value.Value]*eval.Expr{},
+		tpls: map[*value.Value]*eval.Template{}, reads: map[*value.Value][]read{}}
+	l := &loader{p: p, modules: modules, errs: errs, files: map[string]*eval.Template{}, recipes: map[*value.Value]*Recipe{},
+		varLists: map[*value.Value][]value.Entry{}, stepLists: map[*value.Value][]*Step{},
+		fileErrs: map[string]bool{}, allReads: map[string]bool{}}
+	if len(errs) == 0 {
+		l.project(root)
+		if len(l.errs) == 0 {
+			l.unreadProject()
+			l.errs = append(l.errs, l.unread...)
+			l.errs = append(l.errs, check(p, stepReads)...)
+		}
+	}
+	return p, l.errs
+}
+
+func (l *loader) errorf(pos value.Pos, format string, args ...any) {
+	l.errs = append(l.errs, value.Errorf(pos, format, args...))
+}
+
+// fields checks that v is a map with only the keys.
+func (l *loader) fields(v *value.Value, what string, keys ...string) bool {
+	if v.Kind != value.Map {
+		l.errorf(v.Pos, "%s must be a map, not %s", what, v.Describe())
+		return false
+	}
+	for _, e := range v.Map {
+		if !slices.Contains(keys, e.Key) {
+			l.errs = append(l.errs, value.Unknown(e.KeyPos, e.Key, keys))
+		}
+	}
+	return true
+}
+
+func (l *loader) text(v *value.Value, what string) string {
+	if v.Kind != value.String {
+		l.errorf(v.Pos, "%s must be text, not %s", what, v.Describe())
+	}
+	return v.Str
+}
+
+func (l *loader) texts(v *value.Value, what string) []string {
+	if v.Kind != value.List {
+		l.errorf(v.Pos, "%s must be a list of texts, not %s", what, v.Describe())
+		return nil
+	}
+	var out []string
+	for _, x := range v.List {
+		out = append(out, l.text(x, what))
+	}
+	return out
+}
+
+func (l *loader) duration(v *value.Value, what string) (time.Duration, bool) {
+	d, err := time.ParseDuration(v.Str)
+	if v.Kind != value.String || err != nil {
+		l.errorf(v.Pos, "%s must be a duration, such as 90s, not %s", what, v.Describe())
+		return 0, false
+	}
+	if d < 0 {
+		l.errorf(v.Pos, "%s %s is below zero", what, v.Str)
+		return 0, false
+	}
+	return d, true
+}
+
+func (l *loader) project(v *value.Value) {
+	p := l.p
+	pos := v.Pos
+	pos.Line, pos.Col = 0, 0
+	if v.Kind == value.Null {
+		v = &value.Value{Pos: v.Pos, Kind: value.Map}
+	}
+	if !l.fields(v, "winch.yaml", "name", "hosts", "groups", "vars", "steps", "stages",
+		"handlers", "recipients", "ssh_config") {
+		return
+	}
+	switch n := v.Get("name"); {
+	case n == nil:
+		l.errorf(pos, "the project needs a name, such as name: myproject")
+	case n.Kind == value.String && n.Str == "":
+		l.errorf(n.Pos, "the project needs a name, such as name: myproject")
+	default:
+		p.Name = l.text(n, "name")
+		if n.Kind == value.String {
+			l.projectName(n.Pos, p.Name)
+		}
+	}
+	if x := v.Get("ssh_config"); x != nil {
+		p.SSHConfig = x.Pos.Join(l.text(x, "ssh_config"))
+	}
+	if x := v.Get("recipients"); x != nil {
+		p.Recipients = l.texts(x, "recipients")
+		if x.Kind == value.List {
+			for _, r := range x.List {
+				if r.Kind == value.String && !publicKey(r.Str) {
+					l.errorf(r.Pos, "%s is not an age public key", r.Str)
+				}
+			}
+		}
+	}
+	if x := v.Get("hosts"); x != nil {
+		l.hosts(x)
+	}
+	if x := v.Get("groups"); x != nil {
+		l.groups(x)
+	}
+	if x := v.Get("vars"); x != nil {
+		p.Vars = l.vars(x)
+	}
+	if x := v.Get("handlers"); x != nil {
+		p.Handlers = l.handlerList(x)
+	}
+	steps, stages := v.Get("steps"), v.Get("stages")
+	switch {
+	case steps != nil && stages != nil:
+		var pos value.Pos
+		for _, e := range v.Map {
+			if e.Key == "steps" || e.Key == "stages" {
+				pos = e.KeyPos
+			}
+		}
+		l.errorf(pos, "a project has steps or stages, not both")
+	case stages != nil:
+		if stages.Kind != value.List {
+			l.errorf(stages.Pos, "stages must be a list, not %s", stages.Describe())
+			break
+		}
+		seen := map[string]int{}
+		for _, s := range stages.List {
+			st := l.stage(s)
+			if st == nil {
+				continue
+			}
+			p.Stages = append(p.Stages, st)
+			if n := s.Get("name"); n != nil && n.Kind == value.String {
+				if line, ok := seen[st.Name]; ok {
+					l.errorf(n.Pos, "two stages have the name %s, first at line %d", st.Name, line)
+				}
+				seen[st.Name] = n.Pos.Line
+			}
+		}
+	default:
+		st := &Stage{}
+		if steps != nil {
+			st.Steps = l.steps(steps)
+		}
+		p.Stages = []*Stage{st}
+	}
+}
+
+func (l *loader) hosts(v *value.Value) {
+	if v.Kind != value.Map {
+		l.errorf(v.Pos, "hosts must be a map, not %s", v.Describe())
+		return
+	}
+	var groups []*value.Value
+	defer func() {
+		for _, g := range groups {
+			if slices.ContainsFunc(l.p.Hosts, func(h *Host) bool { return h.Name == g.Str }) {
+				l.errorf(g.Pos, "%s is a host and a group", g.Str)
+			}
+		}
+	}()
+	for _, e := range v.Map {
+		h := &Host{Name: e.Key, Address: e.Key}
+		l.p.Hosts = append(l.p.Hosts, h)
+		l.name(e.KeyPos, "host", e.Key)
+		x := e.Value
+		if x.Kind == value.Null || !l.fields(x, "a host", "address", "user", "groups", "vars") {
+			continue
+		}
+		if a := x.Get("address"); a != nil {
+			h.Address = l.text(a, "address")
+		}
+		if u := x.Get("user"); u != nil {
+			h.User = l.text(u, "user")
+		}
+		if g := x.Get("groups"); g != nil {
+			h.Groups = l.texts(g, "groups")
+			if g.Kind == value.List {
+				for _, n := range g.List {
+					if n.Kind == value.String {
+						l.name(n.Pos, "group", n.Str)
+						groups = append(groups, n)
+					}
+				}
+			}
+		}
+		if vs := x.Get("vars"); vs != nil {
+			h.Vars = l.vars(vs)
+		}
+	}
+}
+
+func (l *loader) groupNames() []string {
+	var names []string
+	for _, h := range l.p.Hosts {
+		for _, g := range h.Groups {
+			if !slices.Contains(names, g) {
+				names = append(names, g)
+			}
+		}
+	}
+	return names
+}
+
+func (l *loader) groups(v *value.Value) {
+	if v.Kind != value.Map {
+		l.errorf(v.Pos, "groups must be a map, not %s", v.Describe())
+		return
+	}
+	names := l.groupNames()
+	for _, e := range v.Map {
+		if !slices.Contains(names, e.Key) {
+			if s := value.Suggest(e.Key, names); s != "" {
+				l.errorf(e.KeyPos, "no host is in group %s; did you mean %s?", e.Key, s)
+			} else {
+				l.errorf(e.KeyPos, "no host is in group %s", e.Key)
+			}
+		}
+		g := &Group{Name: e.Key}
+		l.p.Groups = append(l.p.Groups, g)
+		if l.fields(e.Value, "a group", "vars") {
+			if vs := e.Value.Get("vars"); vs != nil {
+				g.Vars = l.vars(vs)
+			}
+		}
+	}
+}
+
+// vars reads a map of values, or a list of maps, into entries in order.
+func (l *loader) vars(v *value.Value) []value.Entry {
+	if out, ok := l.varLists[v]; ok {
+		return out
+	}
+	out := l.varList(v)
+	l.varLists[v] = out
+	return out
+}
+
+func (l *loader) varList(v *value.Value) []value.Entry {
+	maps := []*value.Value{v}
+	if v.Kind == value.List {
+		maps = v.List
+	}
+	var out []value.Entry
+	for _, m := range maps {
+		if m.Kind != value.Map && v.Kind == value.List {
+			l.errorf(m.Pos, "an entry of vars must be a map, not %s", m.Describe())
+			continue
+		}
+		if m.Kind != value.Map {
+			l.errorf(m.Pos, "vars must be a map or a list of maps, not %s", m.Describe())
+			continue
+		}
+		for _, e := range m.Map {
+			if err := CheckName(e.Key); err != nil {
+				l.errorf(e.KeyPos, "vars.%s: %v", e.Key, err)
+				continue
+			}
+			if e.Value.Kind == value.Null {
+				l.errorf(e.KeyPos, "vars.%s has no value; give it one, or remove it", e.Key)
+				continue
+			}
+			l.compile(e.Value, nil)
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// name checks the name of a host, a group, or a stage.
+func (l *loader) name(pos value.Pos, what, name string) {
+	if strings.ContainsFunc(name, func(r rune) bool { return r == ',' || unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		l.errorf(pos, "%s %q: a name has no comma, white space, or control characters", what, name)
+	}
+}
+
+func (l *loader) projectName(pos value.Pos, name string) {
+	if strings.HasPrefix(name, ".") {
+		l.errorf(pos, `name %s starts with "."`, name)
+		return
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-", r) {
+			l.errorf(pos, `name %s has %c; a name has only letters, digits, "." "_" "-", and does not start with "."`,
+				name, r)
+			return
+		}
+	}
+}
+
+// CheckName checks the rule for a variable name.
+func CheckName(name string) error {
+	ok := name != "" && (name[0] < '0' || name[0] > '9')
+	for _, r := range name {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			ok = false
+		}
+	}
+	if !ok {
+		return errors.New("a variable name has only lowercase letters, digits, and _, and does not start with a digit")
+	}
+	return nil
+}
+
+// Names splits a list of names such as web, db1.
+func Names(text string) ([]string, error) {
+	names := strings.Split(text, ",")
+	for i := range names {
+		names[i] = strings.TrimSpace(names[i])
+	}
+	if slices.Contains(names, "") {
+		return nil, fmt.Errorf("%s has an empty name", text)
+	}
+	return names, nil
+}
+
+// compile compiles the !expr and !tpl values in v, and collects the
+// !secret values. It adds the reads to step, when it is not nil.
+func (l *loader) compile(v *value.Value, step *Step) {
+	var uses *eval.Uses
+	var errs []error
+	switch v.Kind {
+	case value.List:
+		for _, x := range v.List {
+			l.compile(x, step)
+		}
+		return
+	case value.Map:
+		for _, e := range v.Map {
+			l.compile(e.Value, step)
+		}
+		return
+	case value.Secret:
+		l.p.Secrets = append(l.p.Secrets, v)
+		if !ageFile(v.Str) {
+			l.errorf(v.Pos, "!secret is not an age file in base64")
+		}
+		return
+	case value.Expr:
+		var e *eval.Expr
+		e, errs = eval.Compile(v.Str)
+		if e != nil {
+			l.p.exprs[v] = e
+			uses = &e.Uses
+		}
+	case value.Tpl:
+		var t *eval.Template
+		t, errs = eval.ParseTemplate(v.Str)
+		if t != nil {
+			l.p.tpls[v] = t
+			uses = &t.Uses
+		}
+	default:
+		return
+	}
+	for _, err := range errs {
+		l.errs = append(l.errs, exprError(v, err))
+	}
+	if uses == nil {
+		return
+	}
+	var rs []read
+	for _, r := range uses.Vars {
+		rs = append(rs, read{name: r.Name, pos: exprPos(v, r.Off)})
+	}
+	for _, r := range uses.HostVars {
+		rs = append(rs, read{name: r.Name, pos: exprPos(v, r.Off), host: true})
+	}
+	if len(uses.Item) > 0 && !l.item {
+		l.errorf(exprPos(v, uses.Item[0]), "%s", itemError)
+	}
+	l.p.reads[v] = rs
+	l.use(uses, rs, step)
+}
+
+// use records the reads of an expression or a template.
+func (l *loader) use(uses *eval.Uses, rs []read, step *Step) {
+	for _, r := range rs {
+		l.allReads[r.name] = true
+		if l.recipe != nil && !r.host {
+			l.recipe.reads[r.name] = true
+		}
+	}
+	l.allVars = l.allVars || uses.AllHostVars
+	if step != nil {
+		step.reads = append(step.reads, rs...)
+	}
+}
+
+// exprPos returns the position of an offset in a !expr or a !tpl.
+func exprPos(v *value.Value, off int) value.Pos {
+	pos := v.Pos
+	if v.TextCol > 0 {
+		pos.Col = v.TextCol + off
+	}
+	return pos
+}
+
+const itemError = "only the fields of a step with loop can read item"
+
+func exprError(v *value.Value, err error) error {
+	if e, ok := errors.AsType[*eval.Error](err); ok {
+		return &value.Error{Pos: exprPos(v, e.Off), Msg: e.Msg}
+	}
+	return err
+}
+
+func (l *loader) stage(v *value.Value) *Stage {
+	if !l.fields(v, "a stage", "name", "steps", "parallelism", "healthcheck") {
+		return nil
+	}
+	st := &Stage{}
+	if n := v.Get("name"); n != nil {
+		st.Name = l.text(n, "name")
+		if n.Kind == value.String {
+			l.name(n.Pos, "stage", st.Name)
+		}
+	}
+	if s := v.Get("steps"); s != nil {
+		st.Steps = l.steps(s)
+	} else {
+		l.errorf(v.Pos, "a stage needs steps")
+	}
+	if x := v.Get("parallelism"); x != nil {
+		switch {
+		case x.Kind != value.Int:
+			l.errorf(x.Pos, "parallelism must be a whole number, not %s", x.Describe())
+		case x.Int < 1:
+			l.errorf(x.Pos, "parallelism %d is below 1", x.Int)
+		default:
+			st.Parallelism = x.Int
+		}
+	}
+	if x := v.Get("healthcheck"); x != nil && l.fields(x, "healthcheck", "command", "stable", "timeout") {
+		hc := &Healthcheck{Timeout: 60 * time.Second}
+		st.Healthcheck = hc
+		if c := x.Get("command"); c != nil {
+			hc.Command = c
+			if c.Kind != value.String && c.Kind != value.Tpl {
+				l.errorf(c.Pos, "command must be text or a !tpl, not %s", c.Describe())
+			}
+			l.compile(c, nil)
+		} else {
+			l.errorf(x.Pos, "a healthcheck needs command")
+		}
+		stableOK, timeoutOK, timeout := true, true, "60s"
+		s := x.Get("stable")
+		if s != nil {
+			hc.Stable, stableOK = l.duration(s, "stable")
+		}
+		if t := x.Get("timeout"); t != nil {
+			timeout = t.Str
+			if hc.Timeout, timeoutOK = l.duration(t, "timeout"); timeoutOK && hc.Timeout == 0 {
+				l.errorf(t.Pos, "timeout %s is not above zero", t.Str)
+				timeoutOK = false
+			}
+		}
+		if s != nil && stableOK && timeoutOK && hc.Stable >= hc.Timeout {
+			l.errorf(s.Pos, "stable %s is not shorter than timeout %s", s.Str, timeout)
+		}
+	}
+	return st
+}
+
+// handlerList reads the handlers of a recipe or of the project.
+func (l *loader) handlerList(v *value.Value) []*Handler {
+	if v.Kind != value.Map {
+		l.errorf(v.Pos, "handlers must be a map, not %s", v.Describe())
+		return nil
+	}
+	var hs []*Handler
+	for _, e := range v.Map {
+		hs = append(hs, &Handler{Name: e.Key, Pos: e.KeyPos})
+	}
+	old := l.handlers
+	l.handlers = hs
+	for i, e := range v.Map {
+		if e.Value.Kind != value.List {
+			l.errorf(e.Value.Pos, "handler %s must be a list of steps, not %s", e.Key, e.Value.Describe())
+			continue
+		}
+		hs[i].Steps = l.steps(e.Value)
+	}
+	l.handlers = old
+	return hs
+}
+
+func (l *loader) steps(v *value.Value) []*Step {
+	if steps, ok := l.stepLists[v]; ok {
+		return steps
+	}
+	steps := l.stepList(v)
+	l.stepLists[v] = steps
+	return steps
+}
+
+func (l *loader) stepList(v *value.Value) []*Step {
+	if v.Kind != value.List {
+		l.errorf(v.Pos, "steps must be a list, not %s", v.Describe())
+		return nil
+	}
+	var steps []*Step
+	for _, x := range v.List {
+		if s := l.step(x); s != nil {
+			steps = append(steps, s)
+		}
+	}
+	return steps
+}
+
+var stepFields = []string{"name", "hosts", "when", "loop", "on_change", "vars"}
+
+func (l *loader) step(v *value.Value) *Step {
+	if v.Kind != value.Map {
+		l.errorf(v.Pos, "a step must be a map, not %s", v.Describe())
+		return nil
+	}
+	s := &Step{Pos: v.Pos}
+	var kinds []string
+	var kindEntry value.Entry
+	for _, e := range v.Map {
+		if slices.Contains(stepFields, e.Key) {
+			continue
+		}
+		if e.Key == "recipe" || l.module(e.Key) != nil {
+			kinds = append(kinds, e.Key)
+			kindEntry = e
+			continue
+		}
+		if slices.Contains(module.Names, e.Key) {
+			l.errorf(e.KeyPos, "%s: not implemented", e.Key)
+			return nil
+		}
+		keys := append(append([]string{"recipe"}, stepFields...), module.Names...)
+		for _, m := range l.modules {
+			if !slices.Contains(keys, m.Name) {
+				keys = append(keys, m.Name)
+			}
+		}
+		if s := value.Suggest(e.Key, keys); s != "" {
+			l.errorf(e.KeyPos, "unknown key %s; did you mean %s?", e.Key, s)
+		} else {
+			l.errorf(e.KeyPos, "unknown key %s; a step has a module or recipe, and name, hosts, when, loop, "+
+				"on_change, or vars; run winch doc to see the modules", e.Key)
+		}
+		return nil
+	}
+	switch len(kinds) {
+	case 0:
+		l.errorf(v.Pos, "the step has no module or recipe")
+		return nil
+	case 1:
+	default:
+		l.errorf(v.Pos, "a step has one module or recipe, not %s", strings.Join(kinds, " and "))
+		return nil
+	}
+
+	if n := v.Get("name"); n != nil {
+		s.Name = n
+		if !n.Tagged() {
+			l.text(n, "name")
+		}
+		l.item = v.Get("loop") != nil
+		l.compile(n, s)
+		l.item = false
+	}
+	if h := v.Get("hosts"); h != nil {
+		l.stepHosts(s, h)
+	}
+	if w := v.Get("when"); w != nil {
+		if w.Kind != value.Expr {
+			l.errorf(w.Pos, "when must be an !expr, not %s", w.Describe())
+		}
+		s.When = w
+		l.compile(w, s)
+	}
+
+	if kindEntry.Key == "recipe" {
+		for _, e := range v.Map {
+			if e.Key == "loop" || e.Key == "on_change" {
+				l.errorf(e.KeyPos, "a recipe step cannot have %s", e.Key)
+			}
+		}
+		if vs := v.Get("vars"); vs != nil {
+			s.Vars = l.vars(vs)
+		}
+		s.Recipe = l.recipeFile(kindEntry.Value)
+		if s.Recipe != nil && !s.Recipe.unknown {
+			for _, e := range s.Vars {
+				l.unreadIn(e, s.Recipe.reads)
+			}
+		}
+		return s
+	}
+
+	if e := slices.IndexFunc(v.Map, func(e value.Entry) bool { return e.Key == "vars" }); e >= 0 {
+		l.errorf(v.Map[e].KeyPos, "vars is only for a recipe step")
+	}
+	if x := v.Get("loop"); x != nil {
+		if x.Kind != value.List && x.Kind != value.Expr {
+			l.errorf(x.Pos, "loop must be a list or an !expr, not %s", x.Describe())
+		}
+		s.Loop = x
+		l.compile(x, s)
+	}
+	if x := v.Get("on_change"); x != nil {
+		l.onChange(s, x)
+	}
+	l.item = s.Loop != nil
+	l.moduleFields(s, l.module(kindEntry.Key), kindEntry.Value)
+	l.item = false
+	return s
+}
+
+// readsOf returns the reads in the !expr and !tpl values in v.
+func (p *Project) readsOf(v *value.Value) []read {
+	rs := p.reads[v]
+	for _, x := range v.List {
+		rs = append(rs, p.readsOf(x)...)
+	}
+	for _, e := range v.Map {
+		rs = append(rs, p.readsOf(e.Value)...)
+	}
+	return rs
+}
+
+func (l *loader) module(name string) *module.Module {
+	for _, m := range l.modules {
+		if m.Name == name {
+			return m
+		}
+	}
+	return nil
+}
+
+func (l *loader) stepHosts(s *Step, v *value.Value) {
+	if v.Kind != value.String {
+		l.errorf(v.Pos, "hosts must be text, such as web,db1, not %s", v.Describe())
+		return
+	}
+	names, err := Names(v.Str)
+	if err != nil {
+		l.errorf(v.Pos, "hosts %v", err)
+		return
+	}
+	hosts, err := l.p.Select(names)
+	if err != nil {
+		l.errorf(v.Pos, "hosts %v", err)
+		return
+	}
+	s.Hosts = names
+	s.hostSet = map[string]bool{}
+	for _, h := range hosts {
+		s.hostSet[h.Name] = true
+	}
+}
+
+func (l *loader) onChange(s *Step, v *value.Value) {
+	name := l.text(v, "on_change")
+	if v.Kind != value.String {
+		return
+	}
+	var names []string
+	for _, hs := range [][]*Handler{l.handlers, l.p.Handlers} {
+		for _, h := range hs {
+			if h.Name == name {
+				s.OnChange = h
+				return
+			}
+			names = append(names, h.Name)
+		}
+	}
+	if sug := value.Suggest(name, names); sug != "" {
+		l.errorf(v.Pos, "on_change %s names no handler; did you mean %s?", name, sug)
+	} else {
+		l.errorf(v.Pos, "on_change %s names no handler", name)
+	}
+}
+
+// recipeFile reads the map of a recipe.
+func (l *loader) recipeFile(v *value.Value) *Recipe {
+	if r, ok := l.recipes[v]; ok {
+		return r
+	}
+	if !l.fields(v, "a recipe", "vars", "steps", "handlers") {
+		l.recipes[v] = nil
+		return nil
+	}
+	r := &Recipe{reads: map[string]bool{}}
+	l.recipes[v] = r
+	oldRecipe, oldHandlers := l.recipe, l.handlers
+	l.recipe, l.handlers = r, nil
+	defer func() { l.recipe, l.handlers = oldRecipe, oldHandlers }()
+	if x := v.Get("vars"); x != nil {
+		r.Vars = l.vars(x)
+	}
+	if x := v.Get("handlers"); x != nil {
+		r.Handlers = l.handlerList(x)
+	}
+	l.handlers = r.Handlers
+	if x := v.Get("steps"); x != nil {
+		r.Steps = l.steps(x)
+	} else {
+		l.errorf(v.Pos, "a recipe needs steps")
+	}
+	if !r.unknown {
+		for _, e := range r.Vars {
+			l.unreadIn(e, r.reads)
+		}
+	}
+	return r
+}
+
+func (l *loader) moduleFields(s *Step, m *module.Module, v *value.Value) {
+	if v.Kind == value.Null {
+		v = &value.Value{Pos: v.Pos, Kind: value.Map}
+	}
+	s.Module = m
+	s.Fields = map[string]*value.Value{}
+	s.Files = map[string]string{}
+	s.Templates = map[string]*eval.Template{}
+	if v.Kind != value.Map {
+		l.errorf(v.Pos, "%s must be a map, not %s", m.Name, v.Describe())
+		return
+	}
+	var names []string
+	for _, f := range m.Fields {
+		names = append(names, f.Name)
+	}
+	for _, e := range v.Map {
+		f := m.Field(e.Key)
+		if f == nil {
+			l.errs = append(l.errs, value.Unknown(e.KeyPos, e.Key, names))
+			continue
+		}
+		s.Fields[e.Key] = e.Value
+		l.compile(e.Value, s)
+		switch {
+		case !e.Value.Tagged():
+			l.fieldType(s, f, e.Value)
+		case f.Type == module.Template:
+			// The file is known only at plan, so its reads can name any
+			// value that the step sees.
+			if l.recipe != nil {
+				l.recipe.unknown = true
+			}
+			l.allVars = true
+		}
+	}
+	for _, f := range m.Fields {
+		if f.Required && s.Fields[f.Name] == nil {
+			l.errorf(v.Pos, "a %s step needs %s", m.Name, f.Name)
+		}
+	}
+	if m.Check != nil {
+		l.errs = append(l.errs, m.Check(v)...)
+	}
+}
+
+func (l *loader) fieldType(s *Step, f *module.Field, v *value.Value) {
+	bad := func(x *value.Value) {
+		l.errorf(x.Pos, "%s must be %s, not %s", f.Name, f.Type, x.Describe())
+	}
+	switch f.Type {
+	case module.Text:
+		l.text(v, f.Name)
+	case module.Bool:
+		if v.Kind != value.Bool {
+			bad(v)
+		}
+	case module.Int:
+		if v.Kind != value.Int {
+			bad(v)
+		}
+	case module.Duration:
+		l.duration(v, f.Name)
+	case module.Texts:
+		switch v.Kind {
+		case value.String:
+		case value.List:
+			for _, x := range v.List {
+				if x.Kind != value.String && !x.Tagged() {
+					bad(x)
+				}
+			}
+		default:
+			bad(v)
+		}
+	case module.File, module.Template:
+		if v.Kind != value.String {
+			bad(v)
+			return
+		}
+		path := v.Pos.Join(v.Str)
+		s.Files[f.Name] = path
+		if f.Type == module.Template {
+			l.templateFile(s, f.Name, v, path)
+		}
+	}
+}
+
+// templateFile reads and compiles a template file.
+func (l *loader) templateFile(s *Step, field string, v *value.Value, path string) {
+	t, ok := l.files[path]
+	if !ok && !l.fileErrs[path] {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if pe, ok := errors.AsType[*fs.PathError](err); ok {
+				err = pe.Err
+			}
+			l.errorf(v.Pos, "open %s: %v", v.Str, err)
+			l.fileErrs[path] = true
+			return
+		}
+		var errs []error
+		t, errs = eval.ParseTemplate(string(data))
+		for _, err := range errs {
+			l.errs = append(l.errs, l.filePosError(path, string(data), err))
+		}
+		if t == nil {
+			l.fileErrs[path] = true
+			return
+		}
+		l.files[path] = t
+	}
+	if t == nil {
+		return
+	}
+	s.Templates[field] = t
+	var rs []read
+	for _, r := range t.Vars {
+		rs = append(rs, read{name: r.Name, pos: l.filePos(path, t.Text(), r.Off)})
+	}
+	for _, r := range t.HostVars {
+		rs = append(rs, read{name: r.Name, pos: l.filePos(path, t.Text(), r.Off), host: true})
+	}
+	if len(t.Item) > 0 && !l.item {
+		l.errorf(l.filePos(path, t.Text(), t.Item[0]), "%s", itemError)
+	}
+	l.use(&t.Uses, rs, s)
+}
+
+func (l *loader) filePos(path, text string, off int) value.Pos {
+	line, col := eval.Position(text, off)
+	return value.Pos{File: value.Display(l.p.Dir, path), Path: path, Line: line, Col: col}
+}
+
+func (l *loader) filePosError(path, text string, err error) error {
+	if e, ok := errors.AsType[*eval.Error](err); ok {
+		return &value.Error{Pos: l.filePos(path, text, e.Off), Msg: e.Msg}
+	}
+	return fmt.Errorf("%s: %w", path, err)
+}
+
+// unreadIn reports a value of a recipe that the recipe does not read.
+func (l *loader) unreadIn(e value.Entry, reads map[string]bool) {
+	if !reads[e.Key] {
+		l.unread = append(l.unread, &value.Error{Pos: e.KeyPos, Msg: nothingReads(e.Key, "vars."+e.Key, reads)})
+	}
+}
+
+func nothingReads(name, what string, reads map[string]bool) string {
+	names := slices.Sorted(maps.Keys(reads))
+	if s := value.Suggest(name, names); s != "" {
+		return fmt.Sprintf("nothing reads %s; did you mean %s?", what, s)
+	}
+	return "nothing reads " + what
+}
+
+// unreadProject reports the values of the project, its groups and hosts, and
+// --set that nothing reads. A read of the vars of a host not by name can
+// read any of them.
+func (l *loader) unreadProject() {
+	if l.allVars {
+		return
+	}
+	entries := l.p.Vars
+	for _, g := range l.p.Groups {
+		entries = append(entries, g.Vars...)
+	}
+	for _, h := range l.p.Hosts {
+		entries = append(entries, h.Vars...)
+	}
+	seen := map[*value.Value]bool{} // the entries of a vars file included twice
+	for _, e := range entries {
+		if !seen[e.Value] {
+			seen[e.Value] = true
+			l.unreadIn(e, l.allReads)
+		}
+	}
+	for _, e := range l.p.sets {
+		if !l.allReads[e.Key] {
+			l.unread = append(l.unread, errors.New(nothingReads(e.Key, "--set vars."+e.Key, l.allReads)))
+		}
+	}
+}
+
+// Select returns the hosts that the names match, in the order of hosts.
+// The error names the first name that matches nothing.
+func (p *Project) Select(names []string) ([]*Host, error) {
+	var out []*Host
+	matched := map[string]bool{}
+	for _, h := range p.Hosts {
+		hit := false
+		for _, n := range names {
+			if n == h.Name || slices.Contains(h.Groups, n) {
+				matched[n], hit = true, true
+			}
+		}
+		if hit {
+			out = append(out, h)
+		}
+	}
+	for _, n := range names {
+		if matched[n] {
+			continue
+		}
+		var all []string
+		for _, h := range p.Hosts {
+			all = append(all, h.Name)
+			all = append(all, h.Groups...)
+		}
+		if s := value.Suggest(n, all); s != "" {
+			return nil, fmt.Errorf("%s matches no host or group; did you mean %s?", n, s)
+		}
+		return nil, fmt.Errorf("%s matches no host or group", n)
+	}
+	return out, nil
+}
+
+// SelectStages returns the stages with the names, in project order.
+func (p *Project) SelectStages(names []string) ([]*Stage, error) {
+	var all []string
+	for _, st := range p.Stages {
+		if st.Name != "" {
+			all = append(all, st.Name)
+		}
+	}
+	for _, n := range names {
+		if slices.Contains(all, n) {
+			continue
+		}
+		switch s := value.Suggest(n, all); {
+		case s != "":
+			return nil, fmt.Errorf("%s matches no stage; did you mean %s?", n, s)
+		case len(all) == 0:
+			return nil, fmt.Errorf("%s matches no stage; no stage has a name", n)
+		default:
+			return nil, fmt.Errorf("%s matches no stage; the stages are %s", n, value.And(all))
+		}
+	}
+	var out []*Stage
+	for _, st := range p.Stages {
+		if slices.Contains(names, st.Name) {
+			out = append(out, st)
+		}
+	}
+	return out, nil
+}

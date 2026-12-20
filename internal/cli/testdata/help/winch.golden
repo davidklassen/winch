@@ -15,7 +15,7 @@ commands:
 flags:
   --hosts <names>            plan, apply
   --stages <names>           plan, apply
-  --set vars.<name>=<value>  plan, apply, exec, validate
+  --set vars.<name>=<value>  plan, apply, validate
   --user <name>              plan, apply, exec
   --yes                      apply
   --exit-code                plan

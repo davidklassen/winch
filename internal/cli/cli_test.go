@@ -8,9 +8,19 @@ import (
 	"testing"
 )
 
-func run(args ...string) (code int, stdout, stderr string) {
+// canary is the plaintext of every secret of the test projects. No output
+// of a test may show it.
+const canary = "CANARY-7f3a"
+
+func run(t *testing.T, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	code = Run(args, &out, &errOut, "v0.6.0")
+	code = Run(t.Context(), args, &out, &errOut, "v0.6.0")
+	for _, s := range []string{out.String(), errOut.String()} {
+		if strings.Contains(s, canary) {
+			t.Errorf("shows a secret: %s", s)
+		}
+	}
 	return code, out.String(), errOut.String()
 }
 
@@ -23,7 +33,7 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 	t.Helper()
 	for _, c := range cases {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
-			gotCode, stdout, stderr := run(c.args...)
+			gotCode, stdout, stderr := run(t, c.args...)
 			if gotCode != code {
 				t.Errorf("exit code %d, want %d", gotCode, code)
 			}
@@ -40,6 +50,7 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 // Commands: every command and form that the spec names. The commands
 // that this version does not do yet fail with exit code 1.
 func TestNotImplemented(t *testing.T) {
+	inProject(t, map[string]string{"winch.yaml": shop})
 	checkErrors(t, 1, []errCase{
 		{[]string{"plan"}, "winch plan: not implemented"},
 		{[]string{"plan", "--hosts", "web,db1", "--stages", "web", "--set", "vars.port=80", "--set", "vars.name=a=b", "--set", "vars.empty=", "--user", "root", "--exit-code"}, "winch plan: not implemented"},
@@ -50,14 +61,11 @@ func TestNotImplemented(t *testing.T) {
 		{[]string{"exec", "web", "--timeout", "10m", "--", "ls"}, "winch exec: not implemented"},
 		{[]string{"exec", "web", "--timeout", "1h30m", "--", "ls"}, "winch exec: not implemented"},
 		{[]string{"exec", "web", "--timeout", "1000h", "--", "ls"}, "winch exec: not implemented"},
-		{[]string{"exec", "--set", "vars.x=1", "web", "--", "uptime"}, "winch exec: not implemented"},
-		{[]string{"exec", "--timeout=90s", "--user=root", "--set=vars.x=1", "web", "--", "uptime"}, "winch exec: not implemented"},
-		{[]string{"validate", "--set", "vars.x=1", "--set", "vars.y=[1, 2]"}, "winch validate: not implemented"},
+		{[]string{"exec", "--timeout=90s", "--user=root", "web", "--", "uptime"}, "winch exec: not implemented"},
 		{[]string{"plan", "--hosts=web", "--stages=a,b", "--set=vars.x=1", "--user=root"}, "winch plan: not implemented"},
-		{[]string{"plan", "--hosts=--x"}, "winch plan: not implemented"},
+		{[]string{"plan", "--user=--x"}, "winch plan: not implemented"},
 		{[]string{"plan", "--set", "vars.x1_=1"}, "winch plan: not implemented"},
 		{[]string{"exec", "web", "--", "--", "ls"}, "winch exec: not implemented"},
-		{[]string{"validate"}, "winch validate: not implemented"},
 		{[]string{"fmt"}, "winch fmt: not implemented"},
 		{[]string{"secret", "init"}, "winch secret init: not implemented"},
 		{[]string{"secret", "encrypt"}, "winch secret encrypt: not implemented"},
@@ -101,7 +109,8 @@ func TestCommandLineErrors(t *testing.T) {
 		{[]string{"plan", "--timeout", "5"}, "winch plan: --timeout is only for exec"},
 		{[]string{"validate", "--hosts", "web"}, "winch validate: --hosts is only for plan and apply"},
 		{[]string{"validate", "--user", "root"}, "winch validate: --user is only for plan, apply, and exec"},
-		{[]string{"fmt", "--set", "vars.x=1"}, "winch fmt: --set is only for plan, apply, exec, and validate"},
+		{[]string{"fmt", "--set", "vars.x=1"}, "winch fmt: --set is only for plan, apply, and validate"},
+		{[]string{"exec", "web", "--set", "vars.x=1", "--", "ls"}, "winch exec: --set is only for plan, apply, and validate"},
 		{[]string{"exec", "--hosts", "web", "web", "--", "ls"}, "winch exec: --hosts is only for plan and apply"},
 		{[]string{"secret", "encrypt", "--yes"}, "winch secret encrypt: --yes is only for apply"},
 		{[]string{"version", "--user", "root"}, "winch version: --user is only for plan, apply, and exec"},
@@ -135,9 +144,9 @@ func TestFlagValues(t *testing.T) {
 		{[]string{"plan", "--set", "port=80"}, "winch plan: --set port=80 is not of the form vars.<name>=<value>"},
 		{[]string{"plan", "--set", "vars.port"}, "winch plan: --set vars.port is not of the form vars.<name>=<value>"},
 		{[]string{"plan", "--set", "vars.=80"}, "winch plan: --set vars.=80 is not of the form vars.<name>=<value>"},
-		{[]string{"plan", "--set", "vars.Port=80"}, "winch plan: --set vars.Port=80: Port has a character that is not a-z, 0-9, or _"},
-		{[]string{"plan", "--set", "vars.a.b=1"}, "winch plan: --set vars.a.b=1: a.b has a character that is not a-z, 0-9, or _"},
-		{[]string{"plan", "--set", "vars.1x=1"}, "winch plan: --set vars.1x=1: 1x starts with a digit"},
+		{[]string{"plan", "--set", "vars.Port=80"}, "winch plan: --set vars.Port=80: a variable name has only lowercase letters, digits, and _, and does not start with a digit"},
+		{[]string{"plan", "--set", "vars.a.b=1"}, "winch plan: --set vars.a.b=1: a variable name has only lowercase letters, digits, and _, and does not start with a digit"},
+		{[]string{"plan", "--set", "vars.1x=1"}, "winch plan: --set vars.1x=1: a variable name has only lowercase letters, digits, and _, and does not start with a digit"},
 		{[]string{"plan", "--hosts="}, "winch plan: --hosts needs a value"},
 		{[]string{"plan", "--hosts=web", "--hosts", "db"}, "winch plan: --hosts is given twice"},
 		{[]string{"plan", "--hosts=web,,db"}, "winch plan: --hosts web,,db has an empty name"},
@@ -198,7 +207,7 @@ func TestSecretForm(t *testing.T) {
 
 // Commands: winch version shows the version.
 func TestVersion(t *testing.T) {
-	code, stdout, stderr := run("version")
+	code, stdout, stderr := run(t, "version")
 	if code != 0 || stdout != "winch version v0.6.0\n" || stderr != "" {
 		t.Errorf("got %d %q %q", code, stdout, stderr)
 	}
@@ -238,7 +247,7 @@ func TestHelp(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			code, stdout, stderr := run(tt.args...)
+			code, stdout, stderr := run(t, tt.args...)
 			if code != 0 || stderr != "" {
 				t.Errorf("got %d, stderr %q", code, stderr)
 			}

@@ -5,6 +5,5 @@ run a command on hosts, with no plan
 everything after -- is the command
 
 flags:
-  --set vars.<name>=<value>  a value for this run, read as YAML; it is never secret
   --user <name>              the login user for all hosts, such as root on a new host
   --timeout <duration>       stop the command after this time, such as 90s or 1h30m (default 10m)

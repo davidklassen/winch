@@ -1,11 +1,17 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/davidklassen/winch/internal/project"
+	"github.com/davidklassen/winch/internal/value"
 )
 
 const (
@@ -22,8 +28,8 @@ type command struct {
 	more string
 }
 
-const pathHelp = `<path> names a value from the top of winch.yaml, such as vars.db_password
-a key with a dot goes in brackets, such as hosts["db1.shop.com"].vars.x`
+const pathHelp = `<path> is the path of a value in winch.yaml, such as vars.db_password;
+write a key that has a dot in brackets: hosts["db1.shop.com"].vars.x`
 
 const secretArgs = "init | encrypt | generate | decrypt | rekey"
 
@@ -34,26 +40,33 @@ var commands = []command{
 		more: "<hosts> is a list of group and host names, such as web,db1\neverything after -- is the command"},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key"},
 	{name: "fmt", text: "format the project files",
-		more: "it indents the files and orders the keys of each step, and keeps comments"},
+		more: "it rewrites the project files in place: it sets the indent and the order of\nthe keys of each step, and keeps comments"},
 	{name: "secret", args: secretArgs, text: "manage the secrets of the project"},
-	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show the reference of this version",
-		more: "without a topic, it lists the topics"},
+	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show the reference of this version"},
 	{name: "version", text: "show the version"},
 }
 
 var secretCommands = []command{
 	{name: "secret init", text: "make your age key if you have none, and add your public key to recipients"},
 	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value that you give",
-		more: "it reads the value from stdin; at a terminal, it asks for the value twice\nwithout a path, it prints the !secret line\n" + pathHelp},
-	{name: "secret generate", args: "[<path>]", text: "encrypt a random password and never show it",
-		more: "without a path, it prints the !secret line\n" + pathHelp},
+		more: "it reads the value from stdin; at a terminal, it asks for the value twice\nwith a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
+	{name: "secret generate", args: "[<path>]", text: "encrypt a random password without printing it",
+		more: "with a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
 	{name: "secret decrypt", args: "[<path>]", text: "print the plaintext of the secret at the path, or of a !secret line on stdin",
 		more: pathHelp},
-	{name: "secret rekey", text: "encrypt all secrets again for the current recipients"},
+	{name: "secret rekey", text: "encrypt all secrets again for the keys in recipients; run it after you change recipients"},
 }
 
 // Run runs winch with args, the command line without the program name.
-func Run(args []string, stdout, stderr io.Writer, version string) int {
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
+	texts := new([]string)
+	out, errOut := &filter{w: stdout, texts: texts}, &filter{w: stderr, texts: texts}
+	defer out.flush()
+	defer errOut.flush()
+	return runCommand(ctx, args, out, errOut, version)
+}
+
+func runCommand(ctx context.Context, args []string, stdout io.Writer, stderr *filter, version string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "winch: missing command; usage: winch <command> [flags] [arguments]")
 		return exitUsage
@@ -108,10 +121,87 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		fmt.Fprintf(stdout, "winch version %s\n", version)
 		return exitOK
 	case "doc":
-		return runDoc(o.topic, stdout, stderr)
+		return runDoc(o.topic, modules, stdout, stderr)
+	case "validate":
+		_, code := loadProject(ctx, cmd.name, o, stderr)
+		return code
+	case "plan", "apply", "exec":
+		if code := checkProject(ctx, cmd.name, o, stderr); code != exitOK {
+			return code
+		}
 	}
 	fmt.Fprintf(stderr, "winch %s: not implemented\n", cmd.name)
 	return exitFailed
+}
+
+// loadProject loads the project in the current folder.
+func loadProject(ctx context.Context, name string, o options, stderr io.Writer) (*project.Project, int) {
+	var sets []value.Entry
+	for _, s := range o.set {
+		v, err := value.Parse(s.value, value.Pos{File: "--set vars." + s.name})
+		if err != nil {
+			fmt.Fprintf(stderr, "winch %s: --set vars.%s=%s: %v\n", name, s.name, s.value, err)
+			return nil, exitUsage
+		}
+		sets = append(sets, value.Entry{Key: s.name, Value: v})
+	}
+	p, errs := project.Load(ctx, ".", sets, modules, name != "exec")
+	for _, err := range errs {
+		if _, ok := errors.AsType[*value.Error](err); ok {
+			fmt.Fprintln(stderr, err)
+		} else {
+			fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+		}
+	}
+	if len(errs) > 0 {
+		return nil, exitUsage
+	}
+	return p, exitOK
+}
+
+// checkProject loads the project and checks the names that select its
+// hosts and stages.
+func checkProject(ctx context.Context, name string, o options, stderr *filter) int {
+	p, code := loadProject(ctx, name, o, stderr)
+	if code != exitOK {
+		return code
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+		return exitFailed
+	}
+	path, shown := project.AgeKey(os.Getenv("WINCH_AGE_KEY"), home)
+	if err := p.ReadSecrets(ctx, path, shown, nil); err != nil {
+		if _, ok := errors.AsType[*value.Error](err); ok {
+			fmt.Fprintln(stderr, err)
+		} else {
+			fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+		}
+		return exitFailed
+	}
+	stderr.add(p.Plaintexts())
+	if len(p.Hosts) == 0 {
+		fmt.Fprintf(stderr, "winch %s: the project has no hosts\n", name)
+		return exitUsage
+	}
+	if o.hosts != nil {
+		if _, err := p.Select(o.hosts); err != nil {
+			flag := "--hosts"
+			if name == "exec" {
+				flag = "hosts"
+			}
+			fmt.Fprintf(stderr, "winch %s: %s %v\n", name, flag, err)
+			return exitUsage
+		}
+	}
+	if o.stages != nil {
+		if _, err := p.SelectStages(o.stages); err != nil {
+			fmt.Fprintf(stderr, "winch %s: --stages %v\n", name, err)
+			return exitUsage
+		}
+	}
+	return exitOK
 }
 
 func isHelp(arg string) bool {
@@ -133,7 +223,7 @@ func findCommand(cmds []command, args []string, prefix string) (command, []strin
 	if strings.HasPrefix(name, "-") {
 		return command{}, nil, flagBeforeCommand(args, prefix)
 	}
-	if s := suggest(name, names); s != "" {
+	if s := value.Suggest(name, names); s != "" {
 		return command{}, nil, fmt.Errorf("unknown command %s; did you mean %s?", name, s)
 	}
 	return command{}, nil, fmt.Errorf("unknown command %s; run %s --help to see the commands", name, prefix)
@@ -149,21 +239,21 @@ func flagBeforeCommand(args []string, prefix string) error {
 	case !ok:
 		return fmt.Errorf("unknown flag %s; usage: winch secret %s", name, secretArgs)
 	case prefix != "winch":
-		return fmt.Errorf("%s is only for %s", name, list(f.cmds))
+		return fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 	}
-	value := f.arg
+	v := f.arg
 	rest := args[1:]
 	if f.arg != "" && len(rest) > 0 && !slices.ContainsFunc(commands, func(c command) bool { return c.name == rest[0] }) {
-		value, rest = rest[0], rest[1:]
+		v, rest = rest[0], rest[1:]
 	}
 	if len(rest) == 0 || !slices.ContainsFunc(commands, func(c command) bool { return c.name == rest[0] }) {
 		return fmt.Errorf("%s goes after the command", name)
 	}
 	if !slices.Contains(f.cmds, rest[0]) {
-		return fmt.Errorf("%s is only for %s", name, list(f.cmds))
+		return fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 	}
 	return fmt.Errorf("%s goes after the command, such as %s", name,
-		strings.TrimSpace("winch "+rest[0]+" "+name+" "+value))
+		strings.TrimSpace("winch "+rest[0]+" "+name+" "+v))
 }
 
 // options is a command line after its check.
@@ -204,7 +294,7 @@ func parse(cmd command, args []string, hasDash bool, cmdline []string) (options,
 		case strings.Join(cmdline, "") == "":
 			return o, fmt.Errorf("missing <command> after --; %s", usage)
 		}
-		o.hosts, err = names(pos[0])
+		o.hosts, err = project.Names(pos[0])
 		if err != nil {
 			return o, fmt.Errorf("hosts %w", err)
 		}
