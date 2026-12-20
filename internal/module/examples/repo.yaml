@@ -1,6 +1,0 @@
-- repo:
-    name: nginx
-    url: https://nginx.org/packages/debian
-    suite: trixie
-    components: [nginx]
-    key: files/key.asc

@@ -1,9 +1,0 @@
-vars:
-  nftables_tcp_ports: [22]
-
-steps:
-  - pkg:
-      name: nftables
-  - firewall:
-      allow:
-        - tcp: !expr vars.nftables_tcp_ports

@@ -1,3 +1,0 @@
-recipes/db/recipe.yaml:5:11: item is defined only in a step with loop
- | item
- | ^

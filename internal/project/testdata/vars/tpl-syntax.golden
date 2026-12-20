@@ -1,3 +1,0 @@
-recipes/web/recipe.yaml:14:16: unclosed action
- | {{ vars.web_title 
- | ^

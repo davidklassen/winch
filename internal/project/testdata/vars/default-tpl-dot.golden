@@ -1,3 +1,0 @@
-recipes/web/recipe.yaml:2:13: unexpected token Operator(".")
- | {{ . }}
- | ...^

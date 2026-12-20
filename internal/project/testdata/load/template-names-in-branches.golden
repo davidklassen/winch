@@ -1,3 +1,0 @@
-recipes/nginx/templates/bad.tmpl:1:7: unknown name "fact"; did you mean "facts"?
- | {{ if fact.os }}a{{ end }}{{ for x in host.nmae }}b{{ end }}
- | ......^

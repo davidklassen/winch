@@ -1,1 +1,0 @@
-pipelines/site.yaml:5:9: expected a step as a map, got the string "file"

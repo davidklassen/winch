@@ -1,3 +1,0 @@
-recipes/web/templates/site.tmpl:1:9: unknown host field "nmae"; did you mean "name"?
- | {{ host.nmae }} {{ facts.os.idd }}
- | ........^

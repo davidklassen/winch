@@ -1,3 +1,0 @@
-recipes/web/recipe.yaml:18:16: unknown fact "codenam"; did you mean "codename"?
- | string(vars.web_port) + " " + facts.os.codenam + " " + vars.tools_name + "\n"
- | .......................................^

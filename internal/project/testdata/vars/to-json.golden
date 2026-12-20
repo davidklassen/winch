@@ -1,3 +1,0 @@
-recipes/web/recipe.yaml:15:11: unknown name "toJSON"; use json
- | toJSON(vars.mail_server) != ""
- | ^

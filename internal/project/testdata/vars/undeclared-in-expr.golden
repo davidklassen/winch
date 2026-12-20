@@ -1,3 +1,0 @@
-recipes/web/recipe.yaml:18:16: vars.web_prot has no value: set it in the inventory, or give it a default; did you mean "web_port"?
- | string(vars.web_prot) + " " + facts.os.codename + " " + vars.tools_name + "\n"
- | ............^

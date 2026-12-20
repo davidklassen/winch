@@ -1,6 +1,0 @@
-recipes/web/recipe.yaml:15:11: when runs before loop; it cannot use item
- | vars[item] != ""
- | .....^
-recipes/web/recipe.yaml:15:11: a read of vars names the variable, such as vars.nginx_port
- | vars[item] != ""
- | ^

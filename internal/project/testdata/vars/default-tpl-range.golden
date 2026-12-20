@@ -1,3 +1,0 @@
-recipes/web/recipe.yaml:2:13: unexpected token Identifier("vars")
- | {{ range vars.web_sites }}x{{ end }}
- | .........^

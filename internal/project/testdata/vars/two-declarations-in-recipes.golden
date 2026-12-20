@@ -1,1 +1,0 @@
-recipes/a_b/recipe.yaml:2:3: vars.a_b_x has two defaults; the first is at recipes/a/recipe.yaml:2:3

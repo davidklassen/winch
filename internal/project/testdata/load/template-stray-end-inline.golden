@@ -1,3 +1,0 @@
-pipelines/site.yaml:7:20: unexpected {{end}}
- | a {{ end }}
- | ..^

@@ -1,5 +1,0 @@
-- line:
-    path: /etc/default/grub
-    match: ^GRUB_TIMEOUT=
-    line: GRUB_TIMEOUT=2
-  then: update-grub
