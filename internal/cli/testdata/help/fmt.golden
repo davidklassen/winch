@@ -1,0 +1,4 @@
+usage: winch fmt
+
+format the project files
+it indents the files and orders the keys of each step, and keeps comments

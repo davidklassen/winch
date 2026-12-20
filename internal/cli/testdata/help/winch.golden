@@ -1,0 +1,26 @@
+usage: winch <command> [flags] [arguments]
+
+winch configures Linux servers over SSH
+
+commands:
+  plan       show what apply will change
+  apply      show the plan, ask to approve it, and change the hosts
+  exec       run a command on hosts, with no plan
+  validate   check the project, without SSH or the age key
+  fmt        format the project files
+  secret     manage the secrets of the project
+  doc        show the reference of this version
+  version    show the version
+
+flags:
+  --hosts <names>            plan, apply
+  --stages <names>           plan, apply
+  --set vars.<name>=<value>  plan, apply, exec, validate
+  --user <name>              plan, apply, exec
+  --yes                      apply
+  --exit-code                plan
+  --timeout <duration>       exec
+  -h, --help                 all
+
+run winch <command> --help to see the flags of a command
+run winch doc to see the reference
