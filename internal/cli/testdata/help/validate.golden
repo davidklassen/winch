@@ -1,0 +1,6 @@
+usage: winch validate [flags]
+
+check the project, without SSH or the age key
+
+flags:
+  --set vars.<name>=<value>  a value for this run, read as YAML; it is never secret

@@ -1,0 +1,232 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+)
+
+const (
+	exitOK = iota
+	exitFailed
+	exitChange
+	exitUsage
+)
+
+type command struct {
+	name string
+	args string
+	text string
+	more string
+}
+
+const pathHelp = `<path> names a value from the top of winch.yaml, such as vars.db_password
+a key with a dot goes in brackets, such as hosts["db1.shop.com"].vars.x`
+
+const secretArgs = "init | encrypt | generate | decrypt | rekey"
+
+var commands = []command{
+	{name: "plan", args: "[flags]", text: "show what apply will change"},
+	{name: "apply", args: "[flags]", text: "show the plan, ask to approve it, and change the hosts"},
+	{name: "exec", args: "[flags] <hosts> -- <command>", text: "run a command on hosts, with no plan",
+		more: "<hosts> is a list of group and host names, such as web,db1\neverything after -- is the command"},
+	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key"},
+	{name: "fmt", text: "format the project files",
+		more: "it indents the files and orders the keys of each step, and keeps comments"},
+	{name: "secret", args: secretArgs, text: "manage the secrets of the project"},
+	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show the reference of this version",
+		more: "without a topic, it lists the topics"},
+	{name: "version", text: "show the version"},
+}
+
+var secretCommands = []command{
+	{name: "secret init", text: "make your age key if you have none, and add your public key to recipients"},
+	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value that you give",
+		more: "it reads the value from stdin; at a terminal, it asks for the value twice\nwithout a path, it prints the !secret line\n" + pathHelp},
+	{name: "secret generate", args: "[<path>]", text: "encrypt a random password and never show it",
+		more: "without a path, it prints the !secret line\n" + pathHelp},
+	{name: "secret decrypt", args: "[<path>]", text: "print the plaintext of the secret at the path, or of a !secret line on stdin",
+		more: pathHelp},
+	{name: "secret rekey", text: "encrypt all secrets again for the current recipients"},
+}
+
+// Run runs winch with args, the command line without the program name.
+func Run(args []string, stdout, stderr io.Writer, version string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "winch: missing command; usage: winch <command> [flags] [arguments]")
+		return exitUsage
+	}
+	if isHelp(args[0]) {
+		fmt.Fprint(stdout, mainHelp())
+		return exitOK
+	}
+	cmd, args, err := findCommand(commands, args, "winch")
+	if err != nil {
+		fmt.Fprintf(stderr, "winch: %v\n", err)
+		return exitUsage
+	}
+	if cmd.name == "secret" {
+		if len(args) == 0 {
+			fmt.Fprintf(stderr, "winch secret: missing command; usage: winch secret %s\n", cmd.args)
+			return exitUsage
+		}
+		if isHelp(args[0]) {
+			fmt.Fprint(stdout, secretHelp(cmd))
+			return exitOK
+		}
+		cmd, args, err = findCommand(secretCommands, args, "winch secret")
+		if err != nil {
+			fmt.Fprintf(stderr, "winch secret: %v\n", err)
+			return exitUsage
+		}
+	}
+
+	// Only exec takes --: what follows it is the command, not flags.
+	dash := -1
+	if cmd.name == "exec" {
+		dash = slices.Index(args, "--")
+	}
+	var cmdline []string
+	if dash >= 0 {
+		args, cmdline = args[:dash], args[dash+1:]
+	}
+	if slices.ContainsFunc(args, isHelp) {
+		fmt.Fprint(stdout, commandHelp(cmd))
+		return exitOK
+	}
+
+	o, err := parse(cmd, args, dash >= 0, cmdline)
+	if err != nil {
+		fmt.Fprintf(stderr, "winch %s: %v\n", cmd.name, err)
+		return exitUsage
+	}
+
+	switch cmd.name {
+	case "version":
+		fmt.Fprintf(stdout, "winch version %s\n", version)
+		return exitOK
+	case "doc":
+		return runDoc(o.topic, stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "winch %s: not implemented\n", cmd.name)
+	return exitFailed
+}
+
+func isHelp(arg string) bool {
+	return arg == "-h" || arg == "--help"
+}
+
+// findCommand finds the command that args start with. prefix is the command
+// line before it, for the fix in a message.
+func findCommand(cmds []command, args []string, prefix string) (command, []string, error) {
+	name := args[0]
+	var names []string
+	for _, c := range cmds {
+		short := strings.TrimPrefix(c.name, "secret ")
+		if short == name {
+			return c, args[1:], nil
+		}
+		names = append(names, short)
+	}
+	if strings.HasPrefix(name, "-") {
+		return command{}, nil, flagBeforeCommand(args, prefix)
+	}
+	if s := suggest(name, names); s != "" {
+		return command{}, nil, fmt.Errorf("unknown command %s; did you mean %s?", name, s)
+	}
+	return command{}, nil, fmt.Errorf("unknown command %s; run %s --help to see the commands", name, prefix)
+}
+
+// flagBeforeCommand is the error for a flag where a command must be.
+func flagBeforeCommand(args []string, prefix string) error {
+	name := args[0]
+	f, ok := findFlag(name)
+	switch {
+	case !ok && prefix == "winch":
+		return fmt.Errorf("unknown flag %s; run winch --help to see the flags", name)
+	case !ok:
+		return fmt.Errorf("unknown flag %s; usage: winch secret %s", name, secretArgs)
+	case prefix != "winch":
+		return fmt.Errorf("%s is only for %s", name, list(f.cmds))
+	}
+	value := f.arg
+	rest := args[1:]
+	if f.arg != "" && len(rest) > 0 && !slices.ContainsFunc(commands, func(c command) bool { return c.name == rest[0] }) {
+		value, rest = rest[0], rest[1:]
+	}
+	if len(rest) == 0 || !slices.ContainsFunc(commands, func(c command) bool { return c.name == rest[0] }) {
+		return fmt.Errorf("%s goes after the command", name)
+	}
+	if !slices.Contains(f.cmds, rest[0]) {
+		return fmt.Errorf("%s is only for %s", name, list(f.cmds))
+	}
+	return fmt.Errorf("%s goes after the command, such as %s", name,
+		strings.TrimSpace("winch "+rest[0]+" "+name+" "+value))
+}
+
+// options is a command line after its check.
+type options struct {
+	hosts    []string
+	stages   []string
+	set      []setting
+	user     string
+	yes      bool
+	exitCode bool
+	timeout  time.Duration
+	path     []string
+	topic    string
+	command  []string
+}
+
+func (c command) usage() string {
+	return strings.TrimSpace("usage: winch " + c.name + " " + c.args)
+}
+
+// parse checks the flags and arguments of cmd. hasDash tells whether exec
+// had a --, and cmdline is what followed it.
+func parse(cmd command, args []string, hasDash bool, cmdline []string) (options, error) {
+	usage := cmd.usage()
+	o, pos, err := parseFlags(cmd, args)
+	if err != nil {
+		return o, err
+	}
+
+	if cmd.name == "exec" {
+		switch {
+		case len(pos) == 0 || pos[0] == "":
+			return o, fmt.Errorf("missing <hosts>; %s", usage)
+		case !hasDash:
+			return o, fmt.Errorf("missing --; put the command after it, such as winch exec %s -- uptime", pos[0])
+		case len(pos) > 1:
+			return o, fmt.Errorf("unexpected argument %s; %s", pos[1], usage)
+		case strings.Join(cmdline, "") == "":
+			return o, fmt.Errorf("missing <command> after --; %s", usage)
+		}
+		o.hosts, err = names(pos[0])
+		if err != nil {
+			return o, fmt.Errorf("hosts %w", err)
+		}
+		o.command = cmdline
+		return o, nil
+	}
+
+	limit := 0
+	switch cmd.name {
+	case "secret encrypt", "secret generate", "secret decrypt", "doc":
+		limit = 1
+	}
+	if len(pos) > limit {
+		return o, fmt.Errorf("unexpected argument %s; %s", pos[limit], usage)
+	}
+	if len(pos) == 0 {
+		return o, nil
+	}
+	if cmd.name == "doc" {
+		o.topic = pos[0]
+		return o, nil
+	}
+	o.path, err = parsePath(pos[0])
+	return o, err
+}

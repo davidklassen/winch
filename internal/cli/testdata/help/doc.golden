@@ -1,0 +1,4 @@
+usage: winch doc [<topic> | <module>[.<key>]]
+
+show the reference of this version
+without a topic, it lists the topics
