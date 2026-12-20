@@ -1,11 +1,17 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/davidklassen/winch/internal/project"
+	"github.com/davidklassen/winch/internal/value"
 )
 
 const (
@@ -53,7 +59,15 @@ var secretCommands = []command{
 }
 
 // Run runs winch with args, the command line without the program name.
-func Run(args []string, stdout, stderr io.Writer, version string) int {
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
+	texts := new([]string)
+	out, errOut := &filter{w: stdout, texts: texts}, &filter{w: stderr, texts: texts}
+	defer out.flush()
+	defer errOut.flush()
+	return runCommand(ctx, args, out, errOut, version)
+}
+
+func runCommand(ctx context.Context, args []string, stdout io.Writer, stderr *filter, version string) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "winch: missing command; usage: winch <command> [flags] [arguments]")
 		return exitUsage
@@ -108,10 +122,87 @@ func Run(args []string, stdout, stderr io.Writer, version string) int {
 		fmt.Fprintf(stdout, "winch version %s\n", version)
 		return exitOK
 	case "doc":
-		return runDoc(o.topic, stdout, stderr)
+		return runDoc(o.topic, modules, stdout, stderr)
+	case "validate":
+		_, code := loadProject(ctx, cmd.name, o, stderr)
+		return code
+	case "plan", "apply", "exec":
+		if code := checkProject(ctx, cmd.name, o, stderr); code != exitOK {
+			return code
+		}
 	}
 	fmt.Fprintf(stderr, "winch %s: not implemented\n", cmd.name)
 	return exitFailed
+}
+
+// loadProject loads the project in the current folder.
+func loadProject(ctx context.Context, name string, o options, stderr io.Writer) (*project.Project, int) {
+	var sets []value.Entry
+	for _, s := range o.set {
+		v, err := value.Parse(s.value, value.Pos{File: "--set vars." + s.name})
+		if err != nil {
+			fmt.Fprintf(stderr, "winch %s: --set vars.%s=%s: %v\n", name, s.name, s.value, err)
+			return nil, exitUsage
+		}
+		sets = append(sets, value.Entry{Key: s.name, Value: v})
+	}
+	p, errs := project.Load(ctx, ".", sets, modules, name != "exec")
+	for _, err := range errs {
+		if _, ok := errors.AsType[*value.Error](err); ok {
+			fmt.Fprintln(stderr, err)
+		} else {
+			fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+		}
+	}
+	if len(errs) > 0 {
+		return nil, exitUsage
+	}
+	return p, exitOK
+}
+
+// checkProject loads the project and checks the names that select its
+// hosts and stages.
+func checkProject(ctx context.Context, name string, o options, stderr *filter) int {
+	p, code := loadProject(ctx, name, o, stderr)
+	if code != exitOK {
+		return code
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+		return exitFailed
+	}
+	path, shown := project.AgeKey(os.Getenv("WINCH_AGE_KEY"), home)
+	if err := p.ReadSecrets(ctx, path, shown, nil); err != nil {
+		if _, ok := errors.AsType[*value.Error](err); ok {
+			fmt.Fprintln(stderr, err)
+		} else {
+			fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+		}
+		return exitFailed
+	}
+	stderr.add(p.Plaintexts())
+	if len(p.Hosts) == 0 {
+		fmt.Fprintf(stderr, "winch %s: the project has no hosts\n", name)
+		return exitUsage
+	}
+	if o.hosts != nil {
+		if _, err := p.Select(o.hosts); err != nil {
+			flag := "--hosts"
+			if name == "exec" {
+				flag = "hosts"
+			}
+			fmt.Fprintf(stderr, "winch %s: %s %v\n", name, flag, err)
+			return exitUsage
+		}
+	}
+	if o.stages != nil {
+		if _, err := p.SelectStages(o.stages); err != nil {
+			fmt.Fprintf(stderr, "winch %s: --stages %v\n", name, err)
+			return exitUsage
+		}
+	}
+	return exitOK
 }
 
 func isHelp(arg string) bool {
@@ -133,7 +224,7 @@ func findCommand(cmds []command, args []string, prefix string) (command, []strin
 	if strings.HasPrefix(name, "-") {
 		return command{}, nil, flagBeforeCommand(args, prefix)
 	}
-	if s := suggest(name, names); s != "" {
+	if s := value.Suggest(name, names); s != "" {
 		return command{}, nil, fmt.Errorf("unknown command %s; did you mean %s?", name, s)
 	}
 	return command{}, nil, fmt.Errorf("unknown command %s; run %s --help to see the commands", name, prefix)
@@ -149,21 +240,21 @@ func flagBeforeCommand(args []string, prefix string) error {
 	case !ok:
 		return fmt.Errorf("unknown flag %s; usage: winch secret %s", name, secretArgs)
 	case prefix != "winch":
-		return fmt.Errorf("%s is only for %s", name, list(f.cmds))
+		return fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 	}
-	value := f.arg
+	v := f.arg
 	rest := args[1:]
 	if f.arg != "" && len(rest) > 0 && !slices.ContainsFunc(commands, func(c command) bool { return c.name == rest[0] }) {
-		value, rest = rest[0], rest[1:]
+		v, rest = rest[0], rest[1:]
 	}
 	if len(rest) == 0 || !slices.ContainsFunc(commands, func(c command) bool { return c.name == rest[0] }) {
 		return fmt.Errorf("%s goes after the command", name)
 	}
 	if !slices.Contains(f.cmds, rest[0]) {
-		return fmt.Errorf("%s is only for %s", name, list(f.cmds))
+		return fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 	}
 	return fmt.Errorf("%s goes after the command, such as %s", name,
-		strings.TrimSpace("winch "+rest[0]+" "+name+" "+value))
+		strings.TrimSpace("winch "+rest[0]+" "+name+" "+v))
 }
 
 // options is a command line after its check.
@@ -204,7 +295,7 @@ func parse(cmd command, args []string, hasDash bool, cmdline []string) (options,
 		case strings.Join(cmdline, "") == "":
 			return o, fmt.Errorf("missing <command> after --; %s", usage)
 		}
-		o.hosts, err = names(pos[0])
+		o.hosts, err = project.Names(pos[0])
 		if err != nil {
 			return o, fmt.Errorf("hosts %w", err)
 		}

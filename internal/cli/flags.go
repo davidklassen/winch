@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/davidklassen/winch/internal/project"
+	"github.com/davidklassen/winch/internal/value"
 )
 
 type flag struct {
@@ -21,7 +24,7 @@ var flags = []flag{
 	{name: "--stages", arg: "<names>", text: "only these stages, by name",
 		cmds: []string{"plan", "apply"}},
 	{name: "--set", arg: "vars.<name>=<value>", text: "a value for this run, read as YAML; it is never secret",
-		cmds: []string{"plan", "apply", "exec", "validate"}, repeat: true},
+		cmds: []string{"plan", "apply", "validate"}, repeat: true},
 	{name: "--user", arg: "<name>", text: "the login user for all hosts, such as root on a new host",
 		cmds: []string{"plan", "apply", "exec"}},
 	{name: "--yes", text: "apply without the question",
@@ -56,7 +59,7 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 			pos = append(pos, a)
 			continue
 		}
-		name, value, hasValue := strings.Cut(a, "=")
+		name, v, hasValue := strings.Cut(a, "=")
 		f, ok := findFlag(name)
 		if !ok {
 			var names []string
@@ -65,7 +68,7 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 					names = append(names, f.name)
 				}
 			}
-			if s := suggest(name, names); s != "" {
+			if s := value.Suggest(name, names); s != "" {
 				return o, nil, fmt.Errorf("unknown flag %s; did you mean %s?", name, s)
 			}
 			if len(names) == 0 {
@@ -74,7 +77,7 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 			return o, nil, fmt.Errorf("unknown flag %s; run winch %s --help to see the flags", name, cmd.name)
 		}
 		if !slices.Contains(f.cmds, cmd.name) {
-			return o, nil, fmt.Errorf("%s is only for %s", name, list(f.cmds))
+			return o, nil, fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 		}
 		if slices.Contains(seen, name) && !f.repeat {
 			return o, nil, fmt.Errorf("%s is given twice", name)
@@ -89,18 +92,17 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 				return o, nil, fmt.Errorf("%s needs a value", name)
 			}
 			i++
-			value = args[i]
+			v = args[i]
 		}
-		if f.arg != "" && value == "" {
+		if f.arg != "" && v == "" {
 			return o, nil, fmt.Errorf("%s needs a value", name)
 		}
-		v := value
 		var err error
 		switch name {
 		case "--hosts":
-			o.hosts, err = names(v)
+			o.hosts, err = project.Names(v)
 		case "--stages":
-			o.stages, err = names(v)
+			o.stages, err = project.Names(v)
 		case "--set":
 			var s setting
 			s, err = parseSetting(v)
@@ -121,36 +123,15 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 	return o, pos, nil
 }
 
-// list writes names as a list: "a", "a and b", "a, b, and c".
-func list(names []string) string {
-	if len(names) < 3 {
-		return strings.Join(names, " and ")
-	}
-	return strings.Join(names[:len(names)-1], ", ") + ", and " + names[len(names)-1]
-}
-
 // names splits a list of names such as web,db1.
-func names(v string) ([]string, error) {
-	ns := strings.Split(v, ",")
-	if slices.Contains(ns, "") {
-		return nil, fmt.Errorf("%s has an empty name", v)
-	}
-	return ns, nil
-}
-
 func parseSetting(v string) (setting, error) {
 	name, value, ok := strings.Cut(v, "=")
 	name, isVar := strings.CutPrefix(name, "vars.")
 	if !ok || !isVar || name == "" {
 		return setting{}, fmt.Errorf("%s is not of the form vars.<name>=<value>", v)
 	}
-	if name[0] >= '0' && name[0] <= '9' {
-		return setting{}, fmt.Errorf("%s: %s starts with a digit", v, name)
-	}
-	for _, r := range name {
-		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
-			return setting{}, fmt.Errorf("%s: %s has a character that is not a-z, 0-9, or _", v, name)
-		}
+	if err := project.CheckName(name); err != nil {
+		return setting{}, fmt.Errorf("%s: %w", v, err)
 	}
 	return setting{name: name, value: value}, nil
 }

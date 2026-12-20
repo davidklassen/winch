@@ -3,7 +3,11 @@ package cli
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+
+	"github.com/davidklassen/winch/internal/module"
+	"github.com/davidklassen/winch/internal/value"
 )
 
 var topics = []struct {
@@ -14,6 +18,19 @@ var topics = []struct {
 	{"commands", "the commands of winch", docCommands},
 	{"flags", "the flags of the commands", docFlags},
 	{"exit-codes", "the exit codes of winch", docExitCodes},
+	{"project", "winch.yaml, !include, and stages", text(docProject)},
+	{"hosts", "hosts, groups, and the names that select hosts", text(docHosts)},
+	{"recipes", "recipes and their uses", text(docRecipes)},
+	{"steps", "the fields of a step, when, and loop", text(docSteps)},
+	{"values", "vars: where a value is set, and which one wins", text(docValues)},
+	{"expressions", "!expr, !tpl, and template files", text(docExpressions)},
+	{"facts", "the facts of a host", text(docFacts)},
+	{"handlers", "handlers and on_change", text(docHandlers)},
+	{"secrets", "!secret, recipients, and the age key", text(docSecrets)},
+}
+
+func text(s string) func() string {
+	return func() string { return s }
 }
 
 func docCommands() string {
@@ -87,11 +104,17 @@ func docExitCodes() string {
 	return b.String()
 }
 
-func runDoc(topic string, stdout, stderr io.Writer) int {
+func runDoc(topic string, mods []*module.Module, stdout, stderr io.Writer) int {
 	if topic == "" {
 		fmt.Fprint(stdout, "topics:\n")
 		for _, t := range topics {
 			fmt.Fprintf(stdout, "  %-12s %s\n", t.name, t.text)
+		}
+		if len(mods) > 0 {
+			fmt.Fprint(stdout, "\nmodules:\n")
+			for _, m := range mods {
+				fmt.Fprintf(stdout, "  %s\n", m.Name)
+			}
 		}
 		return exitOK
 	}
@@ -103,10 +126,59 @@ func runDoc(topic string, stdout, stderr io.Writer) int {
 		}
 		names = append(names, t.name)
 	}
-	if s := suggest(topic, names); s != "" {
+	name, key, hasKey := strings.Cut(topic, ".")
+	for _, m := range mods {
+		if m.Name != name {
+			continue
+		}
+		if !hasKey {
+			fmt.Fprint(stdout, docModule(m))
+			return exitOK
+		}
+		f := m.Field(key)
+		if f == nil {
+			var keys []string
+			for _, f := range m.Fields {
+				keys = append(keys, f.Name)
+			}
+			if s := value.Suggest(key, keys); s != "" {
+				fmt.Fprintf(stderr, "winch doc: %s has no key %s; did you mean %s?\n", name, key, s)
+			} else {
+				fmt.Fprintf(stderr, "winch doc: %s has no key %s; run winch doc %s to see the keys\n", name, key, name)
+			}
+			return exitUsage
+		}
+		fmt.Fprintf(stdout, "%s.%s: %s\n\n%s\n", name, key, fieldType(f), f.Doc)
+		return exitOK
+	}
+	if slices.Contains(module.Names, name) {
+		fmt.Fprintf(stderr, "winch doc: %s: not implemented\n", name)
+		return exitFailed
+	}
+	if s := value.Suggest(topic, append(names, module.Names...)); s != "" {
 		fmt.Fprintf(stderr, "winch doc: unknown topic %s; did you mean %s?\n", topic, s)
 	} else {
 		fmt.Fprintf(stderr, "winch doc: unknown topic %s; run winch doc to see the topics\n", topic)
 	}
 	return exitUsage
+}
+
+func fieldType(f *module.Field) string {
+	if f.Required {
+		return f.Type.String() + ", required"
+	}
+	return f.Type.String()
+}
+
+func docModule(m *module.Module) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n\n%s\nfields:\n", m.Name, m.Doc)
+	width := 0
+	for _, f := range m.Fields {
+		width = max(width, len(f.Name))
+	}
+	for _, f := range m.Fields {
+		fmt.Fprintf(&b, "  %-*s  %s\n  %*s  %s\n", width, f.Name, fieldType(&f), width, "", f.Doc)
+	}
+	return b.String()
 }
