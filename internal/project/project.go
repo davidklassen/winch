@@ -31,6 +31,7 @@ type Project struct {
 	Stages     []*Stage
 	Handlers   []*Handler
 	Secrets    []*value.Value
+	PeerFacts  bool // an expression reads the facts of hosts
 
 	sets    []value.Entry // from --set
 	exprs   map[*value.Value]*eval.Expr
@@ -524,6 +525,7 @@ func (l *loader) use(uses *eval.Uses, rs []read, step *Step) {
 		}
 	}
 	l.allVars = l.allVars || uses.AllHostVars
+	l.p.PeerFacts = l.p.PeerFacts || uses.PeerFacts
 	if step != nil {
 		step.reads = append(step.reads, rs...)
 	}

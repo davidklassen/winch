@@ -134,6 +134,11 @@ func (l *Lab) OS() string {
 	return l.cfg.OS
 }
 
+// SSHConfig returns the path of the SSH config that knows every VM.
+func (l *Lab) SSHConfig() string {
+	return filepath.Join(l.dir, "ssh_config")
+}
+
 // writeHost writes the SSH config file of a host through a rename, so a
 // parallel ssh never reads half of it.
 func (l *Lab) writeHost(name, conf string) error {

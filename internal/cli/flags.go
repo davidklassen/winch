@@ -50,7 +50,7 @@ type setting struct {
 
 // parseFlags checks the flags in args and returns the other arguments.
 func parseFlags(cmd command, args []string) (options, []string, error) {
-	var o options
+	o := options{timeout: 10 * time.Minute}
 	var pos []string
 	var seen []string
 	for i := 0; i < len(args); i++ {

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/davidklassen/winch/internal/remote"
 )
 
 // canary is the plaintext of every secret of the test projects. No output
@@ -15,7 +17,8 @@ const canary = "CANARY-7f3a"
 func run(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code = Run(t.Context(), args, &out, &errOut, "v0.6.0")
+	noHelpers := func() (map[string]remote.Helper, error) { return nil, nil }
+	code = Run(t.Context(), args, strings.NewReader(""), &out, &errOut, "v0.6.0", noHelpers)
 	for _, s := range []string{out.String(), errOut.String()} {
 		if strings.Contains(s, canary) {
 			t.Errorf("shows a secret: %s", s)
@@ -52,20 +55,6 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 func TestNotImplemented(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": shop})
 	checkErrors(t, 1, []errCase{
-		{[]string{"plan"}, "winch plan: not implemented"},
-		{[]string{"plan", "--hosts", "web,db1", "--stages", "web", "--set", "vars.port=80", "--set", "vars.name=a=b", "--set", "vars.empty=", "--user", "root", "--exit-code"}, "winch plan: not implemented"},
-		{[]string{"apply"}, "winch apply: not implemented"},
-		{[]string{"apply", "--yes", "--hosts", "web", "--stages", "db,web", "--set", "vars.php_version=\"8.0\"", "--user", "root"}, "winch apply: not implemented"},
-		{[]string{"exec", "web", "--", "uptime"}, "winch exec: not implemented"},
-		{[]string{"exec", "--timeout", "30s", "--user", "root", "web,db1", "--", "ls", "-l", "--yes", "--help", "-h"}, "winch exec: not implemented"},
-		{[]string{"exec", "web", "--timeout", "10m", "--", "ls"}, "winch exec: not implemented"},
-		{[]string{"exec", "web", "--timeout", "1h30m", "--", "ls"}, "winch exec: not implemented"},
-		{[]string{"exec", "web", "--timeout", "1000h", "--", "ls"}, "winch exec: not implemented"},
-		{[]string{"exec", "--timeout=90s", "--user=root", "web", "--", "uptime"}, "winch exec: not implemented"},
-		{[]string{"plan", "--hosts=web", "--stages=a,b", "--set=vars.x=1", "--user=root"}, "winch plan: not implemented"},
-		{[]string{"plan", "--user=--x"}, "winch plan: not implemented"},
-		{[]string{"plan", "--set", "vars.x1_=1"}, "winch plan: not implemented"},
-		{[]string{"exec", "web", "--", "--", "ls"}, "winch exec: not implemented"},
 		{[]string{"fmt"}, "winch fmt: not implemented"},
 		{[]string{"secret", "init"}, "winch secret init: not implemented"},
 		{[]string{"secret", "encrypt"}, "winch secret encrypt: not implemented"},
@@ -75,6 +64,29 @@ func TestNotImplemented(t *testing.T) {
 		{[]string{"secret", "decrypt", `["a.b"]["c"].d`}, "winch secret decrypt: not implemented"},
 		{[]string{"secret", "decrypt"}, "winch secret decrypt: not implemented"},
 		{[]string{"secret", "rekey"}, "winch secret rekey: not implemented"},
+	})
+}
+
+// Connection: a winch built with go install has no helpers. plan, apply,
+// and exec fail and point to the install script.
+func TestNoHelpers(t *testing.T) {
+	const noHelper = "a winch built with go install cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh"
+	inProject(t, map[string]string{"winch.yaml": shop})
+	checkErrors(t, 1, []errCase{
+		{[]string{"plan"}, "winch plan: " + noHelper},
+		{[]string{"plan", "--hosts", "web,db1", "--stages", "web", "--set", "vars.port=80", "--set", "vars.name=a=b", "--set", "vars.empty=", "--user", "root", "--exit-code"}, "winch plan: " + noHelper},
+		{[]string{"apply"}, "winch apply: " + noHelper},
+		{[]string{"apply", "--yes", "--hosts", "web", "--stages", "db,web", "--set", "vars.php_version=\"8.0\"", "--user", "root"}, "winch apply: " + noHelper},
+		{[]string{"exec", "web", "--", "uptime"}, "winch exec: " + noHelper},
+		{[]string{"exec", "--timeout", "30s", "--user", "root", "web,db1", "--", "ls", "-l", "--yes", "--help", "-h"}, "winch exec: " + noHelper},
+		{[]string{"exec", "web", "--timeout", "10m", "--", "ls"}, "winch exec: " + noHelper},
+		{[]string{"exec", "web", "--timeout", "1h30m", "--", "ls"}, "winch exec: " + noHelper},
+		{[]string{"exec", "web", "--timeout", "1000h", "--", "ls"}, "winch exec: " + noHelper},
+		{[]string{"exec", "--timeout=90s", "--user=root", "web", "--", "uptime"}, "winch exec: " + noHelper},
+		{[]string{"plan", "--hosts=web", "--stages=a,b", "--set=vars.x=1", "--user=root"}, "winch plan: " + noHelper},
+		{[]string{"plan", "--user=--x"}, "winch plan: " + noHelper},
+		{[]string{"plan", "--set", "vars.x1_=1"}, "winch plan: " + noHelper},
+		{[]string{"exec", "web", "--", "--", "ls"}, "winch exec: " + noHelper},
 	})
 }
 
