@@ -21,8 +21,8 @@ import (
 	"github.com/davidklassen/winch/internal/value"
 )
 
-// Error is an error at an offset in runes in the text of an expression or a
-// template.
+// Error is an error at an offset in runes in the text of an expression
+// or a template.
 type Error struct {
 	Off int
 	Msg string
@@ -116,7 +116,7 @@ var options = []expr.Option{
 	}),
 }
 
-// mapArg returns the map that a function of maps gets.
+// mapArg returns the map argument of keys, values, or toPairs.
 func mapArg(name string, v any) (map[string]any, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -251,7 +251,7 @@ func Position(text string, off int) (line, col int) {
 	return line, col
 }
 
-// env builds the env of a program, with the labels of its names.
+// env returns the names that a program sees, and their labels.
 func (u *Uses) env(e Env) (map[string]any, map[string]*Label, error) {
 	vars := map[string]any{}
 	varsLabel := &Label{Keys: map[string]*Label{}}
@@ -391,8 +391,8 @@ func (t *Template) exec(out *[]Piece, nodes []template.Node, env map[string]any,
 	return nil
 }
 
-// sprint appends v as fmt.Sprint prints it. Each secret part is a piece of
-// its own.
+// sprint appends v as fmt.Sprint prints it. Each secret part of v becomes
+// a separate secret piece.
 func sprint(out *[]Piece, v any, l *Label) {
 	switch {
 	case !l.HasSecret():
@@ -440,8 +440,8 @@ func (t *Template) block(out *[]Piece, nodes []template.Node, env map[string]any
 	return nil
 }
 
-// appendBody appends the pieces of a body. When secret, they are one
-// secret piece.
+// appendBody appends the pieces of a body. When secret, they become
+// one secret piece.
 func appendBody(out *[]Piece, body []Piece, secret bool) {
 	if secret {
 		body = []Piece{{Text: join(body), Secret: true}}

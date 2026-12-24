@@ -9,10 +9,10 @@ import (
 	"github.com/davidklassen/winch/internal/eval"
 )
 
-// filter writes to w with each plaintext of a secret as (secret). It writes
-// text at once, except for an end that can be the start of a secret: it
-// holds that back until the next write or flush, so that a write that
-// splits a secret, even at a line end in it, does not show a part.
+// filter writes to w and replaces each plaintext of a secret with (secret).
+// It writes text at once, except for an end that can be the start of a
+// secret: it holds that back until the next write or flush. So a write that
+// splits a secret, even at a line end inside it, shows no part of it.
 type filter struct {
 	w     io.Writer
 	texts *[]string // the plaintexts, longest first, shared by stdout and stderr
@@ -44,9 +44,8 @@ func (f *filter) flush() {
 	_ = f.write(f.held, false)
 }
 
-// write writes s with each plaintext replaced. When hold is true, it keeps
-// back the end of s from the first place where the rest of s is the start
-// of a longer plaintext.
+// write writes s with each plaintext replaced. When hold is true, it holds
+// back the end of s that can be the start of a longer plaintext.
 func (f *filter) write(s string, hold bool) error {
 	var texts []string
 	if f.texts != nil {

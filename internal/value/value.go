@@ -24,8 +24,8 @@ func (p Pos) String() string {
 	return fmt.Sprintf("%s:%d:%d", p.File, p.Line, p.Col)
 }
 
-// Join returns path, relative to the folder of the file, as an absolute
-// path.
+// Join returns path as an absolute path. A relative path is relative to
+// the folder of the file.
 func (p Pos) Join(path string) string {
 	if filepath.IsAbs(path) {
 		return path
@@ -33,10 +33,8 @@ func (p Pos) Join(path string) string {
 	return filepath.Join(filepath.Dir(p.Path), path)
 }
 
-// Kind is the kind of a value.
 type Kind int
 
-// The kinds of values.
 const (
 	Null Kind = iota
 	Bool

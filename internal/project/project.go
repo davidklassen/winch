@@ -48,14 +48,13 @@ type Host struct {
 	Vars    []value.Entry
 }
 
-// Group is a group with values.
 type Group struct {
 	Name string
 	Vars []value.Entry
 }
 
-// Stage is steps that every host finishes before any host starts the next
-// stage.
+// Stage is a list of steps that every host finishes before any host
+// starts the next stage.
 type Stage struct {
 	Name        string
 	Steps       []*Step
@@ -86,7 +85,7 @@ type Recipe struct {
 	unknown  bool            // a read in the recipe can name any value
 }
 
-// Step is a step: a module or a recipe.
+// Step is a module step or a recipe step.
 type Step struct {
 	Pos       value.Pos
 	Name      *value.Value
@@ -117,7 +116,7 @@ type loader struct {
 	modules []*module.Module
 	errs    []error
 	files   map[string]*eval.Template // template files by path
-	// A file included twice is one value, so that each is loaded once.
+	// A file included twice is loaded once and shared.
 	recipes   map[*value.Value]*Recipe
 	varLists  map[*value.Value][]value.Entry
 	stepLists map[*value.Value][]*Step
@@ -158,7 +157,7 @@ func (l *loader) errorf(pos value.Pos, format string, args ...any) {
 	l.errs = append(l.errs, value.Errorf(pos, format, args...))
 }
 
-// fields checks that v is a map with only the keys.
+// fields checks that v is a map with no other keys.
 func (l *loader) fields(v *value.Value, what string, keys ...string) bool {
 	if v.Kind != value.Map {
 		l.errorf(v.Pos, "%s must be a map, not %s", what, v.Describe())
@@ -181,7 +180,7 @@ func (l *loader) text(v *value.Value, what string) string {
 
 func (l *loader) texts(v *value.Value, what string) []string {
 	if v.Kind != value.List {
-		l.errorf(v.Pos, "%s must be a list of texts, not %s", what, v.Describe())
+		l.errorf(v.Pos, "%s must be a list of text values, not %s", what, v.Describe())
 		return nil
 	}
 	var out []string
@@ -413,7 +412,7 @@ func (l *loader) varList(v *value.Value) []value.Entry {
 // name checks the name of a host, a group, or a stage.
 func (l *loader) name(pos value.Pos, what, name string) {
 	if strings.ContainsFunc(name, func(r rune) bool { return r == ',' || unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		l.errorf(pos, "%s %q: a name has no comma, white space, or control characters", what, name)
+		l.errorf(pos, "%s %q: a name cannot contain a comma, white space, or a control character", what, name)
 	}
 }
 
@@ -424,7 +423,7 @@ func (l *loader) projectName(pos value.Pos, name string) {
 	}
 	for _, r := range name {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-", r) {
-			l.errorf(pos, `name %s has %c; a name has only letters, digits, "." "_" "-", and does not start with "."`,
+			l.errorf(pos, `name %s has %c; a name can only contain letters, digits, ".", "_", and "-", and cannot start with "."`,
 				name, r)
 			return
 		}
@@ -440,7 +439,7 @@ func CheckName(name string) error {
 		}
 	}
 	if !ok {
-		return errors.New("a variable name has only lowercase letters, digits, and _, and does not start with a digit")
+		return errors.New("a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit")
 	}
 	return nil
 }
@@ -1011,8 +1010,8 @@ func nothingReads(name, what string, reads map[string]bool) string {
 }
 
 // unreadProject reports the values of the project, its groups and hosts, and
-// --set that nothing reads. A read of the vars of a host not by name can
-// read any of them.
+// --set that nothing reads. A read of a host's vars as a whole can read
+// any of these values.
 func (l *loader) unreadProject() {
 	if l.allVars {
 		return

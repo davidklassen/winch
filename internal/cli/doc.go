@@ -15,9 +15,9 @@ var topics = []struct {
 	text string
 	doc  func() string
 }{
-	{"commands", "the commands of winch", docCommands},
-	{"flags", "the flags of the commands", docFlags},
-	{"exit-codes", "the exit codes of winch", docExitCodes},
+	{"commands", "every command and its arguments", docCommands},
+	{"flags", "every flag and the commands that take it", docFlags},
+	{"exit-codes", "what each exit code means", docExitCodes},
 	{"project", "winch.yaml and its keys, !include, and stages", text(docProject)},
 	{"hosts", "hosts and groups", text(docHosts)},
 	{"steps", "the fields of a step", text(docSteps)},
@@ -57,7 +57,7 @@ func docCommands() string {
 		}
 	}
 	b.WriteString(more.String())
-	b.WriteString("\nthe flags of each command: winch doc flags\n")
+	b.WriteString("\nfor the flags of each command, run winch doc flags\n")
 	return b.String()
 }
 

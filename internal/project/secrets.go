@@ -31,9 +31,9 @@ func AgeKey(env, home string) (path, shown string) {
 
 // ReadSecrets decrypts the secrets of the project with the age key in the
 // file at path. shown is the path as messages show it; it is path itself
-// when WINCH_AGE_KEY names the file. ui talks to the person for the key of
-// an age plugin, which can wait for a touch of a YubiKey; ctx stops the
-// reading between two secrets.
+// when WINCH_AGE_KEY names the file. ui prompts the user when an age plugin
+// needs input, such as a touch of a YubiKey. ctx can stop the reading
+// between two secrets.
 func (p *Project) ReadSecrets(ctx context.Context, path, shown string, ui *plugin.ClientUI) error {
 	if len(p.Secrets) == 0 {
 		return nil
@@ -130,7 +130,7 @@ func (p *Project) Plaintexts() []eval.Secret {
 	return out
 }
 
-// publicKey tells whether s is an age public key, including the key of a plugin.
+// publicKey tells whether s is an age public key or the key of a plugin.
 func publicKey(s string) bool {
 	if strings.ContainsAny(s, "\r\n") {
 		return false

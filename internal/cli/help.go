@@ -19,7 +19,7 @@ func mainHelp() string {
 	}
 	fmt.Fprintf(&b, "  %-25s  all\n", "-h, --help")
 	b.WriteString("\nrun winch <command> --help to see the flags of a command\n")
-	b.WriteString("run winch doc to see the reference\n")
+	b.WriteString("run winch doc for the documentation\n")
 	return b.String()
 }
 

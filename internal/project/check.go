@@ -15,8 +15,8 @@ type checker struct {
 	errs  []error
 	done  map[binding]bool
 	stack []frame
-	// A read is checked once for each use of its recipe and for each host,
-	// but has one error on a host, or one cycle error.
+	// A read is checked for each use of its recipe and each host, but it is
+	// reported once per host, and a cycle once.
 	failed map[failure]bool
 }
 
@@ -73,7 +73,7 @@ func (c *checker) value(b binding, name string, missing bool) {
 	c.stack = c.stack[:len(c.stack)-1]
 }
 
-// runs tells whether a step of steps runs on the host by its hosts.
+// runs reports whether any of the steps selects the host.
 func runs(steps []*Step, h *Host) bool {
 	return slices.ContainsFunc(steps, func(st *Step) bool { return st.hostSet == nil || st.hostSet[h.Name] })
 }

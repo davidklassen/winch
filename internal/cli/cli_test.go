@@ -48,7 +48,7 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 }
 
 // Commands: every command and form that the spec names. The commands
-// that this version does not do yet fail with exit code 1.
+// that this version does not implement yet fail with exit code 1.
 func TestNotImplemented(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": shop})
 	checkErrors(t, 1, []errCase{
@@ -144,9 +144,9 @@ func TestFlagValues(t *testing.T) {
 		{[]string{"plan", "--set", "port=80"}, "winch plan: --set port=80 is not of the form vars.<name>=<value>"},
 		{[]string{"plan", "--set", "vars.port"}, "winch plan: --set vars.port is not of the form vars.<name>=<value>"},
 		{[]string{"plan", "--set", "vars.=80"}, "winch plan: --set vars.=80 is not of the form vars.<name>=<value>"},
-		{[]string{"plan", "--set", "vars.Port=80"}, "winch plan: --set vars.Port=80: a variable name has only lowercase letters, digits, and _, and does not start with a digit"},
-		{[]string{"plan", "--set", "vars.a.b=1"}, "winch plan: --set vars.a.b=1: a variable name has only lowercase letters, digits, and _, and does not start with a digit"},
-		{[]string{"plan", "--set", "vars.1x=1"}, "winch plan: --set vars.1x=1: a variable name has only lowercase letters, digits, and _, and does not start with a digit"},
+		{[]string{"plan", "--set", "vars.Port=80"}, "winch plan: --set vars.Port=80: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit"},
+		{[]string{"plan", "--set", "vars.a.b=1"}, "winch plan: --set vars.a.b=1: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit"},
+		{[]string{"plan", "--set", "vars.1x=1"}, "winch plan: --set vars.1x=1: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit"},
 		{[]string{"plan", "--hosts="}, "winch plan: --hosts needs a value"},
 		{[]string{"plan", "--hosts=web", "--hosts", "db"}, "winch plan: --hosts is given twice"},
 		{[]string{"plan", "--hosts=web,,db"}, "winch plan: --hosts web,,db has an empty name"},

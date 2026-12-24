@@ -29,8 +29,8 @@ func inProject(t *testing.T, files map[string]string) {
 	t.Chdir(dir)
 }
 
-// shop has hosts and stages, and reads every variable that the tests set
-// with --set.
+// shop has hosts and stages, and reads every variable that the tests
+// set with --set.
 const shop = `name: shop
 hosts:
   web1: {groups: [web]}
@@ -57,8 +57,8 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// Commands: exit code 3 with every load error, each with its file, line,
-// and column.
+// Commands: exit code 3 with every load error, each with its file,
+// line, and column.
 func TestValidateErrors(t *testing.T) {
 	inProject(t, map[string]string{
 		"winch.yaml": "name: a\nhosts: {h1: }\nvars: {x: 1, ngnix: 2}\nsteps: !include site.yaml\n",
@@ -90,8 +90,8 @@ func TestValidateNoName(t *testing.T) {
 	})
 }
 
-// Hosts: plan, apply, and exec on a project without hosts fail; validate
-// passes.
+// Hosts: plan, apply, and exec fail on a project without hosts;
+// validate passes.
 func TestNoHosts(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": "name: a\n"})
 	checkErrors(t, 3, []errCase{
@@ -162,7 +162,7 @@ func TestHostsSpaces(t *testing.T) {
 	}
 }
 
-// Commands: exec does not check that each value a step reads has one.
+// Commands: exec does not check that each variable a step reads has a value.
 func TestExecNoValue(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\nsteps:\n  - recipe: {steps: []}\n    when: !expr vars.x == 1\n"})
 	if code, _, _ := run(t, "validate"); code != 3 {
@@ -174,8 +174,7 @@ func TestExecNoValue(t *testing.T) {
 	}
 }
 
-// Secrets in output: a project with a secret shows its plaintext in no
-// output of a command.
+// Secrets in output: no command prints the plaintext of a secret.
 func TestCanary(t *testing.T) {
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {

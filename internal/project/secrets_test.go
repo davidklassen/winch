@@ -160,8 +160,8 @@ func damaged(t *testing.T, r age.Recipient) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
 
-// Secrets: the errors for a missing key and for a key that cannot read the
-// secrets.
+// Secrets: the errors for a missing key and for a key that cannot read
+// the secrets.
 func TestReadSecretsErrors(t *testing.T) {
 	id, _ := age.GenerateHybridIdentity()
 	other, _ := age.GenerateHybridIdentity()

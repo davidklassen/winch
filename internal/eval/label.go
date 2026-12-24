@@ -171,8 +171,8 @@ func union(a, b *Label) *Label {
 	return u
 }
 
-// String returns the value as the output shows it: each secret part is
-// (secret).
+// String returns the value as the output shows it, with (secret) for
+// each secret part.
 func (v Value) String() string {
 	var b strings.Builder
 	render(&b, v.v, v.L)
