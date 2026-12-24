@@ -1,4 +1,22 @@
-.PHONY: build tidy lint test vuln
+.PHONY: build tidy lint test vuln test-integration vm-image vm
+
+OS ?= debian-13
+ARCH ?= $(if $(filter x86_64,$(shell uname -m)),amd64,arm64)
+PARALLEL ?= 4
+N ?= 1
+ONLINE ?=
+MEM ?= 1G
+DISK ?= 8G
+FORWARD ?=
+RUN ?=
+VERBOSE ?=
+TIMEOUT ?= $(if $(value RUN),10m,30m)
+CACHE := $(HOME)/.cache/winch
+IMAGE := $(CACHE)/$(OS)-$(ARCH).qcow2
+IMAGE_URL.debian-13 := https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-$(ARCH).qcow2
+IMAGE_URL.ubuntu-24.04 := https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-$(ARCH).img
+IMAGE_URL.ubuntu-26.04 := https://cloud-images.ubuntu.com/resolute/current/resolute-server-cloudimg-$(ARCH).img
+VMENV := WINCH_VM_OS=$(OS) WINCH_VM_IMAGE=$(IMAGE) WINCH_VM_ARCH=$(ARCH) WINCH_VM_CACHE=$(CACHE) WINCH_VM_ONLINE=$(ONLINE) WINCH_VM_MEM=$(MEM) WINCH_VM_DISK=$(DISK)
 
 build:
 	go build -o bin/winch ./cmd/winch
@@ -16,3 +34,17 @@ test:
 
 vuln:
 	govulncheck ./...
+
+test-integration: vm-image
+	$(VMENV) go test $(if $(VERBOSE),-v) -count=1 -parallel $(PARALLEL) -timeout $(TIMEOUT) $(if $(value RUN),-run "$$RUN") ./test/...
+
+vm-image: $(IMAGE)
+
+$(IMAGE):
+	$(if $(IMAGE_URL.$(OS)),,$(error OS=$(OS): use debian-13, ubuntu-24.04, or ubuntu-26.04))
+	mkdir -p $(CACHE)
+	curl -fL -o $@.part $(IMAGE_URL.$(OS))
+	mv $@.part $@
+
+vm: vm-image
+	$(VMENV) WINCH_VM_FORWARD="$$FORWARD" go run ./internal/vmtest/vmrun -n $(N)
