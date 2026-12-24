@@ -23,7 +23,6 @@ type hostKey struct {
 	withVars bool
 }
 
-// Values returns the evaluator of the values with the facts of the hosts.
 func (p *Project) Values(facts map[string]map[string]any) *Values {
 	return &Values{p: p, facts: facts, scopes: map[*Host]*Scope{},
 		hosts: map[hostKey]eval.Value{}, all: map[bool]eval.Value{}}
@@ -49,7 +48,7 @@ type Scope struct {
 	busy   []*value.Value
 }
 
-// Use returns the scope of the use of a recipe by the recipe step.
+// Use returns the scope inside the recipe that the step uses.
 func (s *Scope) Use(step *Step) *Scope {
 	return &Scope{vs: s.vs, host: s.host, parent: s, step: step, memo: map[*value.Value]eval.Value{}}
 }
@@ -98,8 +97,8 @@ func (s *Scope) lookup(name string) (binding, bool) {
 	return binding{}, false
 }
 
-// hostValue returns the value of a name from the host, its groups, or the
-// project.
+// hostValue returns the value of a name from the host, its groups, or
+// the project.
 func (s *Scope) hostValue(name string) *value.Value {
 	if v := last(s.host.Vars, name); v != nil {
 		return v
@@ -147,8 +146,8 @@ func (s *Scope) env(item *eval.Value) eval.Env {
 	}
 }
 
-// Eval evaluates a value of the project. item is the element of the loop,
-// or nil.
+// Eval evaluates a value of the project. item is the element of the
+// loop, or nil.
 func (s *Scope) Eval(v *value.Value, item *eval.Value) (eval.Value, error) {
 	switch v.Kind {
 	case value.Null:
@@ -283,7 +282,7 @@ func (s *Scope) When(step *Step) (bool, error) {
 	}
 	b, ok := v.Reveal().(bool)
 	if !ok {
-		return false, value.Errorf(step.When.Pos, "when gives %s, not true or false", eval.Describe(v))
+		return false, value.Errorf(step.When.Pos, "when returns %s, not true or false", eval.Describe(v))
 	}
 	return b, nil
 }
@@ -299,7 +298,7 @@ func (s *Scope) Loop(step *Step) ([]eval.Value, error) {
 	}
 	items, ok := v.Elems()
 	if !ok {
-		return nil, value.Errorf(step.Loop.Pos, "loop gives %s, not a list", eval.Describe(v))
+		return nil, value.Errorf(step.Loop.Pos, "loop returns %s, not a list", eval.Describe(v))
 	}
 	return items, nil
 }

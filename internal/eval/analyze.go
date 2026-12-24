@@ -17,7 +17,7 @@ var hostFields = []string{"name", "address", "groups", "vars", "facts"}
 var factNames = []string{"os.id", "os.version", "os.codename", "os.arch", "reboot_required",
 	"ssh.ed25519", "ssh.ecdsa", "ssh.rsa", "net.ipv4", "net.ipv6"}
 
-// analysis finds what an expression reads, and the reads that are errors.
+// analysis finds what an expression reads, and which of its reads are errors.
 type analysis struct {
 	uses *Uses
 	errs []error
@@ -198,8 +198,8 @@ func literal(n ast.Node) (what, typ string) {
 	return "", ""
 }
 
-// fact checks the names after .facts. A name past a fact, such as
-// os.id.x, is the expression's own error at run time.
+// fact checks the names after .facts. A name after a fact, such as os.id.x,
+// fails at run time with expr's own error.
 func (a *analysis) fact(n ast.Node, names []string) {
 	for i := range names {
 		fact := strings.Join(names[:i+1], ".")
@@ -218,7 +218,7 @@ func (a *analysis) fact(n ast.Node, names []string) {
 }
 
 // isHost tells whether n is a host: host, an element of hosts, or a variable
-// or pointer over hosts.
+// or # that iterates over hosts.
 func isHost(n ast.Node, s *scope) bool {
 	switch n := n.(type) {
 	case *ast.IdentifierNode:

@@ -14,6 +14,9 @@ linters:
       rules:
         - name: package-comments
           disabled: true
+        # A doc comment only where it adds to the name.
+        - name: exported
+          disabled: true
     errcheck:
       exclude-functions:
         - fmt.Fprint

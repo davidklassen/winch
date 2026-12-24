@@ -68,8 +68,8 @@ type source struct {
 	aliases []*yaml.Node // the aliases that are being read, for cycles
 }
 
-// Display returns a path as the output shows it: relative to the root of
-// the project.
+// Display returns a path as the output shows it: relative to the root
+// of the project.
 func Display(root, path string) string {
 	if rel, err := filepath.Rel(root, path); err == nil {
 		return rel

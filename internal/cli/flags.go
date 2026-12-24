@@ -27,7 +27,7 @@ var flags = []flag{
 		cmds: []string{"plan", "apply", "validate"}, repeat: true},
 	{name: "--user", arg: "<name>", text: "the login user for all hosts, such as root on a new host",
 		cmds: []string{"plan", "apply", "exec"}},
-	{name: "--yes", text: "apply without the question",
+	{name: "--yes", text: "apply without asking",
 		cmds: []string{"apply"}},
 	{name: "--exit-code", text: "exit 2 when the plan has a change; steps that run every time do not count",
 		cmds: []string{"plan"}},

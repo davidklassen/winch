@@ -40,19 +40,19 @@ var commands = []command{
 		more: "<hosts> is a list of group and host names, such as web,db1\neverything after -- is the command"},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key"},
 	{name: "fmt", text: "format the project files",
-		more: "it rewrites the project files in place: it sets the indent and the order of\nthe keys of each step, and keeps comments"},
-	{name: "secret", args: secretArgs, text: "manage the secrets of the project"},
-	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show the reference of this version"},
+		more: "it rewrites the project files in place: it fixes the indent, puts the keys of\neach step in order, and keeps comments"},
+	{name: "secret", args: secretArgs, text: "manage the project's secrets"},
+	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show documentation for a topic or a module"},
 	{name: "version", text: "show the version"},
 }
 
 var secretCommands = []command{
 	{name: "secret init", text: "make your age key if you have none, and add your public key to recipients"},
-	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value that you give",
+	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value",
 		more: "it reads the value from stdin; at a terminal, it asks for the value twice\nwith a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
 	{name: "secret generate", args: "[<path>]", text: "encrypt a random password without printing it",
 		more: "with a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
-	{name: "secret decrypt", args: "[<path>]", text: "print the plaintext of the secret at the path, or of a !secret line on stdin",
+	{name: "secret decrypt", args: "[<path>]", text: "decrypt the secret at a path, or a !secret line from stdin, and print it",
 		more: pathHelp},
 	{name: "secret rekey", text: "encrypt all secrets again for the keys in recipients; run it after you change recipients"},
 }
@@ -209,7 +209,7 @@ func isHelp(arg string) bool {
 }
 
 // findCommand finds the command that args start with. prefix is the command
-// line before it, for the fix in a message.
+// line before it, used in the suggested fix.
 func findCommand(cmds []command, args []string, prefix string) (command, []string, error) {
 	name := args[0]
 	var names []string
@@ -229,7 +229,7 @@ func findCommand(cmds []command, args []string, prefix string) (command, []strin
 	return command{}, nil, fmt.Errorf("unknown command %s; run %s --help to see the commands", name, prefix)
 }
 
-// flagBeforeCommand is the error for a flag where a command must be.
+// flagBeforeCommand is the error for a flag in the place of a command.
 func flagBeforeCommand(args []string, prefix string) error {
 	name := args[0]
 	f, ok := findFlag(name)
@@ -256,7 +256,7 @@ func flagBeforeCommand(args []string, prefix string) error {
 		strings.TrimSpace("winch "+rest[0]+" "+name+" "+v))
 }
 
-// options is a command line after its check.
+// options is a checked command line.
 type options struct {
 	hosts    []string
 	stages   []string

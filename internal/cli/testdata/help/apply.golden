@@ -7,4 +7,4 @@ flags:
   --stages <names>           only these stages, by name
   --set vars.<name>=<value>  a value for this run, read as YAML; it is never secret
   --user <name>              the login user for all hosts, such as root on a new host
-  --yes                      apply without the question
+  --yes                      apply without asking

@@ -1,5 +1,5 @@
 usage: winch fmt
 
 format the project files
-it rewrites the project files in place: it sets the indent and the order of
-the keys of each step, and keeps comments
+it rewrites the project files in place: it fixes the indent, puts the keys of
+each step in order, and keeps comments

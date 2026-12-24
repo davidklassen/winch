@@ -167,7 +167,7 @@ func TestLoadErrors(t *testing.T) {
 			nil, []string{
 				"winch.yaml:7:19: path must be text, not the number 1",
 				"winch.yaml:7:29: count must be a whole number, not the text \"x\"",
-				"winch.yaml:7:42: tags must be a text or a list of texts, not the number 2",
+				"winch.yaml:7:42: tags must be text or a list of text values, not the number 2",
 				"winch.yaml:7:50: on must be true or false, not the text \"yes\"",
 				"winch.yaml:7:61: wait must be a duration, such as 90s, not the text \"1x\"",
 			}},
@@ -240,8 +240,8 @@ func TestLoadErrors(t *testing.T) {
 			nil, []string{"r.yaml:2:25: vars.x has no value on h1; set it in vars, or limit the step with hosts"}},
 		{"variable name", map[string]string{"winch.yaml": "name: a\nvars: {Port: 1, 1x: 2}\n"},
 			nil, []string{
-				"winch.yaml:2:8: vars.Port: a variable name has only lowercase letters, digits, and _, and does not start with a digit",
-				"winch.yaml:2:17: vars.1x: a variable name has only lowercase letters, digits, and _, and does not start with a digit",
+				"winch.yaml:2:8: vars.Port: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit",
+				"winch.yaml:2:17: vars.1x: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit",
 			}},
 		{"read by name only", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: !expr 'vars[host.name]'}\n"},
 			nil, []string{"winch.yaml:7:26: vars can be read only by name, such as vars.port"}},
@@ -287,20 +287,20 @@ func TestLoadErrors(t *testing.T) {
 		{"empty name", map[string]string{"winch.yaml": "name: \"\"\n"},
 			nil, []string{"winch.yaml:1:7: the project needs a name, such as name: myproject"}},
 		{"name with /", map[string]string{"winch.yaml": "name: a/b\n"},
-			nil, []string{"winch.yaml:1:7: name a/b has /; a name has only letters, digits, \".\" \"_\" \"-\", and does not start with \".\""}},
+			nil, []string{"winch.yaml:1:7: name a/b has /; a name can only contain letters, digits, \".\", \"_\", and \"-\", and cannot start with \".\""}},
 		{"name with .", map[string]string{"winch.yaml": "name: .a\n"},
 			nil, []string{"winch.yaml:1:7: name .a starts with \".\""}},
 		{"host name", map[string]string{"winch.yaml": "name: a\nhosts:\n  'web 1': {groups: ['a,b']}\n"},
 			nil, []string{
-				"winch.yaml:3:3: host \"web 1\": a name has no comma, white space, or control characters",
-				"winch.yaml:3:22: group \"a,b\": a name has no comma, white space, or control characters",
+				"winch.yaml:3:3: host \"web 1\": a name cannot contain a comma, white space, or a control character",
+				"winch.yaml:3:22: group \"a,b\": a name cannot contain a comma, white space, or a control character",
 			}},
 		{"host and group", map[string]string{"winch.yaml": "name: a\nhosts:\n  web: {groups: [web]}\n"},
 			nil, []string{"winch.yaml:3:18: web is a host and a group"}},
 		{"stage names", map[string]string{"winch.yaml": "name: a\nstages:\n  - name: web\n    steps: []\n  - name: web\n    steps: []\n  - name: a b\n    steps: []\n"},
 			nil, []string{
 				"winch.yaml:5:11: two stages have the name web, first at line 3",
-				"winch.yaml:7:11: stage \"a b\": a name has no comma, white space, or control characters",
+				"winch.yaml:7:11: stage \"a b\": a name cannot contain a comma, white space, or a control character",
 			}},
 
 		// Project: healthcheck
@@ -336,7 +336,7 @@ func TestLoadErrors(t *testing.T) {
 
 		// Secrets
 		{"recipients", map[string]string{"winch.yaml": "name: a\nrecipients: age1abc\n"},
-			nil, []string{"winch.yaml:2:13: recipients must be a list of texts, not the text \"age1abc\""}},
+			nil, []string{"winch.yaml:2:13: recipients must be a list of text values, not the text \"age1abc\""}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -572,7 +572,7 @@ func TestWhenLoop(t *testing.T) {
 	if err != nil || len(items) != 2 || items[1].Reveal() != "b" {
 		t.Errorf("loop: %v %v", items, err)
 	}
-	if _, err := s.When(steps[1]); err == nil || err.Error() != "winch.yaml:9:11: when gives the number 2, not true or false" {
+	if _, err := s.When(steps[1]); err == nil || err.Error() != "winch.yaml:9:11: when returns the number 2, not true or false" {
 		t.Errorf("when: %v", err)
 	}
 	items, err = s.Loop(steps[1])
@@ -583,7 +583,7 @@ func TestWhenLoop(t *testing.T) {
 	if err != nil || v.Reveal() != "/x" {
 		t.Errorf("item: %v %v", v, err)
 	}
-	if _, err := s.Loop(steps[2]); err == nil || err.Error() != "winch.yaml:12:11: loop gives the number 2, not a list" {
+	if _, err := s.Loop(steps[2]); err == nil || err.Error() != "winch.yaml:12:11: loop returns the number 2, not a list" {
 		t.Errorf("loop: %v", err)
 	}
 	if ok, err := s.When(steps[2]); !ok || err != nil {
@@ -705,7 +705,7 @@ func TestStepHostsSpaces(t *testing.T) {
 	}
 }
 
-// Commands: exec does not check that each value a step reads has one.
+// Commands: exec does not check that each variable a step reads has a value.
 func TestLoadForExec(t *testing.T) {
 	dir := write(t, map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: !expr vars.x}\n"})
 	if _, errs := Load(t.Context(), dir, nil, modules, false); len(errs) > 0 {

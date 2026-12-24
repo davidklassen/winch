@@ -254,7 +254,7 @@ func TestUnknownName(t *testing.T) {
 const canary = "CANARY-7f3a"
 
 // Secrets in output: the error path of each construct. When an expression or
-// a template reads a secret, any error it gives is the one text.
+// a template reads a secret, any error it gives is the same fixed text.
 func TestSecretErrorPaths(t *testing.T) {
 	tests := []string{
 		`vars.canary.x`,

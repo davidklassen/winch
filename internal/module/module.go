@@ -1,5 +1,5 @@
-// Package module holds what every module gives the rest of winch. Each module
-// is a package of its own that returns a Module.
+// Package module defines what each module provides to the rest of winch.
+// Each module is its own package and returns a Module.
 package module
 
 import (
@@ -11,23 +11,21 @@ var Names = []string{"pkg", "repo", "upgrade", "debconf", "file", "dir", "link",
 	"download", "service", "user", "group", "hostname", "timezone", "firewall", "certbot",
 	"reboot", "cmd"}
 
-// Type is the type of a field.
 type Type int
 
-// The types of fields.
 const (
 	Text     Type = iota
 	Bool          // true or false
 	Int           // a whole number
 	Duration      // such as 90s or 1h30m
-	Texts         // a text or a list of texts
+	Texts         // text or a list of text values
 	File          // the path of a file of the project
 	Template      // the path of a template file
 	Any           // any value, which the module checks
 )
 
 var typeNames = []string{"text", "true or false", "a whole number", "a duration, such as 90s",
-	"a text or a list of texts", "the path of a file", "the path of a template file", "any value"}
+	"text or a list of text values", "the path of a file", "the path of a template file", "any value"}
 
 func (t Type) String() string {
 	return typeNames[t]
@@ -41,7 +39,6 @@ type Field struct {
 	Doc      string
 }
 
-// Module is a module of winch.
 type Module struct {
 	Name   string
 	Doc    string // the reference, without the fields

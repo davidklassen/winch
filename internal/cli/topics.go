@@ -20,7 +20,7 @@ Its keys:
   vars         values for every host (winch doc values)
   steps        what to do on the hosts (winch doc steps)
   stages       steps in stages; a project has steps or stages, not both
-  handlers     winch doc handlers
+  handlers     steps that run after a change (winch doc handlers)
   recipients   the age public keys of the secrets (winch doc secrets)
   ssh_config   an SSH config file that ssh reads instead of
                ~/.ssh/config; it can Include ~/.ssh/config
@@ -331,8 +331,8 @@ in the file that WINCH_AGE_KEY names. A key of an age plugin, such as
 age-plugin-yubikey, works too. Keep a copy of your key: without a key in
 recipients, nobody can decrypt the secrets.
 
-To give a person access, they run winch secret init, and then a person
-who can decrypt the secrets runs winch secret rekey.
+To give someone access, they run winch secret init. Then someone who
+can already decrypt the secrets runs winch secret rekey.
 
 plan, apply, and exec need the key when the project has secrets.
 validate does not.

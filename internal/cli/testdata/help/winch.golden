@@ -8,8 +8,8 @@ commands:
   exec       run a command on hosts, with no plan
   validate   check the project, without SSH or the age key
   fmt        format the project files
-  secret     manage the secrets of the project
-  doc        show the reference of this version
+  secret     manage the project's secrets
+  doc        show documentation for a topic or a module
   version    show the version
 
 flags:
@@ -23,4 +23,4 @@ flags:
   -h, --help                 all
 
 run winch <command> --help to see the flags of a command
-run winch doc to see the reference
+run winch doc for the documentation

@@ -25,8 +25,8 @@ func TestFilter(t *testing.T) {
 	}
 }
 
-// Every line of output: a secret of two lines, written in two parts at its
-// line end, does not show in part.
+// Every line of output: when a secret of two lines is written in two parts
+// at its line end, no part of it shows.
 func TestFilterTwoLines(t *testing.T) {
 	var b bytes.Buffer
 	f := &filter{w: &b}
