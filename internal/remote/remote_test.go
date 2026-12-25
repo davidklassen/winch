@@ -175,6 +175,64 @@ wait`
 	}
 }
 
+// link returns a pipe that delays every write by d, as a network does.
+func link(d time.Duration) (io.Reader, io.WriteCloser) {
+	r, w := io.Pipe()
+	l := &delayed{d: d, writes: make(chan func(), 1<<10)}
+	go func() {
+		for write := range l.writes {
+			write()
+		}
+		w.Close() //nolint:errcheck // a pipe close does not fail
+	}()
+	l.w = w
+	return r, l
+}
+
+type delayed struct {
+	d      time.Duration
+	w      io.Writer
+	writes chan func()
+}
+
+func (l *delayed) Write(p []byte) (int, error) {
+	at, b := time.Now().Add(l.d), bytes.Clone(p)
+	l.writes <- func() {
+		time.Sleep(time.Until(at))
+		l.w.Write(b) //nolint:errcheck // a pipe
+	}
+	return len(p), nil
+}
+
+func (l *delayed) Close() error {
+	close(l.writes)
+	return nil
+}
+
+// Modules: winch does not wait for an Ack after each stdin chunk. With
+// one round trip per chunk, these 4 MB take 6 seconds.
+func TestRunStdinSpeed(t *testing.T) {
+	reqR, reqW := link(25 * time.Millisecond)
+	repR, repW := link(25 * time.Millisecond)
+	done := make(chan error, 1)
+	dir := t.TempDir()
+	go func() {
+		done <- helper.Serve(dir, reqR, repW)
+		repW.Close() //nolint:errcheck // a pipe close does not fail
+	}()
+	c := newConn(reqW, repR, func() error { return <-done })
+	t.Cleanup(c.Close)
+	var out bytes.Buffer
+	start := time.Now()
+	code, err := c.Run("wc -c", time.Minute, io.LimitReader(&endless{}, 4<<20), &out, io.Discard)
+	if err != nil || code != 0 || strings.TrimSpace(out.String()) != "4194304" {
+		t.Fatalf("got %d, %v, %q", code, err, out.String())
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("4 MB of stdin took %v", took.Round(time.Millisecond))
+	}
+}
+
 type endless struct{ read atomic.Int64 }
 
 func (e *endless) Read(p []byte) (int, error) {
@@ -197,7 +255,7 @@ func TestRunUnreadStdin(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	go c.Close()
 	waitGone(t, pid)
-	if n := stdin.read.Load(); n > 1<<20 {
+	if n := stdin.read.Load(); n > 2<<20 {
 		t.Errorf("winch read %d bytes of stdin that the command did not read", n)
 	}
 }
