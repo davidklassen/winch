@@ -38,9 +38,12 @@ type Command struct {
 	Limit  time.Duration
 }
 
+// Window is the number of stdin chunks that winch sends without an Ack.
+// It limits what the helper buffers for a command that does not read.
+const Window = 32
+
 // Reply is one message to winch. Done ends the replies to a request. Ack
-// says that the command took a piece of stdin: winch sends the next piece
-// only then, so the helper holds one piece at most.
+// acknowledges one stdin chunk that was written to the command.
 type Reply struct {
 	Stdout, Stderr []byte
 	Ack            bool
@@ -199,19 +202,22 @@ func start(ctx context.Context, c Command, send func(Reply), running *sync.WaitG
 	}
 	// A command that does not read its stdin blocks the write, and must not
 	// block the requests: the end of the requests stops the command.
-	input := make(chan Request, 1)
+	input := make(chan Request, Window)
 	ended := make(chan struct{})
 	var writing sync.WaitGroup
 	writing.Go(func() {
 		for {
 			select {
 			case req := <-input:
-				// A command that has ended does not take its stdin.
-				stdin.Write(req.Stdin) //nolint:errcheck // see above
+				// The write fails when the command has exited or has closed
+				// its stdin.
+				_, err := stdin.Write(req.Stdin)
 				if req.EOF {
 					stdin.Close() //nolint:errcheck // see above
 				}
-				send(Reply{Ack: true})
+				if err == nil {
+					send(Reply{Ack: true})
+				}
 			case <-ended:
 				return
 			}

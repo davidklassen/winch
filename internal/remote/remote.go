@@ -287,12 +287,21 @@ func (c *Conn) Run(script string, limit time.Duration, stdin io.Reader, stdout, 
 	// After the script has ended, nothing of stdin goes to the helper: the
 	// next script would read it.
 	var mu sync.Mutex
-	// The helper takes one piece of stdin at a time.
-	acks := make(chan struct{}, 1)
+	// window holds one token for each chunk that winch may still send
+	// before the next Ack.
+	window := make(chan struct{}, helper.Window)
+	for range helper.Window {
+		window <- struct{}{}
+	}
 	done := make(chan struct{})
 	go func() {
 		buf := make([]byte, 32<<10)
 		for {
+			select {
+			case <-window:
+			case <-done:
+				return
+			}
 			n, err := stdin.Read(buf)
 			mu.Lock()
 			select {
@@ -306,14 +315,9 @@ func (c *Conn) Run(script string, limit time.Duration, stdin io.Reader, stdout, 
 			if err != nil {
 				return
 			}
-			select {
-			case <-acks:
-			case <-done:
-				return
-			}
 		}
 	}()
-	r, err := c.receive(stdout, stderr, acks)
+	r, err := c.receive(stdout, stderr, window)
 	mu.Lock()
 	close(done)
 	mu.Unlock()
