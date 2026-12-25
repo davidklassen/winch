@@ -32,6 +32,11 @@ import (
 // user's own group. cloud-init creates a missing group that groups lists,
 // but not a missing primary group.
 //
+// The wait for IPv6: the VM is saved when cloud-init is done. An address
+// from a router advertisement is tentative for a second or two, and a VM
+// that is saved in that time starts each test with a default route and no
+// address to send from.
+//
 // The removal of 50-landscape-sysinfo: on Ubuntu, every SSH login runs
 // landscape-sysinfo when its cache is older than a minute. It takes seconds
 // of CPU, so the first login after a minute without logins can miss the
@@ -57,6 +62,7 @@ runcmd:
   - systemctl disable --now $(systemctl list-unit-files --no-legend 'apt-*.timer' | cut -d' ' -f1)
   - systemctl stop 'apt-*.service'
   - rm -f /etc/update-motd.d/50-landscape-sysinfo
+  - timeout 60 sh -c 'until ip -6 route show default | grep -q . && ! ip -6 addr show tentative | grep -q .; do sleep 0.2; done'
 `
 
 const metaData = "instance-id: base\nlocal-hostname: base\n"
