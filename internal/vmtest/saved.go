@@ -182,6 +182,9 @@ func (l *Lab) buildSaved(ctx context.Context) error {
 	if err := vm.waitBoot(ctx); err != nil {
 		return err
 	}
+	if r, err := vm.Run(ctx, "cat /proc/uptime; ip -6 -o addr show; ip -6 route show default"); err == nil {
+		fmt.Fprintf(os.Stderr, "PROBE before save:\n%s", r.Stdout)
+	}
 	if err := vm.save(ctx, filepath.Join(tmp, "state")); err != nil {
 		return err
 	}
