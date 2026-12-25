@@ -15,6 +15,15 @@ func TestLab(t *testing.T) {
 	t.Parallel()
 	vm := lab.StartVM(t, "lab")
 
+	// This runs first: a VM that was saved while its IPv6 address was
+	// tentative has the address ready about a second after it starts.
+	t.Run("the IPv6 address is ready when the VM starts", func(t *testing.T) {
+		out := vm.MustRun(t, "ip -6 -o addr show tentative; ip -6 route get 2001:db8::1 | grep -o 'src [^ ]*'")
+		if !strings.HasPrefix(out, "src ") || strings.HasPrefix(out, "src fe80:") {
+			t.Errorf("got %q, want only the source address of the default route", out)
+		}
+	})
+
 	t.Run("the VM runs the system of OS and ARCH", func(t *testing.T) {
 		out := vm.MustRun(t, ". /etc/os-release && echo $ID $VERSION_ID && uname -s")
 		if want := releases[lab.OS()] + "\nLinux\n"; out != want {
