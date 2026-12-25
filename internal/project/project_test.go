@@ -722,3 +722,26 @@ func TestLoadStopped(t *testing.T) {
 		t.Errorf("got %v", errs)
 	}
 }
+
+// Facts: the project knows when an expression reads .facts of hosts, in a
+// value or in a template file.
+func TestPeerFacts(t *testing.T) {
+	tests := []struct {
+		name  string
+		files map[string]string
+		want  bool
+	}{
+		{"the facts of the host itself", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    when: !expr host.facts.os.id == \"debian\"\n"}, false},
+		{"hosts without facts", map[string]string{"winch.yaml": hosts + "steps:\n  - probe:\n      path: !expr hosts[0].name\n"}, false},
+		{"a value", map[string]string{"winch.yaml": hosts + "vars:\n  peers: !expr map(hosts, .facts.net.ipv4)\nsteps:\n  - probe:\n      path: !expr vars.peers[0]\n"}, true},
+		{"a template file", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a, template: t.conf}\n",
+			"t.conf": "{{ for h in hosts }}{{ h.facts.ssh.ed25519 }}{{ end }}\n"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if p := mustLoad(t, tt.files); p.PeerFacts != tt.want {
+				t.Errorf("PeerFacts = %v, want %v", p.PeerFacts, tt.want)
+			}
+		})
+	}
+}

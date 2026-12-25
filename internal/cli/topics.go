@@ -103,8 +103,34 @@ A host can have:
 
 winch uses your ssh and your SSH config: ~/.ssh/config, or the file in
 ssh_config. It looks up the name of the host there, so the port, the
-key, and the other settings go in the SSH config. When the user is not
-root, winch runs sudo -n, so the user needs sudo without a password.
+key, and the other settings go in the SSH config. --user sets the login
+user for all hosts of one run.
+
+ssh asks no questions during a run. Before the first run:
+
+  - accept the key of each host: run ssh <host> once
+  - add a key that has a passphrase to the agent: run ssh-add
+
+A host that does not answer for 45 seconds is unreachable. winch does
+not use a shared connection (ControlMaster), the forwardings, or the
+RemoteCommand of your SSH config.
+
+A host needs:
+
+  - Linux on amd64 or arm64
+  - sh, coreutils, and gzip
+  - sudo without a password, when the login user is not root
+  - a login that runs commands: no command= in authorized_keys, and no
+    nologin shell
+
+winch does its work on a host as root, through a helper that it sends
+there. It keeps the helper and its state in /var/lib/winch, which only
+root can read. To remove winch from a host, delete /var/lib/winch;
+pending handlers and health checks are lost.
+
+One plan or apply runs on a host at a time. A second one fails on that
+host: its error names the first run, and the command that ends that run
+if it is gone. exec works at any time.
 
 You put a host in a group in its groups list. The top-level groups key
 only sets the values of a group.
@@ -346,6 +372,9 @@ winch prints a secret as (secret). This also applies to a value made
 from a secret, such as a template that includes it, and to the result
 of an if that tests a secret. winch prints a value of --set as plain
 text.
+
+winch exec on one host writes exact output into a pipe or a file, and
+does not hide secrets in it.
 
 When an expression that reads a secret fails, winch shows only the
 file, line, and column:

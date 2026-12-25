@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/davidklassen/winch/internal/cli"
+	"github.com/davidklassen/winch/internal/remote"
 )
 
 func main() {
@@ -15,8 +16,8 @@ func main() {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		version = info.Main.Version
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := cli.Run(ctx, os.Args[1:], os.Stdout, os.Stderr, version)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	code := cli.Run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr, version, remote.Helpers)
 	stop()
 	os.Exit(code)
 }

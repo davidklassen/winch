@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/davidklassen/winch/internal/project"
+	"github.com/davidklassen/winch/internal/remote"
 	"github.com/davidklassen/winch/internal/value"
 )
 
@@ -37,7 +38,24 @@ var commands = []command{
 	{name: "plan", args: "[flags]", text: "show what apply will change"},
 	{name: "apply", args: "[flags]", text: "show the plan, ask to approve it, and change the hosts"},
 	{name: "exec", args: "[flags] <hosts> -- <command>", text: "run a command on hosts, with no plan",
-		more: "<hosts> is a list of group and host names, such as web,db1\neverything after -- is the command"},
+		more: `<hosts> is a list of group and host names, such as web,db1
+everything after -- is the command; it runs on each host through sh -e as root, in /
+exec also works while a plan or an apply runs on the host
+
+on one host, exec works as ssh does:
+    winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
+    winch exec db1 -- psql < fix.sql
+    winch exec db1 -- pg_dump shop | gzip > shop.sql.gz
+the command's stdout and stderr pass as they are, with no host name
+output into a pipe or a file is exact, and secrets in it are not hidden
+the command reads winch's stdin when that is a pipe or a file, and /dev/null otherwise
+
+on several hosts, every line of output starts with the host:
+    web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
+    db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
+the hosts print one after the other, in the order of the project; each gets all of stdin
+
+a command that fails prints web1.shop.com: exit status 3 on stderr, and winch exits with 1`},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key"},
 	{name: "fmt", text: "format the project files",
 		more: "it rewrites the project files in place: it fixes the indent, puts the keys of\neach step in order, and keeps comments"},
@@ -58,15 +76,15 @@ var secretCommands = []command{
 }
 
 // Run runs winch with args, the command line without the program name.
-func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
+func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, version string, helpers func() (map[string]remote.Helper, error)) int {
 	texts := new([]string)
 	out, errOut := &filter{w: stdout, texts: texts}, &filter{w: stderr, texts: texts}
 	defer out.flush()
 	defer errOut.flush()
-	return runCommand(ctx, args, out, errOut, version)
+	return runCommand(ctx, args, stdin, out, errOut, version, helpers)
 }
 
-func runCommand(ctx context.Context, args []string, stdout io.Writer, stderr *filter, version string) int {
+func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *filter, version string, loadHelpers func() (map[string]remote.Helper, error)) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "winch: missing command; usage: winch <command> [flags] [arguments]")
 		return exitUsage
@@ -126,9 +144,23 @@ func runCommand(ctx context.Context, args []string, stdout io.Writer, stderr *fi
 		_, code := loadProject(ctx, cmd.name, o, stderr)
 		return code
 	case "plan", "apply", "exec":
-		if code := checkProject(ctx, cmd.name, o, stderr); code != exitOK {
+		p, hosts, code := checkProject(ctx, cmd.name, o, stderr)
+		if code != exitOK {
 			return code
 		}
+		helpers, err := loadHelpers()
+		if err != nil {
+			fmt.Fprintf(stderr, "winch %s: %v\n", cmd.name, err)
+			return exitFailed
+		}
+		if len(helpers) == 0 {
+			fmt.Fprintf(stderr, "winch %s: a winch built with go install cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh\n", cmd.name)
+			return exitFailed
+		}
+		if cmd.name == "exec" {
+			return runExec(ctx, p, hosts, o, stdin, stdout, stderr, helpers)
+		}
+		connect(ctx, cmd.name, p, hosts, o, stderr, helpers)
 	}
 	fmt.Fprintf(stderr, "winch %s: not implemented\n", cmd.name)
 	return exitFailed
@@ -160,16 +192,16 @@ func loadProject(ctx context.Context, name string, o options, stderr io.Writer) 
 }
 
 // checkProject loads the project and checks the names that select its
-// hosts and stages.
-func checkProject(ctx context.Context, name string, o options, stderr *filter) int {
+// hosts and stages. It returns the hosts that the command selects.
+func checkProject(ctx context.Context, name string, o options, stderr *filter) (*project.Project, []*project.Host, int) {
 	p, code := loadProject(ctx, name, o, stderr)
 	if code != exitOK {
-		return code
+		return nil, nil, code
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
-		return exitFailed
+		return nil, nil, exitFailed
 	}
 	path, shown := project.AgeKey(os.Getenv("WINCH_AGE_KEY"), home)
 	if err := p.ReadSecrets(ctx, path, shown, nil); err != nil {
@@ -178,30 +210,31 @@ func checkProject(ctx context.Context, name string, o options, stderr *filter) i
 		} else {
 			fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
 		}
-		return exitFailed
+		return nil, nil, exitFailed
 	}
 	stderr.add(p.Plaintexts())
 	if len(p.Hosts) == 0 {
 		fmt.Fprintf(stderr, "winch %s: the project has no hosts\n", name)
-		return exitUsage
+		return nil, nil, exitUsage
 	}
+	hosts := p.Hosts
 	if o.hosts != nil {
-		if _, err := p.Select(o.hosts); err != nil {
+		if hosts, err = p.Select(o.hosts); err != nil {
 			flag := "--hosts"
 			if name == "exec" {
 				flag = "hosts"
 			}
 			fmt.Fprintf(stderr, "winch %s: %s %v\n", name, flag, err)
-			return exitUsage
+			return nil, nil, exitUsage
 		}
 	}
 	if o.stages != nil {
 		if _, err := p.SelectStages(o.stages); err != nil {
 			fmt.Fprintf(stderr, "winch %s: --stages %v\n", name, err)
-			return exitUsage
+			return nil, nil, exitUsage
 		}
 	}
-	return exitOK
+	return p, hosts, exitOK
 }
 
 func isHelp(arg string) bool {
