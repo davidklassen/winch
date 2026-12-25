@@ -97,6 +97,7 @@ func docExitCodes() string {
 		fmt.Fprintf(&b, "  %d  %s\n", c.code, c.text)
 	}
 	fmt.Fprintf(&b, "\nWhen several apply, winch exits with %d, else %d, else %d.\n", exitUsage, exitFailed, exitChange)
+	fmt.Fprintf(&b, "\nOn one host, winch exec exits with the exit code of the command,\nor with %d after an error, such as an unreachable host. ssh does the same.\n", exitExec)
 	return b.String()
 }
 

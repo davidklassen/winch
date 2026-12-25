@@ -42,7 +42,7 @@ func TestDocTopics(t *testing.T) {
 			"--user <name>", "--yes", "--exit-code", "--timeout <duration>",
 			"-h, --help",
 		}},
-		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 "}},
+		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 ", "or with 255 after an error"}},
 		{"project", []string{"!include", "name", "stages", "parallelism", "healthcheck", "stable", "timeout"}},
 		{"hosts", []string{"address", "user", "groups", "vars", "--user", "amd64 or arm64",
 			"sh, coreutils, and gzip", "sudo without a password", "/var/lib/winch",

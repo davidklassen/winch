@@ -83,10 +83,10 @@ func TestExec(t *testing.T) {
 	dir := project(t, "hosts: {exec: }\n", "")
 
 	// Output: on one host, the stdout and stderr of the command pass as
-	// they are. Commands: exit code 1 for a host that failed.
+	// they are, and winch exits with the exit code of the command.
 	t.Run("stdout, stderr, and the exit code", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "exec", "--", "echo out; echo err >&2; exit 3")
-		check(t, code, stdout, stderr, 1, "out\n", "err\nexec: exit status 3\n")
+		check(t, code, stdout, stderr, 3, "out\n", "err\n")
 	})
 
 	// Output: what exec saves has the same bytes as on the host.
@@ -116,12 +116,13 @@ func TestExec(t *testing.T) {
 	// 022, and with nothing from the login in its environment.
 	t.Run("sh -e as root in /", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "exec", "--", "id", "-un;", "pwd; echo ${SSH_CONNECTION:-clean} ${SUDO_USER:-clean}; umask; locale charmap; echo $USER $LOGNAME; false; echo no")
-		check(t, code, stdout, stderr, 1, "root\n/\nclean clean\n0022\nUTF-8\nroot root\n", "exec: exit status 1\n")
+		check(t, code, stdout, stderr, 1, "root\n/\nclean clean\n0022\nUTF-8\nroot root\n", "")
 	})
 
+	// Output: on one host, winch exits with 255 after an error.
 	t.Run("a command that a signal ends", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "exec", "--", "kill -9 $$")
-		check(t, code, stdout, stderr, 1, "", "exec: the command was killed by signal 9\n")
+		check(t, code, stdout, stderr, 255, "", "exec: the command was killed by signal 9\n")
 	})
 
 	// Modules: a command has ended when its shell has ended.
@@ -143,7 +144,7 @@ func TestExec(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := cmd.Wait()
-		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 || stderr.String() != "exec: interrupted\n" {
+		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 255 || stderr.String() != "exec: interrupted\n" {
 			t.Errorf("got %v, stderr %q", err, stderr.String())
 		}
 		if out := vm.MustRun(t, "sleep 1; pgrep -x sleep || echo stopped"); out != "stopped\n" {
@@ -187,7 +188,7 @@ func TestExec(t *testing.T) {
 	// that runs longer gets SIGTERM, with the processes it started.
 	t.Run("--timeout", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "--timeout", "2s", "exec", "--", `trap "echo bye; exit" TERM; sleep 1234 & wait`)
-		check(t, code, stdout, stderr, 1, "bye\n", "exec: the command ran longer than its limit of 2s\n")
+		check(t, code, stdout, stderr, 255, "bye\n", "exec: the command ran longer than its limit of 2s\n")
 		if r, err := vm.Run(t.Context(), "pgrep -x sleep"); err != nil || r.Code != 1 {
 			t.Errorf("the command still runs: %+v %v", r, err)
 		}
@@ -382,7 +383,7 @@ Host shared
 	t.Run("an unknown host key", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "strict", "--", "true")
 		fix, ok := strings.CutPrefix(strings.TrimSpace(stderr), "strict: unreachable: ssh does not know the host key; accept it with ")
-		if code != 1 || stdout != "" || !ok {
+		if code != 255 || stdout != "" || !ok {
 			t.Fatalf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		// The option answers the question that ssh asks a person.
@@ -396,7 +397,7 @@ Host shared
 	t.Run("a key that needs a passphrase", func(t *testing.T) {
 		one.MustRun(t, "useradd -m locked")
 		code, stdout, stderr := winch(t, dir, "", "exec", "--user", "locked", "locked", "--", "true")
-		if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "locked: unreachable: ") || !strings.HasSuffix(stderr, "Permission denied (publickey); if your key has a passphrase, run ssh-add\n") {
+		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "locked: unreachable: ") || !strings.HasSuffix(stderr, "Permission denied (publickey); if your key has a passphrase, run ssh-add\n") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
@@ -412,7 +413,7 @@ Host shared
 	// option, -V makes ssh print its version and exit with 0.
 	t.Run("a name like an option", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "option", "--", "true")
-		if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "-V: unreachable: ") {
+		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "-V: unreachable: ") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
@@ -429,7 +430,7 @@ Host shared
 	t.Run("a host that sends nothing", func(t *testing.T) {
 		start := time.Now()
 		code, stdout, stderr := winch(t, dir, "", "exec", "silent", "--", "true")
-		if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "silent: unreachable") {
+		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "silent: unreachable") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		if d := time.Since(start); d < 14*time.Second || d > 25*time.Second {
@@ -447,7 +448,7 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 	// not ask for a password.
 	t.Run("user without sudo", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "nosudo", "--", "true")
-		if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo without a password: sudo") {
+		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo without a password: sudo") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		code, _, stderr = winch(t, dir, "", "plan", "--hosts", "nosudo")
@@ -467,7 +468,7 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 		}
 		one.MustRun(t, "rm /root/.bashrc && chsh -s /usr/sbin/nologin nosudo")
 		code, stdout, stderr := winch(t, dir, "", "exec", "nosudo", "--", "true")
-		check(t, code, stdout, stderr, 1, "", "nosudo: the login did not run winch's command: This account is currently not available.\n")
+		check(t, code, stdout, stderr, 255, "", "nosudo: the login did not run winch's command: This account is currently not available.\n")
 		one.MustRun(t, "chsh -s /bin/bash nosudo")
 	})
 
@@ -479,7 +480,7 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 		code, stdout, stderr := winch(t, dir, "", "exec", "--user", "root", "nosudo", "--", "id -un")
 		check(t, code, stdout, stderr, 0, "root\n", "")
 		code, _, stderr = winch(t, dir, "", "exec", "nosudo", "--", "true")
-		if code != 1 || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo without a password: ") || !strings.Contains(stderr, "not found") {
+		if code != 255 || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo without a password: ") || !strings.Contains(stderr, "not found") {
 			t.Errorf("got exit %d, stderr %q", code, stderr)
 		}
 	})
@@ -641,7 +642,7 @@ func TestExecFrozenHost(t *testing.T) {
 	if err := vm.Thaw(); err != nil {
 		t.Fatal(err)
 	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 1 || !strings.HasPrefix(stderr.String(), "frozen: unreachable") {
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 255 || !strings.HasPrefix(stderr.String(), "frozen: unreachable") {
 		t.Errorf("got %v, stderr %q", err, stderr.String())
 	}
 	if d := time.Since(start); d < 30*time.Second || d > 70*time.Second {

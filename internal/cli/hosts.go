@@ -146,6 +146,7 @@ func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o o
 	type result struct {
 		out, errOut *hostWriter
 		done        chan struct{}
+		code        int
 		err         error
 	}
 	if !piped(stdin) {
@@ -177,7 +178,7 @@ func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o o
 			if r.errOut.raw {
 				errOut.texts = nil
 			}
-			r.err = execHost(ctx, target(p, h, o), helpers, strings.Join(o.command, " "), o.timeout, input, out, errOut)
+			r.code, r.err = execHost(ctx, target(p, h, o), helpers, strings.Join(o.command, " "), o.timeout, input, out, errOut)
 			out.flush()
 			errOut.flush()
 		}()
@@ -192,28 +193,30 @@ func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o o
 		<-r.done
 		r.out.end()
 		r.errOut.end()
+		if len(hosts) == 1 && r.err == nil {
+			return r.code
+		}
+		if r.err == nil && r.code != 0 {
+			r.err = fmt.Errorf("exit status %d", r.code)
+		}
 		if r.err != nil {
 			fmt.Fprintln(&hostWriter{w: stderr, prefix: h.Name + ": ", live: true}, r.err)
 			code = exitFailed
+			if len(hosts) == 1 {
+				code = exitExec
+			}
 		}
 	}
 	return code
 }
 
-func execHost(ctx context.Context, t remote.Target, helpers map[string]remote.Helper, script string, limit time.Duration, stdin io.Reader, stdout, stderr io.Writer) error {
+func execHost(ctx context.Context, t remote.Target, helpers map[string]remote.Helper, script string, limit time.Duration, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	c, err := remote.Dial(ctx, t, helpers)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer c.Close()
-	code, err := c.Run(script, limit, stdin, stdout, stderr)
-	if err != nil {
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("exit status %d", code)
-	}
-	return nil
+	return c.Run(script, limit, stdin, stdout, stderr)
 }
 
 // connect connects to the hosts of a plan or an apply, takes each for the
