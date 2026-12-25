@@ -20,6 +20,9 @@ const (
 	exitFailed
 	exitChange
 	exitUsage
+	// exec on one host passes the exit code of the command, so an error
+	// has the exit code that ssh uses for its own errors.
+	exitExec = 255
 )
 
 type command struct {
@@ -49,12 +52,12 @@ on one host, exec works as ssh does:
 the command's stdout and stderr pass as they are, with no host name
 output into a pipe or a file is exact, and secrets in it are not hidden
 the command reads winch's stdin when that is a pipe or a file, and /dev/null otherwise
+exec exits with the exit code of the command, or with 255 after an error, such as an unreachable host
 
 on several hosts, every line of output starts with the host:
     web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
     db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
 the hosts print one after the other, in the order of the project; each gets all of stdin
-
 a command that fails prints web1.shop.com: exit status 3 on stderr, and winch exits with 1`},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key"},
 	{name: "fmt", text: "format the project files",
