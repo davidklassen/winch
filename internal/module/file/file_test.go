@@ -182,7 +182,7 @@ func TestSecretContent(t *testing.T) {
 	}
 	// The file changed on the host: its lines can hold any secret.
 	h.Files["/etc/app.env"].Content = []byte("workers = 9\nKEY=other\n")
-	want = "~\n@@ -1,2 +1,2 @@\n-" + module.Hidden + "\n-KEY=(secret)\n+workers = 4\n+KEY=(secret) (secret value changed)"
+	want = "~\n@@ -1,2 +1,2 @@\n-" + Hidden + "\n-KEY=(secret)\n+workers = 4\n+KEY=(secret) (secret value changed)"
 	if got := apply(t, h, kv); got != want {
 		t.Errorf("a file that someone changed: got %q, want %q", got, want)
 	}
@@ -191,7 +191,7 @@ func TestSecretContent(t *testing.T) {
 	if got := apply(t, h, kv); got != "~\n@@ -2 +1,0 @@\n-KEY=(secret)" {
 		t.Errorf("the secret goes: got %q", got)
 	}
-	if rec, err := module.ReadRecord(t.Context(), h, "/etc/app.env"); rec != nil || err != nil {
+	if rec, err := readRecord(t.Context(), h, "/etc/app.env"); rec != nil || err != nil {
 		t.Errorf("the record stays: %v %v", rec, err)
 	}
 	// absent: true deletes the record with the file.
@@ -382,10 +382,10 @@ func TestPlanShowsWhatApplyDoes(t *testing.T) {
 func TestEmptySecret(t *testing.T) {
 	h := modtest.New()
 	h.Put("/etc/app.env", "a=1\ntoken=tk-12345\n")
-	if got := apply(t, h, map[string]any{"path": "/etc/app.env", "content": "a=1\n<>"}); got != "~\n@@ -2 +1,0 @@\n-"+module.Hidden {
+	if got := apply(t, h, map[string]any{"path": "/etc/app.env", "content": "a=1\n<>"}); got != "~\n@@ -2 +1,0 @@\n-"+Hidden {
 		t.Errorf("a secret part without text at the end: got %q", got)
 	}
-	if _, ok := h.Files[module.RecordPath(h, "/etc/app.env")]; !ok {
+	if _, ok := h.Files[recordPath(h, "/etc/app.env")]; !ok {
 		t.Error("the file has no record")
 	}
 	if got := apply(t, h, map[string]any{"path": "/etc/app.env", "content": "a=1\nKEY=<>\n"}); got != "~\n@@ -1,0 +2 @@\n+KEY=(secret)" {
@@ -399,14 +399,14 @@ func TestEmptySecret(t *testing.T) {
 func TestEmptyRecord(t *testing.T) {
 	h := modtest.New()
 	h.Put("/etc/app/env", "KEY=old\n")
-	h.Put(module.RecordPath(h, "/etc/app/env"), "")
-	if got := apply(t, h, map[string]any{"path": "/etc/app/env", "content": "KEY=none\n"}); got != "~\n@@ -1 +1 @@\n-"+module.Hidden+"\n+KEY=none" {
+	h.Put(recordPath(h, "/etc/app/env"), "")
+	if got := apply(t, h, map[string]any{"path": "/etc/app/env", "content": "KEY=none\n"}); got != "~\n@@ -1 +1 @@\n-"+Hidden+"\n+KEY=none" {
 		t.Errorf("content: got %q", got)
 	}
 	if got := apply(t, h, map[string]any{"path": "/etc/app/env", "content": "KEY=new\n"}); got != "~\n@@ -1 +1 @@\n-KEY=none\n+KEY=new" {
 		t.Errorf("after the write: got %q", got)
 	}
-	h.Put(module.RecordPath(h, "/etc/app/env"), "")
+	h.Put(recordPath(h, "/etc/app/env"), "")
 	if got := apply(t, h, map[string]any{"path": "/etc/app/env", "absent": true}); got != "-" || h.Text("/etc/app/env") != "(no file)" {
 		t.Errorf("absent: got %q", got)
 	}
