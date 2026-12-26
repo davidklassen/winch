@@ -26,7 +26,9 @@ var topics = []struct {
 	{"values", "where a value is set, and which one wins", text(docValues)},
 	{"expressions", "!expr, !tpl, and template files", text(docExpressions)},
 	{"facts", "what winch knows about a host", text(docFacts)},
-	{"secrets", "encrypted values and the age key", text(docSecrets)},
+	{"secrets", "encrypted values, the age key, and secrets in output", text(docSecrets)},
+	{"plan", "what winch plan prints, and its marks", text(docPlan)},
+	{"apply", "the question of winch apply, and what it prints", text(docApply)},
 }
 
 func text(s string) func() string {
@@ -70,6 +72,9 @@ func docFlags() string {
 	b.WriteString("flags\n\n")
 	for _, f := range flags {
 		fmt.Fprintf(&b, "%-25s  %s\n  %s\n", strings.TrimSpace(f.name+" "+f.arg), strings.Join(f.cmds, ", "), f.text)
+		if f.more != "" {
+			fmt.Fprintf(&b, "  %s\n", strings.ReplaceAll(f.more, "\n", "\n  "))
+		}
 	}
 	fmt.Fprintf(&b, "%-25s  all\n  show the usage of the command\n", "-h, --help")
 	b.WriteString(`
@@ -87,17 +92,19 @@ func docExitCodes() string {
 		text string
 	}{
 		{exitOK, "success"},
-		{exitFailed, "a host failed or was unreachable; other hosts may have changed"},
-		{exitChange, "plan --exit-code: the plan has a change"},
-		{exitUsage, "nothing changed: the project or the command line is wrong, or apply has no terminal and no --yes"},
+		{exitFailed, "a host failed or could not be reached"},
+		{exitChange, "winch plan --exit-code: there is something to change"},
+		{exitUsage, "winch did not start: the project or the command line has an\n     error, or apply had no terminal and no --yes"},
 	}
 	var b strings.Builder
 	b.WriteString("exit codes\n\n")
 	for _, c := range codes {
 		fmt.Fprintf(&b, "  %d  %s\n", c.code, c.text)
 	}
-	fmt.Fprintf(&b, "\nWhen several apply, winch exits with %d, else %d, else %d.\n", exitUsage, exitFailed, exitChange)
-	fmt.Fprintf(&b, "\nOn one host, winch exec exits with the exit code of the command,\nor with %d after an error, such as an unreachable host. ssh does the same.\n", exitExec)
+	fmt.Fprintf(&b, "\nAfter %d, other hosts may have changed. After %d, no host has changed.\n", exitFailed, exitUsage)
+	fmt.Fprintf(&b, "\nWhen two of these are true, winch exits with %d before %d, and with %d\nbefore %d.\n", exitUsage, exitFailed, exitFailed, exitChange)
+	fmt.Fprintf(&b, "\nAnswering no to winch apply is not an error. winch exits with %d, or\nwith %d when a host failed in the plan.\n", exitOK, exitFailed)
+	fmt.Fprintf(&b, "\nwinch exec on one host exits with the exit code of the command, or\nwith %d when it could not run it, as ssh does.\n", exitExec)
 	return b.String()
 }
 
@@ -161,6 +168,9 @@ func runDoc(topic string, mods []*module.Module, stdout, stderr io.Writer) int {
 }
 
 func fieldType(f *module.Field) string {
+	if f.Shown != "" {
+		return f.Shown
+	}
 	if f.Required {
 		return f.Type.String() + ", required"
 	}

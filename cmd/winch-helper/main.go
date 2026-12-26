@@ -38,5 +38,5 @@ func run() error {
 		io.Copy(w, os.Stdin) //nolint:errcheck // the end of the requests, whatever the reason
 		w.Close()            //nolint:errcheck // a pipe close does not fail
 	}()
-	return helper.Serve(helper.Dir, r, os.Stdout)
+	return helper.Serve(helper.Dir, helper.Grace, r, os.Stdout)
 }

@@ -32,6 +32,10 @@ type Target struct {
 	Config  string // the SSH config file of the project
 }
 
+// ErrUnreachable is the error of a host that ssh cannot reach, or that
+// stops answering.
+var ErrUnreachable = errors.New("unreachable")
+
 type Helper struct {
 	Sum string // the SHA-256 hash of the program
 	Gz  []byte // the program, compressed with gzip
@@ -140,6 +144,7 @@ type Conn struct {
 	dec   *gob.Decoder
 	// wait waits for the end of the connection and returns why it ended.
 	wait func() error
+	lost error
 }
 
 // Dial connects to a host and starts the helper there. The connection
@@ -177,7 +182,10 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper) (*Conn, erro
 			case strings.Contains(text, "Permission denied ("):
 				text = strings.TrimSuffix(text, ".") + "; if your key has a passphrase, run ssh-add"
 			}
-			return errors.New(strings.TrimSuffix("unreachable: "+text, ": "))
+			if text == "" {
+				return ErrUnreachable
+			}
+			return fmt.Errorf("%w: %s", ErrUnreachable, text)
 		case text != "":
 			return errors.New(text)
 		case err != nil:
@@ -228,8 +236,13 @@ func newConn(w io.WriteCloser, r io.Reader, wait func() error) *Conn {
 // Close ends the connection. The helper then stops its command, and the
 // host is free for the next run.
 func (c *Conn) Close() {
-	c.stdin.Close() //nolint:errcheck // wait reports a broken connection
-	c.wait()        //nolint:errcheck // the caller ends the connection
+	c.end()
+	c.wait() //nolint:errcheck // the caller ends the connection
+}
+
+// Lost returns why the connection has ended, or nil while it works.
+func (c *Conn) Lost() error {
+	return c.lost
 }
 
 // When the connection is gone, send fails without an error: the read of
@@ -238,13 +251,27 @@ func (c *Conn) send(req helper.Request) {
 	c.enc.Encode(req) //nolint:errcheck // see above
 }
 
+// request sends a request that has no output, and returns its reply. The
+// connection carries one request at a time, so the end of ctx ends the
+// connection.
+func (c *Conn) request(ctx context.Context, req helper.Request) (helper.Reply, error) {
+	defer context.AfterFunc(ctx, c.end)()
+	c.send(req)
+	return c.receive(io.Discard, io.Discard, nil)
+}
+
+func (c *Conn) end() {
+	c.stdin.Close() //nolint:errcheck // wait reports a broken connection
+}
+
 // receive returns the reply that ends a request. It passes the output of a
 // command to stdout and stderr.
 func (c *Conn) receive(stdout, stderr io.Writer, acks chan<- struct{}) (helper.Reply, error) {
 	for {
 		var r helper.Reply
 		if err := c.dec.Decode(&r); err != nil {
-			return r, c.wait()
+			c.lost = c.wait()
+			return r, c.lost
 		}
 		if r.Ack {
 			acks <- struct{}{}
@@ -256,34 +283,79 @@ func (c *Conn) receive(stdout, stderr io.Writer, acks chan<- struct{}) (helper.R
 		if _, err := stderr.Write(r.Stderr); err != nil {
 			return r, err
 		}
-		if r.Done && r.Err != "" {
-			return r, errors.New(r.Err)
-		}
 		if r.Done {
-			return r, nil
+			return r, r.Error()
 		}
 	}
 }
 
 // Lock takes the host for a run. When another run holds the host, Lock
 // fails, and the error names that run.
-func (c *Conn) Lock(name string) error {
-	c.send(helper.Request{Lock: name})
-	_, err := c.receive(io.Discard, io.Discard, nil)
+func (c *Conn) Lock(ctx context.Context, name string) error {
+	_, err := c.request(ctx, helper.Request{Lock: name})
 	return err
 }
 
-func (c *Conn) Facts() (helper.Facts, error) {
-	c.send(helper.Request{Facts: true})
-	r, err := c.receive(io.Discard, io.Discard, nil)
+func (c *Conn) Facts(ctx context.Context) (helper.Facts, error) {
+	r, err := c.request(ctx, helper.Request{Facts: true})
 	return r.Facts, err
 }
 
 // Run runs a script on the host through sh -e, as root, in /, with a clean
 // environment. It returns the exit code of the script. Run does not wait
 // for stdin when the script ends first.
-func (c *Conn) Run(script string, limit time.Duration, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	c.send(helper.Request{Run: &helper.Command{Script: script, Limit: limit}})
+func (c *Conn) Run(ctx context.Context, script string, limit time.Duration, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	r, err := c.command(ctx, helper.Request{Run: &helper.Command{Script: script, Limit: limit}}, stdin, stdout, stderr)
+	return r.Code, err
+}
+
+// Command runs a command of a step: its stdin is empty, and its stdout and
+// stderr go to output in the order the command wrote them.
+func (c *Conn) Command(ctx context.Context, cmd helper.Command, output io.Writer) (int, error) {
+	cmd.Merge = true
+	r, err := c.command(ctx, helper.Request{Run: &cmd}, strings.NewReader(""), output, output)
+	return r.Code, err
+}
+
+// Stderr runs a command of a step as Command does, and writes only its
+// stderr to stderr.
+func (c *Conn) Stderr(ctx context.Context, cmd helper.Command, stderr io.Writer) (int, error) {
+	r, err := c.command(ctx, helper.Request{Run: &cmd}, strings.NewReader(""), io.Discard, stderr)
+	return r.Code, err
+}
+
+// The errors of Stat, Read, Remove, and Write do not name the path.
+
+func (c *Conn) Stat(ctx context.Context, path string) (helper.Info, error) {
+	r, err := c.request(ctx, helper.Request{Stat: path})
+	return r.Info, err
+}
+
+func (c *Conn) Read(ctx context.Context, path string) ([]byte, error) {
+	r, err := c.request(ctx, helper.Request{Read: path})
+	return r.Content, err
+}
+
+func (c *Conn) Remove(ctx context.Context, path string) error {
+	_, err := c.request(ctx, helper.Request{Remove: path})
+	return err
+}
+
+// Write writes a file. It returns the exit code of the Validate command of
+// the file, whose output goes to output. validate tells whether the error
+// is the one of that command, and not of the write.
+func (c *Conn) Write(ctx context.Context, f helper.File, output io.Writer) (code int, validate bool, err error) {
+	if f.Validate == "" {
+		_, err := c.request(ctx, helper.Request{Write: &f})
+		return 0, false, err
+	}
+	r, err := c.command(ctx, helper.Request{Write: &f}, strings.NewReader(""), output, output)
+	return r.Code, r.Validate, err
+}
+
+func (c *Conn) command(ctx context.Context, req helper.Request, stdin io.Reader, stdout, stderr io.Writer) (helper.Reply, error) {
+	defer context.AfterFunc(ctx, c.end)()
+	c.send(req)
 	// After the script has ended, nothing of stdin goes to the helper: the
 	// next script would read it.
 	var mu sync.Mutex
@@ -321,5 +393,5 @@ func (c *Conn) Run(script string, limit time.Duration, stdin io.Reader, stdout, 
 	mu.Lock()
 	close(done)
 	mu.Unlock()
-	return r.Code, err
+	return r, err
 }

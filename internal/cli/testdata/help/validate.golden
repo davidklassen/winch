@@ -1,6 +1,7 @@
 usage: winch validate [flags]
 
-check the project, without SSH or the age key
+Check the project for errors. It does not connect to the hosts and
+does not need the age key.
 
 flags:
-  --set vars.<name>=<value>  a value for this run, read as YAML; it is never secret
+  --set vars.<name>=<value>  set a value for this run

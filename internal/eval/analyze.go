@@ -77,6 +77,11 @@ func (a *analysis) walk(n ast.Node, s *scope) {
 		}
 		return
 	case *ast.MemberNode:
+		// A key that is computed can be "facts".
+		if _, ok := n.Property.(*ast.IntegerNode); !ok {
+			_, ok := n.Property.(*ast.StringNode)
+			a.uses.Facts = a.uses.Facts || !ok
+		}
 		var props []string
 		var base ast.Node = n
 		for {
@@ -94,6 +99,7 @@ func (a *analysis) walk(n ast.Node, s *scope) {
 		if len(props) == 0 {
 			break
 		}
+		a.uses.Facts = a.uses.Facts || slices.Contains(props, "facts")
 		if id, ok := base.(*ast.IdentifierNode); ok && id.Value == "vars" {
 			a.uses.Vars = append(a.uses.Vars, Read{Name: props[0], Off: a.off + base.Location().From})
 			return
@@ -116,9 +122,6 @@ func (a *analysis) walk(n ast.Node, s *scope) {
 				a.uses.AllHostVars = true
 			case props[0] == "facts":
 				a.fact(base, props[1:])
-				if id, ok := base.(*ast.IdentifierNode); !ok || id.Value != "host" {
-					a.uses.PeerFacts = true
-				}
 			}
 		}
 		a.walk(base, s)
@@ -368,10 +371,15 @@ func (lb *labeler) label(n ast.Node) *Label {
 				return SecretLabel()
 			}
 			if k, ok := pair.Key.(*ast.StringNode); ok {
-				l.Keys[k.Value] = lb.label(pair.Value)
+				// A map can have one key twice.
+				l.Keys[k.Value] = union(l.Keys[k.Value], lb.label(pair.Value))
 			} else {
 				l.Each = union(l.Each, lb.label(pair.Value))
 			}
+		}
+		// A key that is computed can be one of the keys that are written.
+		for k := range l.Keys {
+			l.Keys[k] = union(l.Keys[k], l.Each)
 		}
 		return Clean(l)
 	case *ast.BinaryNode:

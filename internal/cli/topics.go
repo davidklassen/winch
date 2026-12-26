@@ -111,9 +111,9 @@ ssh asks no questions during a run. Before the first run:
   - accept the key of each host: run ssh <host> once
   - add a key that has a passphrase to the agent: run ssh-add
 
-A host that does not answer for 45 seconds is unreachable. winch does
-not use a shared connection (ControlMaster), the forwardings, or the
-RemoteCommand of your SSH config.
+winch gives up on a host that does not answer within 45 seconds. winch
+does not use a shared connection (ControlMaster), the forwardings, or
+the RemoteCommand of your SSH config.
 
 A host needs:
 
@@ -128,9 +128,8 @@ there. It keeps the helper and its state in /var/lib/winch, which only
 root can read. To remove winch from a host, delete /var/lib/winch;
 pending handlers and health checks are lost.
 
-One plan or apply runs on a host at a time. A second one fails on that
-host: its error names the first run, and the command that ends that run
-if it is gone. exec works at any time.
+Only one plan or apply can run on a host at a time. A second one fails
+on that host and says who runs the first. exec works at any time.
 
 You put a host in a group in its groups list. The top-level groups key
 only sets the values of a group.
@@ -172,8 +171,7 @@ With loop, the handler runs once, even when several elements changed
 something.
 
 A recipe step can have name, hosts, when, and vars, but not loop or
-on_change. Its when and vars see the values where the step is written,
-not the defaults of the recipe.
+on_change. Its when and vars cannot read the defaults of the recipe.
 `
 
 const docHandlers = `handlers
@@ -329,8 +327,8 @@ Expressions read the facts of a host as host.facts.<name>:
   ssh.ed25519, ssh.ecdsa, ssh.rsa  the host's public key, or ""
   net.ipv4, net.ipv6               the address of the default route, or ""
 
-These are all the facts. Each fact has the type of its example.
-os.version is text: compare it with "13", not 13.
+There are no other facts. os.version is text: compare it with "13",
+not 13.
 
 winch reads the facts of each host once, when the run starts. When an
 expression reads the facts of other hosts, winch connects to every host
@@ -368,10 +366,9 @@ it once, make the key with:
 
   age-plugin-yubikey --generate --touch-policy cached
 
-winch prints a secret as (secret). This also applies to a value made
-from a secret, such as a template that includes it, and to the result
-of an if that tests a secret. winch prints a value of --set as plain
-text.
+A value made from a secret is also a secret: a template that includes
+one, or the result of an if that tests one. A value of --set is not a
+secret.
 
 winch exec on one host writes exact output into a pipe or a file, and
 does not hide secrets in it.
@@ -380,4 +377,172 @@ When an expression that reads a secret fails, winch shows only the
 file, line, and column:
 
   winch.yaml:5:12: the expression reads a secret, so its error is not shown
+
+Secrets in output
+
+winch prints (secret) in place of the value of each secret,
+everywhere: in the plan, in the lines of apply, in errors, and in the
+output of commands. It looks for the value itself, so it does not
+find a secret that a command prints in another form, such as base64.
+
+In a diff, a line looks the same before and after when only its
+secret changed. winch marks the new line:
+
+  ~ file /etc/app/env
+      @@ -2 +2 @@
+      -API_KEY=(secret)
+      +API_KEY=(secret) (secret value changed)
+
+To show such a diff, winch keeps a copy of each file that has
+secrets, with the secrets taken out, in /var/lib/winch on the host.
+When someone edited the file by hand, winch cannot tell whether a
+changed line holds a secret, and shows:
+
+  -(line hidden: may hold a secret)
+
+winch cannot hide a secret that is no longer in the project. An old
+password in a file that winch did not write shows in the diff.
+`
+const docPlan = `plan
+
+winch plan shows what winch apply would change. It does not change
+your hosts.
+
+  $ winch plan
+  web1.shop.com
+    nginx
+      ~ file /etc/nginx/nginx.conf
+          @@ -12 +12 @@
+          -    listen 80;
+          +    listen 8080;
+
+  db1.shop.com
+    postgres
+      ! cmd make install
+      ? line /etc/postgresql/17/main/pg_hba.conf
+          known after cmd make install
+      ! cmd pg_ctlcluster 17 main reload
+          runs every time
+
+  3 hosts: 2 to change, 1 unchanged
+
+The plan lists the steps that would change something, by host and by
+recipe. Steps and hosts with nothing to change are left out. A change
+to a file is shown as a diff.
+
+Under a step, the plan also shows what apply will run or create for
+it: the whole command of a cmd step with its user and dir, the
+validate command of a file, and the directories and the owner, group,
+and mode of a new file.
+
+The mark in front of a step says what apply would do:
+
+  +  create
+  ~  change
+  -  remove
+  !  run a command
+  ?  not known yet; see below
+
+Commands
+
+winch cannot tell what a command will change. This has two effects on
+the plan.
+
+A cmd step without creates or unless runs on every apply. The plan
+shows it with "runs every time" and does not count it as a change, so
+a host that has only such steps is unchanged.
+
+A cmd step with creates or unless runs once, when it is needed, and
+can change a file that a later step looks at. When such a command
+will run, the plan cannot say what the later step will do, and shows
+it with ? and "known after" the command. apply works it out when it
+gets there. This affects line steps, file steps without content, and
+cmd steps with creates or unless.
+
+A cmd step with unless also shows ? after any earlier step that has a
+change, because winch cannot run the unless command against a change
+that is not made yet.
+
+Errors
+
+When winch cannot work out a step, it goes on with the rest and prints
+the errors after the plan, so one run shows you all of them:
+
+  web2.shop.com: nginx: file /etc/nginx/nginx.conf: templates/nginx.conf:14:9: vars.worker_count has no value
+
+  3 hosts: 1 to change, 1 unchanged, 1 failed
+
+winch plan then exits with 1. winch apply would not change a host
+that has an error.
+
+It is an error when two steps on one host manage the same file. Only
+line steps can share a file (winch doc line).
+
+In scripts
+
+With --exit-code, winch plan exits with 2 when there is something to
+change. A script can then tell no changes (0) from changes (2) and
+from an error (1). The plan goes to stdout and errors go to stderr.
+`
+
+const docApply = `apply
+
+winch apply shows the plan, asks you to confirm it, and then changes
+the hosts.
+
+  $ winch apply
+  web1.shop.com
+    nginx
+      + file /etc/nginx/conf.d/tune.conf
+      ...
+
+  Apply these changes? [y/N] y
+  web1.shop.com: nginx: + file /etc/nginx/conf.d/tune.conf
+  web1.shop.com: nginx: ! cmd nginx -s reload
+
+  3 hosts: 1 changed, 2 unchanged
+
+Answer y or yes to go on. Any other answer cancels: winch prints
+"nothing changed" and exits with 0. When there is nothing to change,
+winch does not ask.
+
+A script or a CI job has no terminal to answer in. Pass --yes to apply
+without the question:
+
+  winch apply --yes
+
+Without a terminal and without --yes, winch prints the plan and stops
+with exit code 3.
+
+While apply runs
+
+winch works on all hosts at the same time. On each host it runs the
+steps in order and prints a line for each change as it makes it.
+
+A host can change between the plan and your answer. So winch checks
+each step again right before it runs it, and does what the host needs
+at that moment. When a step needs no change any more, winch prints
+"already in place".
+
+When a step fails
+
+winch stops work on that host and goes on with the others. It prints
+the error at once. For a command, the output of the command follows,
+up to its last 64 KiB:
+
+  web1.shop.com: nginx: cmd nginx -t: exit status 1: nginx: [emerg] unknown directive "worker_conections"
+    nginx: configuration file /etc/nginx/nginx.conf test failed
+  db1.shop.com: unreachable: ssh: connect to host db1.shop.com port 22: Connection timed out
+
+At the end, winch lists the hosts that did not finish:
+
+  web1.shop.com: failed after 2 changes
+  web2.shop.com: failed, no changes
+  db1.shop.com: unreachable
+  app2.shop.com: interrupted after 3 changes
+
+winch does not undo the changes it made before a failure. Fix the
+problem and run winch apply again. It skips the steps that are done.
+
+Ctrl-C stops all hosts and the commands that are running on them.
 `

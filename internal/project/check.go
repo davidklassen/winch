@@ -75,12 +75,12 @@ func (c *checker) value(b binding, name string, missing bool) {
 
 // runs reports whether any of the steps selects the host.
 func runs(steps []*Step, h *Host) bool {
-	return slices.ContainsFunc(steps, func(st *Step) bool { return st.hostSet == nil || st.hostSet[h.Name] })
+	return slices.ContainsFunc(steps, func(st *Step) bool { return st.On(h) })
 }
 
 func (c *checker) stepList(steps []*Step, s *Scope, triggered map[*Handler]bool) {
 	for _, st := range steps {
-		if st.hostSet != nil && !st.hostSet[s.host.Name] {
+		if !st.On(s.host) {
 			continue
 		}
 		c.reads(st.reads, s, c.steps)

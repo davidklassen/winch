@@ -22,6 +22,9 @@ linters:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+        # Where the error of a close matters, the code reads it.
+        - (*os.File).Close
+        - (*os.Root).Close
 
 formatters:
   enable:

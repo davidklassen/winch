@@ -128,6 +128,7 @@ func mapArg(name string, v any) (map[string]any, error) {
 // Expr is a compiled !expr.
 type Expr struct {
 	prog *vm.Program
+	src  string
 	Uses
 }
 
@@ -139,7 +140,7 @@ type Uses struct {
 	AllHostVars bool   // reads the vars of host or hosts, not by name
 	Host        bool   // reads host
 	Hosts       bool   // reads hosts
-	PeerFacts   bool   // reads the facts of hosts
+	Facts       bool   // reads facts
 	Item        []int  // the offsets of the reads of item
 }
 
@@ -153,15 +154,15 @@ type Read struct {
 func Compile(src string) (*Expr, []error) {
 	prog, err := expr.Compile(src, options...)
 	if err != nil {
-		return nil, []error{exprError(err, 0)}
+		return nil, []error{exprError(err, src, 0, false)}
 	}
-	e := &Expr{prog: prog}
+	e := &Expr{prog: prog, src: src}
 	a := &analysis{uses: &e.Uses}
 	a.walk(prog.Node(), nil)
 	return e, a.errs
 }
 
-const secretError = "the expression reads a secret, so its error is not shown"
+const SecretError = "the expression reads a secret, so its error is not shown"
 
 // hide returns the error of an evaluation. The error of an expression or a
 // template that reads a secret can hold the secret, or tell which branch
@@ -172,17 +173,40 @@ func hide(err error, secret bool) error {
 		e = &Error{Msg: err.Error()}
 	}
 	if secret {
-		return &Error{Off: e.Off, Msg: secretError}
+		return &Error{Off: e.Off, Msg: SecretError}
 	}
 	return e
 }
 
-// exprError turns an error of expr into an Error.
-func exprError(err error, off int) *Error {
+// runError is the text of an error of the library that has no plain
+// words.
+const runError = "the expression cannot run with these values"
+
+// exprError turns an error of expr into an Error. src is the text that
+// holds the expression at the offset off. An error of the type check or
+// of the run gets plain words and the line of the expression. Any other
+// error of the compiler is a syntax error and keeps the text of the
+// library.
+func exprError(err error, src string, off int, run bool) *Error {
+	msg := err.Error()
 	if fe, ok := errors.AsType[*file.Error](err); ok {
-		return &Error{Off: off + fe.From, Msg: unknownName(fe.Message)}
+		off, msg = off+fe.From, fe.Message
 	}
-	return &Error{Off: off, Msg: err.Error()}
+	return plainError(msg, src, off, run)
+}
+
+func plainError(msg, src string, off int, run bool) *Error {
+	text, ok := plain(msg)
+	switch {
+	case own.MatchString(msg):
+		return &Error{Off: off, Msg: msg}
+	case ok:
+	case run:
+		text = runError
+	default:
+		return &Error{Off: off, Msg: unknownName(msg)}
+	}
+	return &Error{Off: off, Msg: text + snippet(src, off)}
 }
 
 // names are the names that expressions see. hosts is before host, so that
@@ -214,7 +238,7 @@ func ParseTemplate(text string) (*Template, []error) {
 	t, err := template.New("", options...).Parse(text)
 	if err != nil {
 		if te, ok := errors.AsType[*template.Error](err); ok {
-			return nil, []error{&Error{Off: offset(text, te.Line, te.Column), Msg: unknownName(te.Message)}}
+			return nil, []error{plainError(te.Message, text, offset(text, te.Line, te.Column), false)}
 		}
 		return nil, []error{err}
 	}
@@ -294,7 +318,7 @@ func (x *Expr) Eval(e Env) (Value, error) {
 	l := (&labeler{names: labels}).label(x.prog.Node())
 	v, err := expr.Run(x.prog, env)
 	if err != nil {
-		err = exprError(err, 0)
+		err = exprError(err, x.src, 0, true)
 	} else {
 		v, err = normalize(v)
 	}
@@ -352,23 +376,14 @@ func (t *Template) exec(out *[]Piece, nodes []template.Node, env map[string]any,
 			l := (&labeler{names: labels}).label(n.Expr.Program.Node())
 			v, err := expr.Run(n.Expr.Program, env)
 			if err != nil {
-				return exprError(err, n.Expr.Location().From)
+				return exprError(err, t.text, n.Expr.Location().From, true)
 			}
-			s, ok := v.(string)
-			if ok && l != nil && l.Pieces != nil {
-				*out = append(*out, l.Pieces...)
-				break
-			}
-			if !ok {
-				sprint(out, v, l)
-				break
-			}
-			*out = append(*out, Piece{Text: s, Secret: l.HasSecret()})
+			sprint(out, v, l)
 		case *template.IfNode:
 			l := (&labeler{names: labels}).label(n.Cond.Program.Node())
 			v, err := expr.Run(n.Cond.Program, env)
 			if err != nil {
-				return exprError(err, n.Cond.Location().From)
+				return exprError(err, t.text, n.Cond.Location().From, true)
 			}
 			cond, ok := v.(bool)
 			if !ok {
@@ -398,11 +413,8 @@ func sprint(out *[]Piece, v any, l *Label) {
 	case !l.HasSecret():
 		*out = append(*out, Piece{Text: fmt.Sprint(v)})
 		return
-	case l.Pieces != nil:
-		*out = append(*out, l.Pieces...)
-		return
-	case l.Secret:
-		*out = append(*out, Piece{Text: fmt.Sprint(v), Secret: true})
+	case l.Secret || l.Pieces != nil:
+		*out = append(*out, l.pieces(fmt.Sprint(v))...)
 		return
 	}
 	switch x := v.(type) {
@@ -462,7 +474,7 @@ func (t *Template) loop(out *[]Piece, n *template.ForNode, env map[string]any, l
 	l := (&labeler{names: labels}).label(n.Collection.Program.Node())
 	v, err := expr.Run(n.Collection.Program, env)
 	if err != nil {
-		return exprError(err, at)
+		return exprError(err, t.text, at, true)
 	}
 	var body []Piece
 	loopEnv, loopLabels := maps.Clone(env), maps.Clone(labels)

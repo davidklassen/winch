@@ -35,9 +35,13 @@ func secretHelp(secret command) string {
 
 func commandHelp(cmd command) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\n\n%s\n", cmd.usage(), cmd.text)
-	if cmd.more != "" {
-		b.WriteString(cmd.more + "\n")
+	switch {
+	case cmd.help != "":
+		fmt.Fprintf(&b, "%s\n\n%s\n", cmd.usage(), cmd.help)
+	case cmd.more != "":
+		fmt.Fprintf(&b, "%s\n\n%s\n%s\n", cmd.usage(), cmd.text, cmd.more)
+	default:
+		fmt.Fprintf(&b, "%s\n\n%s\n", cmd.usage(), cmd.text)
 	}
 	header := "\nflags:\n"
 	for _, f := range flags {
@@ -47,6 +51,9 @@ func commandHelp(cmd command) string {
 		b.WriteString(header)
 		header = ""
 		fmt.Fprintf(&b, "  %-25s  %s\n", strings.TrimSpace(f.name+" "+f.arg), f.text)
+	}
+	if cmd.tail != "" {
+		fmt.Fprintf(&b, "\n%s\n", cmd.tail)
 	}
 	return b.String()
 }

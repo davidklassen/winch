@@ -185,12 +185,14 @@ func TestExec(t *testing.T) {
 	})
 
 	// Modules, Commands: --timeout is the limit of the command. A command
-	// that runs longer gets SIGTERM, with the processes it started.
+	// that runs longer gets SIGTERM, with its process group. A process
+	// that left the group goes on.
 	t.Run("--timeout", func(t *testing.T) {
-		code, stdout, stderr := winch(t, dir, "", "exec", "--timeout", "2s", "exec", "--", `trap "echo bye; exit" TERM; sleep 1234 & wait`)
+		code, stdout, stderr := winch(t, dir, "", "exec", "--timeout", "2s", "exec", "--",
+			`trap "echo bye; exit" TERM; setsid sleep 4321 >/dev/null 2>&1 & sleep 1234 & wait`)
 		check(t, code, stdout, stderr, 255, "bye\n", "exec: the command ran longer than its limit of 2s\n")
-		if r, err := vm.Run(t.Context(), "pgrep -x sleep"); err != nil || r.Code != 1 {
-			t.Errorf("the command still runs: %+v %v", r, err)
+		if got := vm.MustRun(t, "pgrep -x -a sleep; pkill -x sleep"); !strings.HasSuffix(got, " sleep 4321\n") || strings.Count(got, "\n") != 1 {
+			t.Errorf("the processes that still run: %q", got)
 		}
 	})
 
@@ -451,9 +453,9 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo without a password: sudo") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
-		code, _, stderr = winch(t, dir, "", "plan", "--hosts", "nosudo")
-		if code != 1 || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo") || !strings.HasSuffix(stderr, "\nwinch plan: not implemented\n") {
-			t.Errorf("got exit %d, stderr %q", code, stderr)
+		code, stdout, stderr = winch(t, dir, "", "plan", "--hosts", "nosudo")
+		if code != 1 || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo") {
+			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
 
@@ -501,7 +503,7 @@ func TestPlanConnects(t *testing.T) {
 
 	// Facts: each fact, compared with what the system says.
 	t.Run("facts", func(t *testing.T) {
-		facts, err := conn.Facts()
+		facts, err := conn.Facts(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -522,7 +524,7 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 			t.Errorf("a fact that every VM has is empty:\n%s", got)
 		}
 		vm.MustRun(t, "touch /var/run/reboot-required")
-		if facts, err = conn.Facts(); err != nil || !facts.RebootRequired {
+		if facts, err = conn.Facts(t.Context()); err != nil || !facts.RebootRequired {
 			t.Errorf("with /var/run/reboot-required: reboot_required is %v, %v", facts.RebootRequired, err)
 		}
 	})
@@ -531,12 +533,12 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 	// each for the run.
 	t.Run("plan and apply connect", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "plan", "--hosts", "plan")
-		check(t, code, stdout, stderr, 1, "", "winch plan: not implemented\n")
+		check(t, code, stdout, stderr, 0, "1 host: 0 to change, 1 unchanged\n", "")
 		if got := state(vm) + state(peer); got != "bin\nlock\n" {
 			t.Errorf("the state of the two hosts: %q", got)
 		}
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
-		check(t, code, stdout, stderr, 1, "", "winch apply: not implemented\n")
+		check(t, code, stdout, stderr, 0, "2 hosts: 0 to change, 2 unchanged\n", "")
 		if got := state(peer); got != "bin\nlock\n" {
 			t.Errorf("the state of the second host: %q", got)
 		}
@@ -546,22 +548,22 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 	// not stop the other hosts.
 	t.Run("another run holds the host", func(t *testing.T) {
 		peer.MustRun(t, "rm -r /var/lib/winch")
-		if err := conn.Lock("the run of a test\x1b[31m"); err != nil {
+		if err := conn.Lock(t.Context(), "the run of a test\x1b[31m"); err != nil {
 			t.Fatal(err)
 		}
 		code, stdout, stderr := winch(t, dir, "", "plan")
-		held := regexp.MustCompile(`^plan: another run holds the host: the run of a test\?\[31m \(helper process (\d+)\); if that run is gone, end it with sudo kill (\d+) on the host\nwinch plan: not implemented\n$`).FindStringSubmatch(stderr)
-		if code != 1 || stdout != "" || held == nil || held[1] != held[2] {
+		held := regexp.MustCompile(`^plan: the run of a test\?\[31m is running on this host; if it is gone, run sudo kill (\d+) on the host\n\n$`).FindStringSubmatch(stderr)
+		if code != 1 || stdout != "2 hosts: 0 to change, 1 unchanged, 1 failed\n" || held == nil {
 			t.Fatalf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		if got := state(peer); got != "bin\nlock\n" {
 			t.Errorf("the state of the other host: %q", got)
 		}
 		// The command of the run that holds the host stops with its helper.
-		go conn.Run("sleep 1234", time.Minute, strings.NewReader(""), io.Discard, io.Discard) //nolint:errcheck // the helper ends under it
+		go conn.Run(t.Context(), "sleep 1234", time.Minute, strings.NewReader(""), io.Discard, io.Discard) //nolint:errcheck // the helper ends under it
 		vm.MustRun(t, "until pgrep -x sleep; do sleep 0.1; done; kill "+held[1])
 		code, stdout, stderr = winch(t, dir, "", "plan")
-		check(t, code, stdout, stderr, 1, "", "winch plan: not implemented\n")
+		check(t, code, stdout, stderr, 0, "2 hosts: 0 to change, 2 unchanged\n", "")
 		if out := vm.MustRun(t, "pgrep -x sleep || echo stopped"); out != "stopped\n" {
 			t.Errorf("the command still runs: %s", out)
 		}
@@ -571,10 +573,11 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 	t.Run("facts that cannot be read", func(t *testing.T) {
 		vm.MustRun(t, "mv /etc/os-release /etc/os-release.off")
 		code, stdout, stderr := winch(t, dir, "", "plan")
-		check(t, code, stdout, stderr, 1, "", "plan: open /etc/os-release: no such file or directory\nwinch plan: not implemented\n")
+		const failed = "2 hosts: 0 to change, 1 unchanged, 1 failed\n"
+		check(t, code, stdout, stderr, 1, failed, "plan: open /etc/os-release: no such file or directory\n\n")
 		vm.MustRun(t, "grep -v '^ID=' /etc/os-release.off >/etc/os-release")
 		code, stdout, stderr = winch(t, dir, "", "plan")
-		check(t, code, stdout, stderr, 1, "", "plan: /etc/os-release has no ID\nwinch plan: not implemented\n")
+		check(t, code, stdout, stderr, 1, failed, "plan: /etc/os-release has no ID\n\n")
 		vm.MustRun(t, "mv /etc/os-release.off /etc/os-release")
 	})
 
@@ -583,14 +586,14 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 	t.Run("the facts of hosts outside --hosts", func(t *testing.T) {
 		peer.MustRun(t, "rm -r /var/lib/winch")
 		code, stdout, stderr := winch(t, dir, "", "plan", "--hosts", "plan")
-		check(t, code, stdout, stderr, 1, "", "winch plan: not implemented\n")
+		check(t, code, stdout, stderr, 0, "1 host: 0 to change, 1 unchanged\n", "")
 		if got := state(peer); got != "" {
 			t.Errorf("without a read of the facts of hosts, the other host has: %q", got)
 		}
 		dir := project(t, "hosts: {plan: , peer: , down: }\nvars:\n  peers: !expr map(hosts, .facts.net.ipv4)\n"+
 			"steps:\n  - recipe: {steps: []}\n    when: !expr vars.peers[0] == \"\"\n", "Host down\n  HostName 127.0.0.1\n  Port 1\n")
 		code, stdout, stderr = winch(t, dir, "", "plan", "--hosts", "plan")
-		if code != 1 || stdout != "" || !strings.HasPrefix(stderr, "down: unreachable: ") || !strings.HasSuffix(stderr, "\nwinch plan: not implemented\n") {
+		if code != 1 || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || !strings.HasPrefix(stderr, "plan: recipe: winch.yaml:5:10: read the facts of down: unreachable: ") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		if got := state(peer); got != "bin\n" {

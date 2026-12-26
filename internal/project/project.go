@@ -31,7 +31,10 @@ type Project struct {
 	Stages     []*Stage
 	Handlers   []*Handler
 	Secrets    []*value.Value
-	PeerFacts  bool // an expression reads the facts of hosts
+	PeerFacts  bool // one expression reads facts, and one uses hosts
+	// Unbuilt has an error for each part of the project that winch loads
+	// and cannot run yet.
+	Unbuilt []error
 
 	sets    []value.Entry // from --set
 	exprs   map[*value.Value]*eval.Expr
@@ -79,6 +82,7 @@ type Handler struct {
 
 // Recipe is a use of a recipe file.
 type Recipe struct {
+	Pos      value.Pos
 	Vars     []value.Entry // the defaults
 	Steps    []*Step
 	Handlers []*Handler
@@ -105,6 +109,11 @@ type Step struct {
 	reads   []read // the reads of the fields, in the scope of the step
 }
 
+// On tells whether the step runs on the host.
+func (s *Step) On(h *Host) bool {
+	return s.hostSet == nil || s.hostSet[h.Name]
+}
+
 // read is a read of vars.<name>.
 type read struct {
 	name string
@@ -124,6 +133,8 @@ type loader struct {
 	fileErrs  map[string]bool
 	allReads  map[string]bool // every name read anywhere
 	allVars   bool            // something reads the vars of a host not by name
+	facts     bool            // an expression reads facts
+	allHosts  bool            // an expression uses hosts
 	recipe    *Recipe         // the recipe whose scope the values being read are in
 	handlers  []*Handler      // the handlers of the recipe being read
 	item      bool            // the values being read can read item
@@ -262,6 +273,11 @@ func (l *loader) project(v *value.Value) {
 		}
 		l.errorf(pos, "a project has steps or stages, not both")
 	case stages != nil:
+		for _, e := range v.Map {
+			if e.Key == "stages" {
+				p.Unbuilt = append(p.Unbuilt, value.Errorf(e.KeyPos, "stages: not implemented"))
+			}
+		}
 		if stages.Kind != value.List {
 			l.errorf(stages.Pos, "stages must be a list, not %s", stages.Describe())
 			break
@@ -525,7 +541,8 @@ func (l *loader) use(uses *eval.Uses, rs []read, step *Step) {
 		}
 	}
 	l.allVars = l.allVars || uses.AllHostVars
-	l.p.PeerFacts = l.p.PeerFacts || uses.PeerFacts
+	l.facts, l.allHosts = l.facts || uses.Facts, l.allHosts || uses.Hosts
+	l.p.PeerFacts = l.facts && l.allHosts
 	if step != nil {
 		step.reads = append(step.reads, rs...)
 	}
@@ -595,7 +612,7 @@ func (l *loader) stage(v *value.Value) *Stage {
 		if t := x.Get("timeout"); t != nil {
 			timeout = t.Str
 			if hc.Timeout, timeoutOK = l.duration(t, "timeout"); timeoutOK && hc.Timeout == 0 {
-				l.errorf(t.Pos, "timeout %s is not above zero", t.Str)
+				l.errorf(t.Pos, "timeout must be more than 0")
 				timeoutOK = false
 			}
 		}
@@ -800,6 +817,7 @@ func (l *loader) stepHosts(s *Step, v *value.Value) {
 }
 
 func (l *loader) onChange(s *Step, v *value.Value) {
+	l.p.Unbuilt = append(l.p.Unbuilt, value.Errorf(v.Pos, "on_change: not implemented"))
 	name := l.text(v, "on_change")
 	if v.Kind != value.String {
 		return
@@ -830,7 +848,7 @@ func (l *loader) recipeFile(v *value.Value) *Recipe {
 		l.recipes[v] = nil
 		return nil
 	}
-	r := &Recipe{reads: map[string]bool{}}
+	r := &Recipe{Pos: v.Pos, reads: map[string]bool{}}
 	l.recipes[v] = r
 	oldRecipe, oldHandlers := l.recipe, l.handlers
 	l.recipe, l.handlers = r, nil
@@ -884,11 +902,12 @@ func (l *loader) moduleFields(s *Step, m *module.Module, v *value.Value) {
 			l.fieldType(s, f, e.Value)
 		case f.Type == module.Template:
 			// The file is known only at plan, so its reads can name any
-			// value that the step sees.
+			// value that the step sees, and the facts of hosts.
 			if l.recipe != nil {
 				l.recipe.unknown = true
 			}
 			l.allVars = true
+			l.facts, l.allHosts, l.p.PeerFacts = true, true, true
 		}
 	}
 	for _, f := range m.Fields {
@@ -906,16 +925,6 @@ func (l *loader) fieldType(s *Step, f *module.Field, v *value.Value) {
 		l.errorf(x.Pos, "%s must be %s, not %s", f.Name, f.Type, x.Describe())
 	}
 	switch f.Type {
-	case module.Text:
-		l.text(v, f.Name)
-	case module.Bool:
-		if v.Kind != value.Bool {
-			bad(v)
-		}
-	case module.Int:
-		if v.Kind != value.Int {
-			bad(v)
-		}
 	case module.Duration:
 		l.duration(v, f.Name)
 	case module.Texts:
@@ -939,6 +948,19 @@ func (l *loader) fieldType(s *Step, f *module.Field, v *value.Value) {
 		s.Files[f.Name] = path
 		if f.Type == module.Template {
 			l.templateFile(s, f.Name, v, path)
+		}
+	default:
+		var x any
+		switch v.Kind {
+		case value.String:
+			x = v.Str
+		case value.Int:
+			x = v.Int
+		case value.Bool:
+			x = v.Bool
+		}
+		if !f.Type.Fits(x) {
+			bad(v)
 		}
 	}
 }

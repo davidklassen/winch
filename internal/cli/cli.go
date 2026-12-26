@@ -29,7 +29,9 @@ type command struct {
 	name string
 	args string
 	text string
-	more string
+	help string // what --help shows in place of text and more
+	tail string // the last line of --help
+	more string // the block of the command in winch doc commands
 }
 
 const pathHelp = `<path> is the path of a value in winch.yaml, such as vars.db_password;
@@ -38,28 +40,41 @@ write a key that has a dot in brackets: hosts["db1.shop.com"].vars.x`
 const secretArgs = "init | encrypt | generate | decrypt | rekey"
 
 var commands = []command{
-	{name: "plan", args: "[flags]", text: "show what apply will change"},
-	{name: "apply", args: "[flags]", text: "show the plan, ask to approve it, and change the hosts"},
+	{name: "plan", args: "[flags]", text: "show what apply will change",
+		help: "Show what winch apply would change. The hosts are not changed.",
+		tail: "Run winch doc plan for how to read the plan."},
+	{name: "apply", args: "[flags]", text: "show the plan, ask to approve it, and change the hosts",
+		help: "Show the plan, ask you to confirm it, and change the hosts.",
+		tail: "Run winch doc apply for what apply prints and what it does on a failure.",
+		more: "apply asks before it changes anything; --yes skips the question (winch doc apply)"},
 	{name: "exec", args: "[flags] <hosts> -- <command>", text: "run a command on hosts, with no plan",
-		more: `<hosts> is a list of group and host names, such as web,db1
-everything after -- is the command; it runs on each host through sh -e as root, in /
-exec also works while a plan or an apply runs on the host
+		help: `Run a shell command on hosts, as root. Nothing is planned or recorded.
 
-on one host, exec works as ssh does:
-    winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
-    winch exec db1 -- psql < fix.sql
-    winch exec db1 -- pg_dump shop | gzip > shop.sql.gz
-the command's stdout and stderr pass as they are, with no host name
-output into a pipe or a file is exact, and secrets in it are not hidden
-the command reads winch's stdin when that is a pipe or a file, and /dev/null otherwise
-exec exits with the exit code of the command, or with 255 after an error, such as an unreachable host
+  winch exec web -- systemctl is-active nginx
+  winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
+  winch exec db1 -- pg_dump shop | gzip > shop.sql.gz
 
-on several hosts, every line of output starts with the host:
-    web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
-    db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
-the hosts print one after the other, in the order of the project; each gets all of stdin
-a command that fails prints web1.shop.com: exit status 3 on stderr, and winch exits with 1`},
-	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key"},
+<hosts> is a list of host and group names, such as web,db1. The
+command runs through sh -e, in /.
+
+With one host, exec works like ssh. The output of the command comes
+out as it is, the command reads the stdin of winch, and winch exits
+with the exit code of the command, or with 255 when it could not run
+it. Secrets are not hidden in output that goes to a pipe or a file.
+
+With several hosts, each line of output starts with the host name:
+
+  web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
+  db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
+
+winch exits with 1 when the command failed on a host.`,
+		more: `exec also works while a plan or an apply runs.
+Without a pipe or a file on stdin, the command reads nothing.
+With several hosts, the output comes host by host in the order of the
+project, and each host gets all of stdin.
+A failed command prints web1.shop.com: exit status 3 on stderr.`},
+	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key",
+		help: "Check the project for errors. It does not connect to the hosts and\ndoes not need the age key."},
 	{name: "fmt", text: "format the project files",
 		more: "it rewrites the project files in place: it fixes the indent, puts the keys of\neach step in order, and keeps comments"},
 	{name: "secret", args: secretArgs, text: "manage the project's secrets"},
@@ -163,7 +178,13 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		if cmd.name == "exec" {
 			return runExec(ctx, p, hosts, o, stdin, stdout, stderr, helpers)
 		}
-		connect(ctx, cmd.name, p, hosts, o, stderr, helpers)
+		for _, err := range p.Unbuilt {
+			fmt.Fprintln(stderr, err)
+		}
+		if len(p.Unbuilt) > 0 {
+			return exitUsage
+		}
+		return runPlan(ctx, cmd.name, p, hosts, o, stdin, stdout, stderr, helpers)
 	}
 	fmt.Fprintf(stderr, "winch %s: not implemented\n", cmd.name)
 	return exitFailed

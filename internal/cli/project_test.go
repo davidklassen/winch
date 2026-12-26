@@ -72,8 +72,39 @@ func TestValidateErrors(t *testing.T) {
 		{[]string{"plan"}, "winch.yaml:3:8: nothing reads vars.x\n" +
 			"winch.yaml:3:14: nothing reads vars.ngnix"},
 	})
-	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - file: {path: /a}\n"})
-	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: file: not implemented"}})
+	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - pkg: {name: nginx}\n"})
+	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: pkg: not implemented"}})
+}
+
+// Modules: winch checks at load each rule of a field that the plain
+// values of a step can break.
+func TestValidateFields(t *testing.T) {
+	inProject(t, map[string]string{"winch.yaml": `name: a
+hosts: {h1: }
+steps:
+  - file: {path: etc/a, content: a, owner: 4294967295, group: "-1", validate: ""}
+  - file: {path: /etc/a, content: a, owner: 4294967294, group: "0"}
+  - file: {path: /etc/b, absent: true, mode: "0600"}
+  - line: {path: /etc/c, match: "^a", line: "a\nb"}
+  - line: {path: /etc/c, match: "^a", line: a, absent: true}
+  - line: {path: /etc/c, match: "^a"}
+  - cmd: {command: "", creates: x, dir: y}
+  - cmd: {command: "true", unless: ""}
+  - cmd: {command: "true", creates: /x, unless: "true"}
+`})
+	checkErrors(t, 3, []errCase{{[]string{"validate"}, `winch.yaml:4:18: path must be a path that starts with /, not the text "etc/a"
+winch.yaml:4:44: owner must be a name, or a number from 0 to 4294967294, not the number 4294967295
+winch.yaml:4:63: group must be a name, or a number from 0 to 4294967294, not the text "-1"
+winch.yaml:4:79: validate must be a command, not the text ""
+winch.yaml:6:11: absent: true cannot be used with mode
+winch.yaml:7:45: line must be one line of text, not the text "a\nb"
+winch.yaml:8:11: set line or absent: true, not both
+winch.yaml:9:11: set line or absent: true
+winch.yaml:10:20: command must be a command, not the text ""
+winch.yaml:10:33: creates must be a path that starts with /, not the text "x"
+winch.yaml:10:41: dir must be a path that starts with /, not the text "y"
+winch.yaml:11:36: unless must be a command, not the text ""
+winch.yaml:12:10: set creates or unless, not both`}})
 }
 
 func TestValidateNoProject(t *testing.T) {
@@ -118,8 +149,8 @@ func TestSelectErrors(t *testing.T) {
 // A module of the spec that is not built yet has no reference.
 func TestDocModuleNotImplemented(t *testing.T) {
 	checkErrors(t, 1, []errCase{
-		{[]string{"doc", "file"}, "winch doc: file: not implemented"},
-		{[]string{"doc", "file.path"}, "winch doc: file: not implemented"},
+		{[]string{"doc", "pkg"}, "winch doc: pkg: not implemented"},
+		{[]string{"doc", "pkg.name"}, "winch doc: pkg: not implemented"},
 	})
 }
 
@@ -175,7 +206,10 @@ func TestExecNoValue(t *testing.T) {
 }
 
 // Secrets in output: no command prints the plaintext of a secret.
-func TestCanary(t *testing.T) {
+// withSecret runs the test in a project with the host h1, whose vars.pw
+// is the secret. yaml is the rest of winch.yaml.
+func withSecret(t *testing.T, secret, yaml string) {
+	t.Helper()
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +219,7 @@ func TestCanary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := w.Write([]byte(canary)); err != nil {
+	if _, err := w.Write([]byte(secret)); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
@@ -193,12 +227,15 @@ func TestCanary(t *testing.T) {
 	}
 	inProject(t, map[string]string{
 		"winch.yaml": "name: a\nhosts: {h1: }\nrecipients: [" + id.Recipient().String() + "]\n" +
-			"vars:\n  pw: !secret " + base64.StdEncoding.EncodeToString(b.Bytes()) + "\n" +
-			"  x: !expr '[int(vars.pw), 1][1]'\n" +
-			"stages:\n  - {name: s, steps: [], healthcheck: {command: !tpl '{{ vars.x }}'}}\n",
+			"vars:\n  pw: !secret " + base64.StdEncoding.EncodeToString(b.Bytes()) + "\n" + yaml,
 		"age.key": id.String() + "\n",
 	})
 	t.Setenv("WINCH_AGE_KEY", "age.key")
+}
+
+func TestCanary(t *testing.T) {
+	withSecret(t, canary, "  x: !expr '[int(vars.pw), 1][1]'\n"+
+		"stages:\n  - {name: s, steps: [], healthcheck: {command: !tpl '{{ vars.x }}'}}\n")
 	for _, args := range [][]string{{"validate"}, {"plan"}, {"apply", "--yes"}, {"exec", "h1", "--", "true"}} {
 		run(t, args...)
 	}

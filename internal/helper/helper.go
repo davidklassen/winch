@@ -26,16 +26,27 @@ const Dir = "/var/lib/winch"
 // Request is one message from winch. Stdin and EOF belong to the command
 // that the last Run started.
 type Request struct {
-	Lock  string // take the host for the run with this name
-	Facts bool
-	Run   *Command
-	Stdin []byte
-	EOF   bool
+	Lock   string // take the host for the run with this name
+	Facts  bool
+	Run    *Command
+	Stdin  []byte
+	EOF    bool
+	Stat   string // the path to describe
+	Read   string // the path of the file to read
+	Write  *File
+	Remove string // the path of the file to remove
 }
 
+// Command is a script for sh -e. Without User it runs as root, and without
+// Dir in /.
 type Command struct {
 	Script string
 	Limit  time.Duration
+	User   string
+	Dir    string
+	// Merge sends the stderr of the command with its stdout, in the order
+	// the command wrote them.
+	Merge bool
 }
 
 // Window is the number of stdin chunks that winch sends without an Ack.
@@ -50,7 +61,15 @@ type Reply struct {
 	Done           bool
 	Code           int
 	Err            string
-	Facts          Facts
+	// Known is the number of the error, when the caller knows it by more
+	// than its text.
+	Known int
+	// Validate tells that Err is of the Validate command of a file, and
+	// not of the write.
+	Validate bool
+	Facts    Facts
+	Info     Info
+	Content  []byte
 }
 
 type Facts struct {
@@ -66,14 +85,19 @@ type Facts struct {
 	}
 }
 
+// Grace is how long a command that got SIGTERM has before SIGKILL, and
+// how long winch waits for the output of a process that a command left.
+const Grace = 10 * time.Second
+
 // Serve answers the requests on r until r ends. Then it stops the command
-// that still runs, and gives up the lock in dir.
-func Serve(dir string, r io.Reader, w io.Writer) error {
+// that still runs, and gives up the lock in dir. grace is Grace, or a
+// shorter time in a test.
+func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
 	// The host stays taken until the command has stopped.
 	var held *os.File
 	defer func() {
 		if held != nil {
-			held.Close() //nolint:errcheck // nothing to flush
+			held.Close()
 		}
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -89,11 +113,10 @@ func Serve(dir string, r io.Reader, w io.Writer) error {
 		defer mu.Unlock()
 		enc.Encode(r) //nolint:errcheck // see above
 	}
-	errText := func(err error) string {
-		if err != nil {
-			return err.Error()
-		}
-		return ""
+	done := func(r Reply, err error) {
+		r.Done = true
+		r.fail(err)
+		send(r)
 	}
 
 	var stdin chan<- Request
@@ -110,14 +133,46 @@ func Serve(dir string, r io.Reader, w io.Writer) error {
 		case req.Lock != "":
 			var err error
 			held, err = lock(dir, req.Lock)
-			send(Reply{Done: true, Err: errText(err)})
+			done(Reply{}, err)
 		case req.Facts:
 			facts, err := readFacts()
-			send(Reply{Done: true, Facts: facts, Err: errText(err)})
+			done(Reply{Facts: facts}, err)
 		case req.Run != nil:
 			var err error
-			if stdin, err = start(ctx, *req.Run, send, &running); err != nil {
-				send(Reply{Done: true, Err: err.Error()})
+			if stdin, err = start(ctx, *req.Run, grace, send, &running, nil); err != nil {
+				done(Reply{}, err)
+			}
+		case req.Stat != "":
+			info, err := stat(req.Stat)
+			done(Reply{Info: info}, err)
+		case req.Read != "":
+			content, err := read(req.Read)
+			done(Reply{Content: content}, err)
+		case req.Remove != "":
+			done(Reply{}, remove(req.Remove))
+		case req.Write != nil:
+			undo, keep, err := place(*req.Write)
+			if err != nil || req.Write.Validate == "" {
+				done(Reply{}, err)
+				break
+			}
+			// The old file comes back when the command fails, and also when
+			// the connection ends while it runs.
+			end := func(r *Reply) {
+				finish := keep
+				if r.Err != "" || r.Code != 0 {
+					finish = undo
+				}
+				r.Validate = r.Err != ""
+				if err := finish(); r.Err == "" {
+					r.fail(err)
+				}
+			}
+			if stdin, err = start(ctx, Command{Script: req.Write.Validate, Limit: req.Write.Limit, Merge: true}, grace, send, &running, end); err != nil {
+				r := Reply{Done: true}
+				r.fail(err)
+				end(&r)
+				send(r)
 			}
 		case stdin != nil:
 			stdin <- req
@@ -134,7 +189,7 @@ func lock(dir, name string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer d.Close() //nolint:errcheck // opened for reading
+	defer d.Close()
 	if err := syscall.Flock(int(d.Fd()), syscall.LOCK_EX); err != nil {
 		return nil, err
 	}
@@ -144,36 +199,87 @@ func lock(dir, name string) (*os.File, error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		holder, _ := io.ReadAll(f)
-		f.Close() //nolint:errcheck // nothing was written
+		f.Close()
 		pid, run, _ := strings.Cut(string(holder), " ")
-		return nil, fmt.Errorf("another run holds the host: %s (helper process %[2]s); if that run is gone, end it with sudo kill %[2]s on the host", run, pid)
+		return nil, fmt.Errorf("%s is running on this host; if it is gone, run sudo kill %s on the host", run, pid)
 	}
 	if err = f.Truncate(0); err == nil {
 		_, err = fmt.Fprintf(f, "%d %s", os.Getpid(), name)
 	}
 	if err != nil {
-		f.Close() //nolint:errcheck // the write failed
+		f.Close()
 		return nil, err
 	}
 	return f, nil
 }
 
+// startIn starts the command in the open directory, or in cmd.Dir when
+// dir is nil. A command can only inherit an open directory: a path would
+// be walked again, and a user of the host could have put a link in it.
+// The helper starts one command at a time.
+func startIn(cmd *exec.Cmd, dir *os.File) error {
+	if dir == nil {
+		return cmd.Start()
+	}
+	before, err := os.Open(".")
+	if err != nil {
+		return err
+	}
+	defer before.Close()
+	if err := dir.Chdir(); err != nil {
+		return err
+	}
+	defer before.Chdir() //nolint:errcheck // no request reads the working directory
+	cmd.Dir = ""
+	return cmd.Start()
+}
+
 type writer func([]byte)
 
-func (w writer) Write(p []byte) (int, error) {
-	w(p)
+func (w *writer) Write(p []byte) (int, error) {
+	(*w)(p)
 	return len(p), nil
 }
 
 // start returns where the stdin of the command goes. When the command
-// ends, it sends the last reply.
-func start(ctx context.Context, c Command, send func(Reply), running *sync.WaitGroup) (chan<- Request, error) {
+// ends, it calls end with the last reply, when end is not nil, and sends
+// that reply.
+func start(ctx context.Context, c Command, grace time.Duration, send func(Reply), running *sync.WaitGroup, end func(*Reply)) (chan<- Request, error) {
+	user, home := "root", "/root"
+	var cred *syscall.Credential
+	if c.User != "" {
+		var err error
+		if cred, home, err = credential(c.User); err != nil {
+			return nil, err
+		}
+		user = c.User
+	}
+	env := []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=" + home,
+		"USER=" + user, "LOGNAME=" + user, "LC_ALL=C.UTF-8"}
+	var dir *os.File
+	if c.Dir != "" {
+		var err error
+		if dir, err = openDir(c.Dir); errors.Is(err, ErrNoDir) || errors.Is(err, ErrNotDir) || errors.Is(err, ErrLink) {
+			return nil, err
+		} else if err != nil {
+			return nil, fmt.Errorf("start the command: %w", err)
+		}
+		defer dir.Close()
+	}
 	// sh reads the script from a pipe, so that no process list shows it.
 	script, scriptW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	defer script.Close() //nolint:errcheck // sh has its own descriptor
+	defer script.Close()
+	if cred != nil {
+		// sh opens the pipe again by its path, as the user.
+		if err := script.Chown(int(cred.Uid), int(cred.Gid)); err != nil {
+			scriptW.Close()
+			return nil, err
+		}
+	}
+	serving := ctx
 	ctx, cancel := context.WithTimeout(ctx, c.Limit)
 	cmd := exec.CommandContext(ctx, "sh", "-e", "/dev/fd/3")
 	// The limit, and the end of the connection, stop sh while it runs. After
@@ -183,22 +289,27 @@ func start(ctx context.Context, c Command, send func(Reply), running *sync.WaitG
 		stopped = time.Now()
 		return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 	}
-	cmd.WaitDelay = 10 * time.Second
+	cmd.WaitDelay = grace
 	cmd.ExtraFiles = []*os.File{script}
 	cmd.Dir = "/"
-	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root",
-		"USER=root", "LOGNAME=root", "LC_ALL=C.UTF-8"}
-	cmd.Stdout = writer(func(p []byte) { send(Reply{Stdout: p}) })
-	cmd.Stderr = writer(func(p []byte) { send(Reply{Stderr: p}) })
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = env
+	stdout := writer(func(p []byte) { send(Reply{Stdout: p}) })
+	stderr := writer(func(p []byte) { send(Reply{Stderr: p}) })
+	// exec gives the command one pipe for both only when the two writers
+	// are equal, and it cannot compare functions.
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if c.Merge {
+		cmd.Stderr = cmd.Stdout
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: cred}
 	stdin, err := cmd.StdinPipe()
 	if err == nil {
-		err = cmd.Start()
+		err = startIn(cmd, dir)
 	}
 	if err != nil {
 		cancel()
-		scriptW.Close() //nolint:errcheck // nothing was written
-		return nil, err
+		scriptW.Close()
+		return nil, fmt.Errorf("start the command: %w", cause(err))
 	}
 	// A command that does not read its stdin blocks the write, and must not
 	// block the requests: the end of the requests stops the command.
@@ -227,7 +338,7 @@ func start(ctx context.Context, c Command, send func(Reply), running *sync.WaitG
 		defer cancel()
 		// The write fails when sh ends before it has read the whole script.
 		io.WriteString(scriptW, c.Script) //nolint:errcheck // see above
-		scriptW.Close()                   //nolint:errcheck // see above
+		scriptW.Close()
 		err := cmd.Wait()
 		close(ended)
 		writing.Wait()
@@ -236,26 +347,25 @@ func start(ctx context.Context, c Command, send func(Reply), running *sync.WaitG
 		switch {
 		case !stopped.IsZero():
 			// A process whose output goes elsewhere can outlive sh.
-			for time.Since(stopped) < 10*time.Second && syscall.Kill(-cmd.Process.Pid, 0) == nil {
+			for time.Since(stopped) < grace && syscall.Kill(-cmd.Process.Pid, 0) == nil {
 				time.Sleep(50 * time.Millisecond)
 			}
 			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // the processes have ended
-			// 10m, not 10m0s.
-			limit := c.Limit.String()
-			if strings.HasSuffix(limit, "m0s") {
-				limit = strings.TrimSuffix(limit, "0s")
+			if serving.Err() != nil {
+				r.fail(ErrEnded)
+			} else {
+				r.fail(ErrLimit)
 			}
-			if strings.HasSuffix(limit, "h0m") {
-				limit = strings.TrimSuffix(limit, "0m")
-			}
-			r.Err = "the command ran longer than its limit of " + limit
 		case exited && exit.Exited():
 			r.Code = exit.ExitCode()
 		case exited:
-			r.Err = fmt.Sprintf("the command was killed by signal %d", exit.Sys().(syscall.WaitStatus).Signal())
+			r.fail(fmt.Errorf("the command was killed by signal %d", exit.Sys().(syscall.WaitStatus).Signal()))
 		// sh has ended, and a process that it left holds the output.
 		case err != nil && !errors.Is(err, exec.ErrWaitDelay):
-			r.Err = err.Error()
+			r.fail(err)
+		}
+		if end != nil {
+			end(&r)
 		}
 		send(r)
 	})
