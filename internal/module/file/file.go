@@ -135,9 +135,6 @@ func newStep(f module.Fields) (module.Step, error) {
 	for _, name := range sources {
 		if v, ok := f.Get(name); ok {
 			s.content, _ = v.Pieces()
-			if s.content == nil {
-				s.content = []eval.Piece{}
-			}
 		}
 	}
 	return s, nil
@@ -187,40 +184,48 @@ func or(v module.Value, text string) module.Value {
 	return v
 }
 
+// StatFile returns what is at the path of a step: a file, or nothing.
+// Any other kind is an error.
+func StatFile(ctx context.Context, h module.Host, p module.Value) (helper.Info, error) {
+	info, err := module.Stat(ctx, h, p)
+	switch {
+	case err != nil || info.Kind == "" || info.Kind == "file":
+		return info, err
+	case info.Kind == "directory":
+		return info, fmt.Errorf("%s is a directory, not a file", p.Shown)
+	case info.Kind == "link":
+		return info, fmt.Errorf("%s is a symbolic link, not a file", p.Shown)
+	}
+	return info, fmt.Errorf("%s is not a file", p.Shown)
+}
+
 func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error) {
-	info, err := module.Stat(ctx, h, s.path)
+	info, err := StatFile(ctx, h, s.path)
 	if err != nil {
 		return nil, err
-	}
-	switch info.Kind {
-	case "", "file":
-	case "directory":
-		return nil, fmt.Errorf("%s is a directory, not a file", s.path.Shown)
-	case "link":
-		return nil, fmt.Errorf("%s is a symbolic link, not a file", s.path.Shown)
-	default:
-		return nil, fmt.Errorf("%s is not a file", s.path.Shown)
 	}
 	owner, group, mode := s.owner, s.group, s.mode
 	if s.content != nil {
 		owner, group, mode = or(owner, "root"), or(group, "root"), or(mode, "0644")
 	}
-	shown := module.Shown{Path: s.path.Shown, Owner: owner.Shown, Group: group.Shown}
+	shown := Shown{Path: s.path.Shown, Owner: owner.Shown, Group: group.Shown}
 	// setAttrs changes the owner, the group, and the mode in place.
 	setAttrs := func(ctx context.Context, h module.Host) error {
-		_, _, err := h.Write(ctx, helper.File{Path: s.path.Real, Attrs: true, Owner: owner.Real, Group: group.Real, Mode: mode.Real})
-		return module.WriteError(shown, err)
+		return Write(ctx, h, helper.File{Path: s.path.Real, Attrs: true, Owner: owner.Real, Group: group.Real, Mode: mode.Real}, shown)
 	}
 	switch {
 	case s.absent && info.Kind == "":
 		return nil, nil
 	case s.absent:
-		rec, err := module.ReadRecord(ctx, h, s.path.Real)
+		rec, err := readRecord(ctx, h, s.path.Real)
 		if err != nil {
 			return nil, err
 		}
 		return &module.Change{Mark: '-', After: &module.Written{}, Apply: func(ctx context.Context, h module.Host) error {
-			return module.Delete(ctx, h, s.path, rec)
+			if err := remove(ctx, h, s.path); err != nil || rec == nil {
+				return err
+			}
+			return deleteRecord(ctx, h, s.path.Real)
 		}}, nil
 	case s.content == nil && info.Kind == "":
 		return nil, fmt.Errorf("%s does not exist", s.path.Shown)
@@ -240,14 +245,14 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		Kind: "file", Owner: owner.Real, Group: group.Real, Mode: mode.Real,
 		Content: plain.Bytes(),
 	}
-	var next *module.Record
-	if lines, secret := module.Lines(s.content); secret {
-		next = module.NewRecord(lines, after.Content)
+	var next *Record
+	if lines, secret := shownLines(s.content); secret {
+		next = newRecord(lines, after.Content)
 	}
 	c := &module.Change{Mark: '+', After: after}
 	var old []byte
 	if info.Kind == "" {
-		dir, err := module.NewDir(ctx, h, s.path)
+		dir, err := newDir(ctx, h, s.path)
 		if err != nil {
 			return nil, err
 		}
@@ -279,18 +284,18 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 			return c, nil
 		}
 	}
-	rec, err := module.ReadRecord(ctx, h, s.path.Real)
+	rec, err := readRecord(ctx, h, s.path.Real)
 	if err != nil {
 		return nil, err
 	}
 	if s.validate.Real != "" {
 		c.Under = append(c.Under, module.Labeled("validate", s.validate.Shown)...)
 	}
-	c.Under = append(c.Under, module.Diff(old, s.content, rec)...)
+	c.Under = append(c.Under, Diff(old, s.content, rec)...)
 	file := helper.File{Path: s.path.Real, Content: after.Content, Owner: owner.Real, Group: group.Real, Mode: mode.Real,
 		Validate: s.validate.Real, Limit: module.Limit("")}
 	c.Apply = func(ctx context.Context, h module.Host) error {
-		return module.Write(ctx, h, file, shown, rec, next)
+		return writeRecorded(ctx, h, file, shown, rec, next)
 	}
 	return c, nil
 }

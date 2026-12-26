@@ -5,6 +5,7 @@ import (
 
 	"github.com/davidklassen/winch/internal/helper"
 	"github.com/davidklassen/winch/internal/module"
+	"github.com/davidklassen/winch/internal/module/file"
 	"github.com/davidklassen/winch/internal/module/modtest"
 	"github.com/davidklassen/winch/internal/value"
 )
@@ -269,7 +270,7 @@ func TestNoRecord(t *testing.T) {
 	if got := apply(t, h, kv); got != "~\n@@ -2 +2 @@\n-API_KEY=(secret)\n+API_KEY=(secret) (secret value changed)" {
 		t.Errorf("the line it matches: got %q", got)
 	}
-	if got := apply(t, h, map[string]any{"path": env, "match": "^(debug|token)=", "line": "token=<CANARY>"}); got != "~\n@@ -1 +1 @@\n-"+module.Hidden+"\n+token=(secret)" {
+	if got := apply(t, h, map[string]any{"path": env, "match": "^(debug|token)=", "line": "token=<CANARY>"}); got != "~\n@@ -1 +1 @@\n-"+file.Hidden+"\n+token=(secret)" {
 		t.Errorf("a line it does not match: got %q", got)
 	}
 	for _, l := range h.Log {

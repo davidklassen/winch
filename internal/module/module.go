@@ -246,8 +246,8 @@ type Host interface {
 	Stat(ctx context.Context, path string) (helper.Info, error)
 	Read(ctx context.Context, path string) ([]byte, error)
 	// Write returns the exit code and the output of the Validate command.
-	// Its error is a *ValidateError when that command did not end by
-	// itself.
+	// Its error is a *helper.ValidateError when that command did not end
+	// by itself.
 	Write(ctx context.Context, f helper.File) (code int, output string, err error)
 	Remove(ctx context.Context, path string) error
 	// Run returns the exit code of the command and its output, stdout and
@@ -258,16 +258,6 @@ type Host interface {
 	// StateDir is where winch keeps the records of the project on the host.
 	StateDir() string
 }
-
-// ValidateError is the error of a Validate command that did not end by
-// itself.
-type ValidateError struct {
-	Err error
-}
-
-func (e *ValidateError) Error() string { return "validate: " + e.Err.Error() }
-
-func (e *ValidateError) Unwrap() error { return e.Err }
 
 func Stat(ctx context.Context, h Host, p Value) (helper.Info, error) {
 	info, err := h.Stat(ctx, p.Real)
@@ -285,28 +275,6 @@ func Read(ctx context.Context, h Host, p Value) ([]byte, error) {
 	return content, nil
 }
 
-// NewDir returns the topmost directory above the path of a step that
-// does not exist, with its secrets hidden, or "" when the directory of
-// the path exists.
-func NewDir(ctx context.Context, h Host, p Value) (string, error) {
-	found := ""
-	dir, shown := path.Dir(p.Real), path.Dir(p.Shown)
-	for ; dir != "/"; dir, shown = path.Dir(dir), path.Dir(shown) {
-		info, err := Stat(ctx, h, Value{Real: dir, Shown: shown})
-		if err != nil {
-			return "", err
-		}
-		if info.Kind != "" && info.Kind != "directory" && info.Kind != "link" {
-			return "", fmt.Errorf("write %s: %s is not a directory", p.Shown, shown)
-		}
-		if info.Kind != "" {
-			break
-		}
-		found = shown
-	}
-	return found, nil
-}
-
 // Labeled returns the lines that the plan shows for a value of a step
 // under a label, such as "validate: nginx -t". The later lines of the
 // value follow as they are.
@@ -314,13 +282,6 @@ func Labeled(label, shown string) []string {
 	lines := strings.Split(strings.TrimRight(shown, "\n"), "\n")
 	lines[0] = label + ": " + lines[0]
 	return lines
-}
-
-func Remove(ctx context.Context, h Host, p Value) error {
-	if err := h.Remove(ctx, p.Real); err != nil {
-		return fmt.Errorf("remove %s: %w", p.Shown, err)
-	}
-	return nil
 }
 
 // LimitError adds the limit, with its secrets hidden, to the error of a
@@ -333,24 +294,6 @@ func LimitError(err error, limit string) error {
 		return fmt.Errorf("%w of %s", err, limit)
 	}
 	return err
-}
-
-// Shown are the values of a file that a step writes, as an error shows
-// them.
-type Shown struct {
-	Path, Owner, Group string
-}
-
-func WriteError(s Shown, err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, helper.ErrNoUser):
-		return fmt.Errorf("no user %s on the host", s.Owner)
-	case errors.Is(err, helper.ErrNoGroup):
-		return fmt.Errorf("no group %s on the host", s.Group)
-	}
-	return fmt.Errorf("write %s: %w", s.Path, err)
 }
 
 var modeRe = regexp.MustCompile(`^[0-7]{3,4}$`)

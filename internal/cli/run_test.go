@@ -53,9 +53,6 @@ func planned(t *testing.T, name string, steps ...string) *hostRun {
 	h.Put("/etc/owned", "a\n")
 	h.Files["/etc/owned"].Owner = "app\x07\nx"
 	r.plan = plan.Check(t.Context(), h, r.steps)
-	if len(r.errs) > 0 {
-		r.failed = "failed"
-	}
 	return r
 }
 
@@ -119,8 +116,9 @@ db1: unreachable: ssh: connect to host db1 port 22: Connection timed out
 // failed host, in host order. A host that failed counts as failed, also
 // when steps changed on it before the failure.
 func TestPrintApplied(t *testing.T) {
+	errs := map[string][]error{"failed": {errors.New("exit status 1")}, "unreachable": {remote.ErrUnreachable}, "interrupted": {errInterrupted}}
 	run := func(name, failed string, changes int) *hostRun {
-		return &hostRun{host: &project.Host{Name: name}, failed: failed, changes: changes}
+		return &hostRun{host: &project.Host{Name: name}, errs: errs[failed], changes: changes}
 	}
 	var out, errOut bytes.Buffer
 	printApplied(&filter{w: &out}, &filter{w: &errOut}, []*hostRun{
@@ -351,5 +349,72 @@ func TestFilterKnowsOnlyProjectSecrets(t *testing.T) {
 	w.flush()
 	if got := out.String(); got != "h1: cmd echo root: exit status 1: the user is root, not (secret)\n" {
 		t.Errorf("the output of a command: %q", got)
+	}
+}
+
+// memHost is a host of a run in memory.
+type memHost struct{ *modtest.Host }
+
+func (memHost) Lost() error { return nil }
+
+func (memHost) Close() {}
+
+// Apply: winch apply --yes prints the plan and applies it. A host that
+// fails stops, the other hosts go on, and the exit code is 1.
+func TestApplyOnTwoHosts(t *testing.T) {
+	inProject(t, map[string]string{"winch.yaml": `name: shop
+hosts: {web1: , web2: }
+steps:
+  - file: {path: /etc/app.conf, content: "port 80\n", validate: app -t}
+  - file: {path: /etc/motd, content: "hello\n"}
+`})
+	var out, errOut bytes.Buffer
+	stdout, stderr := &filter{w: &out}, &filter{w: &errOut}
+	p, hosts, code := checkProject(t.Context(), "apply", options{}, stderr)
+	if code != exitOK {
+		t.Fatalf("load: exit %d: %s", code, errOut.String())
+	}
+	web1, web2 := modtest.New(), modtest.New()
+	web1.Put("/etc/app.conf", "port 80\n")
+	web2.Commands["app -t"] = modtest.Result{Code: 1, Output: "bad\n"}
+	all := []*hostRun{{host: hosts[0], conn: memHost{web1}}, {host: hosts[1], conn: memHost{web2}}}
+
+	code = planHosts(t.Context(), "apply", p, all, hosts, options{yes: true}, strings.NewReader(""), stdout, stderr)
+	stdout.flush()
+	stderr.flush()
+	wantOut := `web1
+  + file /etc/motd
+      @@ -0,0 +1 @@
+      +hello
+
+web2
+  + file /etc/app.conf
+      validate: app -t
+      @@ -0,0 +1 @@
+      +port 80
+  + file /etc/motd
+      @@ -0,0 +1 @@
+      +hello
+
+2 hosts: 2 to change, 0 unchanged
+
+web1: + file /etc/motd
+
+2 hosts: 1 changed, 0 unchanged, 1 failed
+`
+	wantErr := `web2: file /etc/app.conf: validate: exit status 1: bad
+web2: failed, no changes
+`
+	if code != exitFailed {
+		t.Errorf("the exit code is %d", code)
+	}
+	if out.String() != wantOut {
+		t.Errorf("stdout:\n%s\nwant:\n%s", out.String(), wantOut)
+	}
+	if errOut.String() != wantErr {
+		t.Errorf("stderr:\n%s\nwant:\n%s", errOut.String(), wantErr)
+	}
+	if got := web2.Paths(); web1.Text("/etc/motd") != "hello\n" || len(got) != 0 {
+		t.Errorf("/etc/motd of web1 is %q, web2 has the files %q", web1.Text("/etc/motd"), got)
 	}
 }

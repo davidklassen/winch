@@ -342,15 +342,15 @@ func (c *Conn) Remove(ctx context.Context, path string) error {
 }
 
 // Write writes a file. It returns the exit code of the Validate command of
-// the file, whose output goes to output. validate tells whether the error
-// is the one of that command, and not of the write.
-func (c *Conn) Write(ctx context.Context, f helper.File, output io.Writer) (code int, validate bool, err error) {
+// the file, whose output goes to output. Its error is a
+// *helper.ValidateError when the command failed, and not the write.
+func (c *Conn) Write(ctx context.Context, f helper.File, output io.Writer) (int, error) {
 	if f.Validate == "" {
 		_, err := c.request(ctx, helper.Request{Write: &f})
-		return 0, false, err
+		return 0, err
 	}
 	r, err := c.command(ctx, helper.Request{Write: &f}, strings.NewReader(""), output, output)
-	return r.Code, r.Validate, err
+	return r.Code, err
 }
 
 func (c *Conn) command(ctx context.Context, req helper.Request, stdin io.Reader, stdout, stderr io.Writer) (helper.Reply, error) {

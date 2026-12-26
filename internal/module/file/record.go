@@ -1,4 +1,4 @@
-package module
+package file
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/davidklassen/winch/internal/helper"
+	"github.com/davidklassen/winch/internal/module"
 )
 
 const recordVersion = 1
@@ -27,15 +28,15 @@ func hash(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// NewRecord returns the record of a file with the content. lines are the
+// newRecord returns the record of a file with the content. lines are the
 // lines of the content as the plan shows them.
-func NewRecord(lines []string, content []byte) *Record {
+func newRecord(lines []string, content []byte) *Record {
 	return &Record{Version: recordVersion, Hash: hash(content), Lines: lines}
 }
 
-// Matches tells whether the file with the content old is the one that the
+// matches tells whether the file with the content old is the one that the
 // record describes.
-func (r *Record) Matches(old []byte) bool {
+func (r *Record) matches(old []byte) bool {
 	if r == nil || r.Hash != hash(old) {
 		return false
 	}
@@ -46,29 +47,19 @@ func (r *Record) Matches(old []byte) bool {
 	return len(r.Lines) == n
 }
 
-func RecordPath(h Host, file string) string {
+func recordPath(h module.Host, file string) string {
 	return path.Join(h.StateDir(), "secrets", hash([]byte(file)))
 }
 
-// RecordFile returns the file that holds the record, or the file that is
-// not there when r is nil.
-func RecordFile(r *Record) *Written {
-	if r == nil {
-		return &Written{}
-	}
-	data, _ := json.Marshal(r) //nolint:errchkjson // a record always encodes
-	return &Written{Kind: "file", Owner: "root", Group: "root", Mode: "0600", Content: data}
-}
-
-// ReadRecord returns the record of a file, or nil when it has none.
-func ReadRecord(ctx context.Context, h Host, file string) (*Record, error) {
-	p := RecordPath(h, file)
-	path := Value{Real: p, Shown: p}
-	info, err := Stat(ctx, h, path)
+// readRecord returns the record of a file, or nil when it has none.
+func readRecord(ctx context.Context, h module.Host, file string) (*Record, error) {
+	p := recordPath(h, file)
+	path := module.Value{Real: p, Shown: p}
+	info, err := module.Stat(ctx, h, path)
 	if err != nil || info.Kind == "" {
 		return nil, err
 	}
-	data, err := Read(ctx, h, path)
+	data, err := module.Read(ctx, h, path)
 	if err != nil {
 		return nil, err
 	}
@@ -84,13 +75,13 @@ func ReadRecord(ctx context.Context, h Host, file string) (*Record, error) {
 	return &r, nil
 }
 
-func deleteRecord(ctx context.Context, h Host, file string) error {
-	p := RecordPath(h, file)
-	return Remove(ctx, h, Value{Real: p, Shown: p})
+func deleteRecord(ctx context.Context, h module.Host, file string) error {
+	p := recordPath(h, file)
+	return remove(ctx, h, module.Value{Real: p, Shown: p})
 }
 
-func writeRecord(ctx context.Context, h Host, file string, r *Record) error {
-	p := RecordPath(h, file)
-	_, _, err := h.Write(ctx, helper.File{Path: p, Content: RecordFile(r).Content, Owner: "0", Group: "0", Mode: "0600", Private: true})
-	return WriteError(Shown{Path: p}, err)
+func writeRecord(ctx context.Context, h module.Host, file string, r *Record) error {
+	p := recordPath(h, file)
+	data, _ := json.Marshal(r) //nolint:errchkjson // a record always encodes
+	return Write(ctx, h, helper.File{Path: p, Content: data, Owner: "0", Group: "0", Mode: "0600", Private: true}, Shown{Path: p})
 }

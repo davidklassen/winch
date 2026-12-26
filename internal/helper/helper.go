@@ -139,7 +139,7 @@ func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
 			done(Reply{Facts: facts}, err)
 		case req.Run != nil:
 			var err error
-			if stdin, err = start(ctx, *req.Run, grace, send, &running, nil); err != nil {
+			if stdin, err = start(ctx, *req.Run, grace, send, &running); err != nil {
 				done(Reply{}, err)
 			}
 		case req.Stat != "":
@@ -151,28 +151,27 @@ func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
 		case req.Remove != "":
 			done(Reply{}, remove(req.Remove))
 		case req.Write != nil:
-			undo, keep, err := place(*req.Write)
-			if err != nil || req.Write.Validate == "" {
+			finish, err := place(*req.Write)
+			if finish == nil {
 				done(Reply{}, err)
 				break
 			}
-			// The old file comes back when the command fails, and also when
-			// the connection ends while it runs.
-			end := func(r *Reply) {
-				finish := keep
-				if r.Err != "" || r.Code != 0 {
-					finish = undo
+			// The last reply of the command finishes the write. The old
+			// file comes back when the command fails, and also when the
+			// connection ends while it runs.
+			sendReply := func(r Reply) {
+				if r.Done {
+					r.Validate = r.Err != ""
+					if err := finish(r.Err == "" && r.Code == 0); r.Err == "" {
+						r.fail(err)
+					}
 				}
-				r.Validate = r.Err != ""
-				if err := finish(); r.Err == "" {
-					r.fail(err)
-				}
+				send(r)
 			}
-			if stdin, err = start(ctx, Command{Script: req.Write.Validate, Limit: req.Write.Limit, Merge: true}, grace, send, &running, end); err != nil {
+			if stdin, err = start(ctx, Command{Script: req.Write.Validate, Limit: req.Write.Limit, Merge: true}, grace, sendReply, &running); err != nil {
 				r := Reply{Done: true}
 				r.fail(err)
-				end(&r)
-				send(r)
+				sendReply(r)
 			}
 		case stdin != nil:
 			stdin <- req
@@ -242,9 +241,8 @@ func (w *writer) Write(p []byte) (int, error) {
 }
 
 // start returns where the stdin of the command goes. When the command
-// ends, it calls end with the last reply, when end is not nil, and sends
-// that reply.
-func start(ctx context.Context, c Command, grace time.Duration, send func(Reply), running *sync.WaitGroup, end func(*Reply)) (chan<- Request, error) {
+// ends, it sends the last reply.
+func start(ctx context.Context, c Command, grace time.Duration, send func(Reply), running *sync.WaitGroup) (chan<- Request, error) {
 	user, home := "root", "/root"
 	var cred *syscall.Credential
 	if c.User != "" {
@@ -363,9 +361,6 @@ func start(ctx context.Context, c Command, grace time.Duration, send func(Reply)
 		// sh has ended, and a process that it left holds the output.
 		case err != nil && !errors.Is(err, exec.ErrWaitDelay):
 			r.fail(err)
-		}
-		if end != nil {
-			end(&r)
 		}
 		send(r)
 	})
