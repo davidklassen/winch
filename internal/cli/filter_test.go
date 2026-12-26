@@ -71,6 +71,7 @@ func FuzzFilter(f *testing.F) {
 	f.Add("abc", "abcd", "x abcd y abc\nlast abc", uint64(1))
 	f.Add("a\nb", "b", "a\nb a\n", uint64(2))
 	f.Add("aab", "ab", "aaab", uint64(3))
+	f.Add("\n", "ab\n", "x\nab\n", uint64(4))
 	f.Fuzz(func(t *testing.T, a, b, text string, seed uint64) {
 		// A secret made of these characters also occurs in (secret).
 		if strings.ContainsAny(a+b, "(secret)") {
@@ -96,6 +97,8 @@ func FuzzFilter(f *testing.F) {
 			t.Fatalf("got %q in one write, %q in several", whole.String(), split.String())
 		}
 		for _, secret := range []string{a, b} {
+			// The line ends at the end of a secret are not part of it.
+			secret = strings.TrimRight(secret, "\r\n")
 			if secret != "" && strings.Contains(split.String(), secret) {
 				t.Fatalf("got %q, which contains %q", split.String(), secret)
 			}
