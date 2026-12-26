@@ -102,3 +102,46 @@ func FuzzFilter(f *testing.F) {
 		}
 	})
 }
+
+// Secrets in output: when two secrets overlap in the output, no part of
+// either shows, also when a write splits them.
+func TestFilterOverlap(t *testing.T) {
+	for _, parts := range [][]string{{"x abcdef y\n"}, {"x abcd", "ef y\n"}, {"x abc", "def y\n"}, {"x a", "bcde", "f y\n"}} {
+		var b bytes.Buffer
+		f := &filter{w: &b}
+		f.add([]eval.Secret{eval.NewSecret("abcd"), eval.NewSecret("cdef")})
+		for _, p := range parts {
+			fmt.Fprint(f, p)
+		}
+		f.flush()
+		if b.String() != "x (secret) y\n" {
+			t.Errorf("%q: got %q", parts, b.String())
+		}
+	}
+}
+
+// Secrets in output: a secret of several lines that a command prints
+// without its last line end does not show.
+func TestFilterNoLastLineEnd(t *testing.T) {
+	var b bytes.Buffer
+	f := &filter{w: &b}
+	f.add([]eval.Secret{eval.NewSecret("-----BEGIN-----\n" + canary + "\n-----END-----\n")})
+	fmt.Fprint(f, "key: -----BEGIN-----\n"+canary+"\n-----END-----")
+	f.flush()
+	if b.String() != "key: (secret)" {
+		t.Errorf("got %q", b.String())
+	}
+}
+
+// Secrets in output: the line ends at the end of a secret stay in the
+// output.
+func TestFilterKeepsLineEnd(t *testing.T) {
+	var b bytes.Buffer
+	f := &filter{w: &b}
+	f.add([]eval.Secret{eval.NewSecret(canary + "\n")})
+	fmt.Fprint(f, "password: "+canary+"\nnext line\n")
+	f.flush()
+	if b.String() != "password: (secret)\nnext line\n" {
+		t.Errorf("got %q", b.String())
+	}
+}

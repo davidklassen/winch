@@ -315,7 +315,7 @@ func (l *Lab) boot(ctx context.Context, name, dir, backing, netdev, state string
 	if err != nil {
 		return nil, err
 	}
-	defer qemuLog.Close() //nolint:errcheck // QEMU writes the log through its own descriptor
+	defer qemuLog.Close()
 	vm.cmd = exec.Command(args[0], args[1:]...)
 	vm.cmd.Stderr = qemuLog
 	stdin, err := vm.cmd.StdinPipe()
@@ -492,11 +492,11 @@ func startWatchdog(pid int) (*watchdog, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer r.Close() //nolint:errcheck // the watchdog has its own descriptor
+	defer r.Close()
 	cmd := exec.Command("sh", "-c", `read _ || kill -9 "$1"`, "sh", strconv.Itoa(pid))
 	cmd.Stdin = r
 	if err := cmd.Start(); err != nil {
-		w.Close() //nolint:errcheck // the start failed
+		w.Close()
 		return nil, fmt.Errorf("start watchdog: %w", err)
 	}
 	return &watchdog{cmd: cmd, w: w}, nil
@@ -505,6 +505,6 @@ func startWatchdog(pid int) (*watchdog, error) {
 // stop ends the watchdog and leaves the process running.
 func (d *watchdog) stop() {
 	d.w.Write([]byte("\n")) //nolint:errcheck // Stop kills the process next
-	d.w.Close()             //nolint:errcheck // the watchdog has read the line
-	d.cmd.Wait()            //nolint:errcheck // the watchdog exits 0
+	d.w.Close()
+	d.cmd.Wait() //nolint:errcheck // the watchdog exits 0
 }

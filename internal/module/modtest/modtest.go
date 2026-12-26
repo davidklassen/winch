@@ -1,0 +1,216 @@
+// Package modtest has a host for the tests of modules. It keeps files in
+// memory.
+package modtest
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/davidklassen/winch/internal/eval"
+	"github.com/davidklassen/winch/internal/helper"
+	"github.com/davidklassen/winch/internal/module"
+)
+
+type Host struct {
+	Files map[string]*module.Written
+	// Commands gives the exit code and the output of a script. A script
+	// that it does not have exits with 0.
+	Commands map[string]Result
+	// Dirs are the directories of the host, with the ones that hold a
+	// file. A new host has the ones of a system.
+	Dirs     []string
+	Ran      []helper.Command
+	Writes   int
+	Log      []string // each write and remove with its path, in order
+	Private  []string // the paths of the writes with private directories
+	WriteErr error    // when set, every Write of a file of a step fails with it
+}
+
+type Result struct {
+	Code   int
+	Output string
+	Stderr string
+	Err    error
+}
+
+func New() *Host {
+	return &Host{
+		Files: map[string]*module.Written{}, Commands: map[string]Result{},
+		Dirs: []string{"/etc", "/home", "/opt", "/srv", "/tmp", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/var", "/var/lib"},
+	}
+}
+
+// Put puts a file of root with mode 0644 on the host.
+func (h *Host) Put(path, content string) {
+	h.Files[path] = &module.Written{
+		Kind: "file", Owner: "root", Group: "root", Mode: "0644",
+		Content: []byte(content),
+	}
+}
+
+// Text returns the content of a file, or "(no file)".
+func (h *Host) Text(path string) string {
+	f, ok := h.Files[path]
+	if !ok {
+		return "(no file)"
+	}
+	return string(f.Content)
+}
+
+// Paths returns the paths outside the state of winch.
+func (h *Host) Paths() []string {
+	var out []string
+	for _, p := range slices.Sorted(maps.Keys(h.Files)) {
+		if !strings.HasPrefix(p, h.StateDir()) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (h *Host) Stat(_ context.Context, path string) (helper.Info, error) {
+	if f, ok := h.Files[path]; ok {
+		return f.Info, nil
+	}
+	if slices.Contains(h.Dirs, path) {
+		return helper.Info{Kind: "directory"}, nil
+	}
+	for p := range h.Files {
+		if strings.HasPrefix(p, path+"/") {
+			return helper.Info{Kind: "directory"}, nil
+		}
+	}
+	return helper.Info{}, nil
+}
+
+func (h *Host) Read(_ context.Context, path string) ([]byte, error) {
+	f, ok := h.Files[path]
+	if !ok {
+		return nil, errors.New("no such file or directory")
+	}
+	return f.Content, nil
+}
+
+func (h *Host) Write(_ context.Context, f helper.File) (int, string, error) {
+	// The records are written also when the write of a file fails.
+	if h.WriteErr != nil && !strings.HasPrefix(f.Path, h.StateDir()) {
+		return 0, "", h.WriteErr
+	}
+	h.Writes++
+	if f.Private {
+		h.Private = append(h.Private, f.Path)
+	}
+	if f.Attrs {
+		h.Log = append(h.Log, "attributes "+f.Path)
+	} else {
+		h.Log = append(h.Log, "write "+f.Path)
+	}
+	old, had := h.Files[f.Path]
+	w := &module.Written{Kind: "file", Owner: f.Owner, Group: f.Group, Mode: f.Mode, Content: f.Content}
+	if f.Attrs {
+		if !had {
+			return 0, "", errors.New("no such file or directory")
+		}
+		w = &module.Written{Info: old.Info, Content: old.Content}
+		if f.Owner != "" {
+			w.Owner = f.Owner
+		}
+		if f.Group != "" {
+			w.Group = f.Group
+		}
+		if f.Mode != "" {
+			w.Mode = f.Mode
+		}
+	}
+	h.Files[f.Path] = w
+	if f.Validate == "" {
+		return 0, "", nil
+	}
+	h.Ran = append(h.Ran, helper.Command{Script: f.Validate, Limit: f.Limit})
+	r := h.Commands[f.Validate]
+	if r.Code != 0 || r.Err != nil {
+		delete(h.Files, f.Path)
+		if had {
+			h.Files[f.Path] = old
+		}
+	}
+	if r.Err != nil {
+		return 0, r.Output, &module.ValidateError{Err: r.Err}
+	}
+	return r.Code, r.Output, nil
+}
+
+func (h *Host) Remove(_ context.Context, path string) error {
+	if _, ok := h.Files[path]; !ok {
+		return errors.New("no such file or directory")
+	}
+	delete(h.Files, path)
+	h.Log = append(h.Log, "remove "+path)
+	return nil
+}
+
+func (h *Host) Run(_ context.Context, c helper.Command) (int, string, error) {
+	h.Ran = append(h.Ran, c)
+	r := h.Commands[c.Script]
+	return r.Code, r.Output, r.Err
+}
+
+func (h *Host) RunStderr(_ context.Context, c helper.Command) (int, string, error) {
+	h.Ran = append(h.Ran, c)
+	r := h.Commands[c.Script]
+	return r.Code, r.Stderr, r.Err
+}
+
+func (h *Host) StateDir() string {
+	return "/var/lib/winch/projects/test"
+}
+
+// Fields returns the fields of a step. A text value with <...> has a
+// secret part.
+func Fields(kv map[string]any) map[string]eval.Value {
+	f := map[string]eval.Value{}
+	for k, v := range kv {
+		s, ok := v.(string)
+		if !ok || !strings.Contains(s, "<") {
+			f[k] = eval.NewValue(v, nil)
+			continue
+		}
+		var ps []eval.Piece
+		for s != "" {
+			before, rest, found := strings.Cut(s, "<")
+			if before != "" {
+				ps = append(ps, eval.Piece{Text: before})
+			}
+			if !found {
+				break
+			}
+			secret, after, _ := strings.Cut(rest, ">")
+			ps = append(ps, eval.Piece{Text: secret, Secret: true})
+			s = after
+		}
+		var plain strings.Builder
+		for _, p := range ps {
+			plain.WriteString(p.Text)
+		}
+		f[k] = eval.NewValue(plain.String(), &eval.Label{Pieces: ps})
+	}
+	return f
+}
+
+// Plan checks a step and returns its mark with the lines under it, or
+// "ok".
+func Plan(t *testing.T, h module.Host, s module.Step) (string, *module.Change) {
+	t.Helper()
+	c, err := s.Check(t.Context(), h)
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	if c == nil {
+		return "ok", nil
+	}
+	return strings.Join(append([]string{string(c.Mark)}, c.Under...), "\n"), c
+}

@@ -3,9 +3,12 @@ package project
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"slices"
 
 	"github.com/davidklassen/winch/internal/eval"
+	"github.com/davidklassen/winch/internal/module"
 	"github.com/davidklassen/winch/internal/value"
 )
 
@@ -13,6 +16,7 @@ import (
 type Values struct {
 	p      *Project
 	facts  map[string]map[string]any // by host name
+	unread map[string]error          // why the facts of a host cannot be read
 	scopes map[*Host]*Scope
 	hosts  map[hostKey]eval.Value
 	all    map[bool]eval.Value // hosts, with and without their vars
@@ -26,6 +30,36 @@ type hostKey struct {
 func (p *Project) Values(facts map[string]map[string]any) *Values {
 	return &Values{p: p, facts: facts, scopes: map[*Host]*Scope{},
 		hosts: map[hostKey]eval.Value{}, all: map[bool]eval.Value{}}
+}
+
+// Unread records that the facts of a host cannot be read. An expression
+// that reads the facts of hosts then fails.
+func (vs *Values) Unread(host string, err error) {
+	if vs.unread == nil {
+		vs.unread = map[string]error{}
+	}
+	vs.unread[host] = err
+}
+
+// unreadFacts fails for an expression that reads facts that cannot be
+// read: those of h, or those of any host when a host of hosts can reach
+// the expression. A host reaches it through hosts, a value, or item.
+func (vs *Values) unreadFacts(uses *eval.Uses, h *Host, pos value.Pos) error {
+	if !uses.Facts {
+		return nil
+	}
+	if err := vs.unread[h.Name]; err != nil {
+		return value.Errorf(pos, "read the facts of %s: %v", h.Name, err)
+	}
+	if !vs.p.PeerFacts || !uses.Hosts && len(uses.Vars) == 0 && !uses.AnyHostVars && len(uses.Item) == 0 {
+		return nil
+	}
+	for _, h := range vs.p.Hosts {
+		if err := vs.unread[h.Name]; err != nil {
+			return value.Errorf(pos, "read the facts of %s: %v", h.Name, err)
+		}
+	}
+	return nil
 }
 
 // Host returns the scope of the values of a host, outside any recipe.
@@ -195,9 +229,17 @@ func (s *Scope) Eval(v *value.Value, item *eval.Value) (eval.Value, error) {
 	var r eval.Value
 	var err error
 	if v.Kind == value.Expr {
-		r, err = s.vs.p.exprs[v].Eval(s.env(item))
+		x := s.vs.p.exprs[v]
+		if err := s.vs.unreadFacts(&x.Uses, s.host, v.Pos); err != nil {
+			return eval.Value{}, err
+		}
+		r, err = x.Eval(s.env(item))
 	} else {
-		r, err = s.vs.p.tpls[v].Exec(s.env(item))
+		t := s.vs.p.tpls[v]
+		if err := s.vs.unreadFacts(&t.Uses, s.host, v.Pos); err != nil {
+			return eval.Value{}, err
+		}
+		r, err = t.Exec(s.env(item))
 	}
 	if err != nil {
 		return eval.Value{}, exprError(v, err)
@@ -303,14 +345,70 @@ func (s *Scope) Loop(step *Step) ([]eval.Value, error) {
 	return items, nil
 }
 
-// Template runs the template file of a field of a step.
-func (s *Scope) Template(step *Step, field string, item *eval.Value) (eval.Value, error) {
-	t := step.Templates[field]
-	v, err := t.Exec(s.env(item))
-	if e, ok := errors.AsType[*eval.Error](err); ok {
-		path := step.Files[field]
-		line, col := eval.Position(t.Text(), e.Off)
-		return eval.Value{}, value.Errorf(value.Pos{File: value.Display(s.vs.p.Dir, path), Path: path, Line: line, Col: col}, "%s", e.Msg)
+// Content returns the content of a File or a Template field of a step:
+// the file as it is, or the result of the template. item is the element
+// of the loop, or nil.
+func (s *Scope) Content(step *Step, field string, item *eval.Value) (eval.Value, error) {
+	v := step.Fields[field]
+	path, shown := step.Files[field], v.Str
+	// An error of a file whose path reads a secret would show the path.
+	fail := func(err error) (eval.Value, error) { return eval.Value{}, err }
+	if v.Tagged() {
+		// The path is known only now.
+		pv, err := s.Eval(v, item)
+		if err != nil {
+			return eval.Value{}, err
+		}
+		text, ok := pv.Reveal().(string)
+		if !ok {
+			return eval.Value{}, value.Errorf(v.Pos, "%s must be the path of a file, not %s", field, eval.Describe(pv))
+		}
+		path, shown = v.Pos.Join(text), pv.String()
+		if pv.L.HasSecret() {
+			fail = func(error) (eval.Value, error) {
+				return eval.Value{}, value.Errorf(v.Pos, "%s", eval.SecretError)
+			}
+		}
 	}
-	return v, err
+	t := step.Templates[field]
+	if t == nil {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if pe, ok := errors.AsType[*fs.PathError](err); ok {
+				err = pe.Err
+			}
+			return fail(value.Errorf(v.Pos, "open %s: %v", shown, err))
+		}
+		if step.Module.Field(field).Type != module.Template {
+			return eval.NewValue(string(data), nil), nil
+		}
+		var errs []error
+		if t, errs = eval.ParseTemplate(string(data)); len(errs) > 0 {
+			return fail(s.fileError(path, string(data), errs[0]))
+		}
+		for _, r := range t.Vars {
+			if _, ok := s.lookup(r.Name); !ok {
+				return fail(s.fileError(path, t.Text(),
+					&eval.Error{Off: r.Off, Msg: fmt.Sprintf("vars.%s has no value on %s", r.Name, s.host.Name)}))
+			}
+		}
+	}
+	if err := s.vs.unreadFacts(&t.Uses, s.host, v.Pos); err != nil {
+		return eval.Value{}, err
+	}
+	r, err := t.Exec(s.env(item))
+	if err != nil {
+		return fail(s.fileError(path, t.Text(), err))
+	}
+	return r, nil
+}
+
+// fileError gives an error of a template file the position in the file.
+func (s *Scope) fileError(path, text string, err error) error {
+	e, ok := errors.AsType[*eval.Error](err)
+	if !ok {
+		return err
+	}
+	line, col := eval.Position(text, e.Off)
+	return value.Errorf(value.Pos{File: value.Display(s.vs.p.Dir, path), Path: path, Line: line, Col: col}, "%s", e.Msg)
 }

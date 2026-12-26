@@ -1,25 +1,26 @@
 usage: winch exec [flags] <hosts> -- <command>
 
-run a command on hosts, with no plan
-<hosts> is a list of group and host names, such as web,db1
-everything after -- is the command; it runs on each host through sh -e as root, in /
-exec also works while a plan or an apply runs on the host
+Run a shell command on hosts, as root. Nothing is planned or recorded.
 
-on one host, exec works as ssh does:
-    winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
-    winch exec db1 -- psql < fix.sql
-    winch exec db1 -- pg_dump shop | gzip > shop.sql.gz
-the command's stdout and stderr pass as they are, with no host name
-output into a pipe or a file is exact, and secrets in it are not hidden
-the command reads winch's stdin when that is a pipe or a file, and /dev/null otherwise
-exec exits with the exit code of the command, or with 255 after an error, such as an unreachable host
+  winch exec web -- systemctl is-active nginx
+  winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
+  winch exec db1 -- pg_dump shop | gzip > shop.sql.gz
 
-on several hosts, every line of output starts with the host:
-    web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
-    db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
-the hosts print one after the other, in the order of the project; each gets all of stdin
-a command that fails prints web1.shop.com: exit status 3 on stderr, and winch exits with 1
+<hosts> is a list of host and group names, such as web,db1. The
+command runs through sh -e, in /.
+
+With one host, exec works like ssh. The output of the command comes
+out as it is, the command reads the stdin of winch, and winch exits
+with the exit code of the command, or with 255 when it could not run
+it. Secrets are not hidden in output that goes to a pipe or a file.
+
+With several hosts, each line of output starts with the host name:
+
+  web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
+  db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
+
+winch exits with 1 when the command failed on a host.
 
 flags:
-  --user <name>              the login user for all hosts, such as root on a new host
+  --user <name>              log in as this user on all hosts
   --timeout <duration>       stop the command after this time, such as 90s or 1h30m (default 10m)

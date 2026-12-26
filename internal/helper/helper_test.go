@@ -1,6 +1,8 @@
 package helper
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -66,5 +68,35 @@ func TestSweep(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(bin, "recent")); err != nil {
 		t.Error(err)
+	}
+}
+
+// A reply carries a known error as a number, so the caller finds it
+// whatever its text is.
+func TestReplyError(t *testing.T) {
+	for _, err := range []error{ErrNoUser, ErrNoGroup, ErrNoDir, ErrNotDir, ErrLimit, ErrLink} {
+		var r Reply
+		r.fail(err)
+		if r.Known == 0 || r.Err != err.Error() {
+			t.Errorf("%v: the reply has %d %q", err, r.Known, r.Err)
+		}
+		r.Err = "other words"
+		if got := r.Error(); !errors.Is(got, err) {
+			t.Errorf("%v: got %v", err, got)
+		}
+	}
+	var r Reply
+	r.fail(nil)
+	if r.Error() != nil {
+		t.Errorf("no error: got %v", r.Error())
+	}
+	r.fail(fmt.Errorf("start the command: %w", os.ErrPermission))
+	if got := r.Error(); r.Known != 0 || got == nil || got.Error() != "start the command: permission denied" {
+		t.Errorf("another error: got %d %v", r.Known, got)
+	}
+	// A number that this winch does not know.
+	r.Known = 99
+	if got := r.Error(); got == nil || got.Error() != "start the command: permission denied" {
+		t.Errorf("an unknown number: got %v", got)
 	}
 }

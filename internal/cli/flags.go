@@ -14,6 +14,7 @@ type flag struct {
 	name   string
 	arg    string
 	text   string
+	more   string // what winch doc flags adds to text
 	cmds   []string
 	repeat bool
 }
@@ -23,13 +24,15 @@ var flags = []flag{
 		cmds: []string{"plan", "apply"}},
 	{name: "--stages", arg: "<names>", text: "only these stages, by name",
 		cmds: []string{"plan", "apply"}},
-	{name: "--set", arg: "vars.<name>=<value>", text: "a value for this run, read as YAML; it is never secret",
+	{name: "--set", arg: "vars.<name>=<value>", text: "set a value for this run",
+		more: "The value is read as YAML, so 8080 is a number and \"8080\" is text. winch\ndoes not hide it in output.",
 		cmds: []string{"plan", "apply", "validate"}, repeat: true},
-	{name: "--user", arg: "<name>", text: "the login user for all hosts, such as root on a new host",
+	{name: "--user", arg: "<name>", text: "log in as this user on all hosts",
+		more: "for a new host that has only root: --user root",
 		cmds: []string{"plan", "apply", "exec"}},
 	{name: "--yes", text: "apply without asking",
 		cmds: []string{"apply"}},
-	{name: "--exit-code", text: "exit 2 when the plan has a change; steps that run every time do not count",
+	{name: "--exit-code", text: "exit with 2 when there is something to change",
 		cmds: []string{"plan"}},
 	{name: "--timeout", arg: "<duration>", text: "stop the command after this time, such as 90s or 1h30m (default 10m)",
 		cmds: []string{"exec"}},

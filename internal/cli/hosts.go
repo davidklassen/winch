@@ -3,16 +3,16 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/user"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
+	"github.com/davidklassen/winch/internal/helper"
 	"github.com/davidklassen/winch/internal/project"
 	"github.com/davidklassen/winch/internal/remote"
 )
@@ -23,15 +23,6 @@ func target(p *project.Project, h *project.Host, o options) remote.Target {
 		t.User = o.user
 	}
 	return t
-}
-
-func clean(line string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.In(r, unicode.Cc, unicode.Cf) && r != '\t' {
-			return '?'
-		}
-		return r
-	}, line)
 }
 
 // single returns the writer for one stream of exec on one host. At a
@@ -59,6 +50,18 @@ func fileMode(f any) os.FileMode {
 		}
 	}
 	return os.ModeIrregular
+}
+
+// clean returns text from a host as the output shows it: a control
+// character, except the tab and the line end, and a Unicode format
+// character show as ?.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.In(r, unicode.Cc, unicode.Cf) && r != '\t' && r != '\n' {
+			return '?'
+		}
+		return r
+	}, s)
 }
 
 // hostWriter writes the text from one host line by line, each line after
@@ -216,46 +219,17 @@ func execHost(ctx context.Context, t remote.Target, helpers map[string]remote.He
 		return 0, err
 	}
 	defer c.Close()
-	return c.Run(script, limit, stdin, stdout, stderr)
-}
-
-// connect connects to the hosts of a plan or an apply, takes each for the
-// run, and reads its facts.
-func connect(ctx context.Context, name string, p *project.Project, selected []*project.Host, o options, stderr io.Writer, helpers map[string]remote.Helper) {
-	who, _ := os.Hostname()
-	if u, err := user.Current(); err == nil {
-		who = u.Username + "@" + who
-	}
-	run := fmt.Sprintf("winch %s of %s by %s since %s", name, p.Name, who,
-		time.Now().UTC().Format("2006-01-02 15:04:05 UTC"))
-
-	hosts := selected
-	if p.PeerFacts {
-		hosts = p.Hosts
-	}
-	errs := make([]error, len(hosts))
-	var wg sync.WaitGroup
-	for i, h := range hosts {
-		wg.Go(func() {
-			c, err := remote.Dial(ctx, target(p, h, o), helpers)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			defer c.Close()
-			// A host outside --hosts only gives its facts.
-			if slices.Contains(selected, h) {
-				if errs[i] = c.Lock(run); errs[i] != nil {
-					return
-				}
-			}
-			_, errs[i] = c.Facts()
-		})
-	}
-	wg.Wait()
-	for i, h := range hosts {
-		if errs[i] != nil {
-			fmt.Fprintln(&hostWriter{w: stderr, prefix: h.Name + ": ", live: true}, errs[i])
+	code, err := c.Run(ctx, script, limit, stdin, stdout, stderr)
+	if errors.Is(err, helper.ErrLimit) {
+		// 10m, not 10m0s.
+		text := limit.String()
+		if strings.HasSuffix(text, "m0s") {
+			text = strings.TrimSuffix(text, "0s")
 		}
+		if strings.HasSuffix(text, "h0m") {
+			text = strings.TrimSuffix(text, "0m")
+		}
+		err = fmt.Errorf("%w of %s", err, text)
 	}
+	return code, err
 }

@@ -131,7 +131,7 @@ func savedNameOf(ctx context.Context, cfg Config) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("vm image: %w (run make vm-image)", err)
 	}
-	defer f.Close() //nolint:errcheck // read only
+	defer f.Close()
 	image := sha256.New()
 	if _, err := io.Copy(image, f); err != nil {
 		return "", err

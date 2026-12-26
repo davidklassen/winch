@@ -309,7 +309,7 @@ func TestSecretErrorPaths(t *testing.T) {
 			_, err = x.Eval(testEnv())
 		}
 		e, ok := errors.AsType[*Error](err)
-		if !ok || e.Msg != secretError || strings.Contains(err.Error(), canary) || strings.Contains(err.Error(), "4711") {
+		if !ok || e.Msg != SecretError || strings.Contains(err.Error(), canary) || strings.Contains(err.Error(), "4711") {
 			t.Errorf("%s: got %v", src, err)
 		}
 	}
@@ -322,31 +322,31 @@ func TestSecretErrors(t *testing.T) {
 		tpl  bool
 		want string
 	}{
-		{`int(vars.password)`, false, secretError},
-		{`duration(vars.password)`, false, secretError},
-		{`vars.users[int(vars.password)]`, false, secretError},
-		{"{{ int(vars.password) }}", true, secretError},
-		{`[int(vars.password), 1][1]`, false, secretError},
-		{`{"a": int(vars.password), "b": 1}.b`, false, secretError},
-		{`let x = int(vars.password); 1`, false, secretError},
-		{"{{ [int(vars.password), 1][1] }}", true, secretError},
-		{`[int(vars.url), 1][1]`, false, secretError},
-		{"{{ for x in [vars.password] }}{{ [int(x), 1][1] }}{{ end }}", true, secretError},
-		{`false ? 1 : [int(vars.password), 1][1]`, false, secretError},
-		{`len(filter([1], int(vars.password) == #))`, false, secretError},
-		{`[int(vars.cfg.pass), 1][1]`, false, secretError},
-		{`let c = vars.cfg; [int(c.pass), 1][1]`, false, secretError},
-		{`[int(host.vars.db_password), 1][1]`, false, secretError},
-		{`len(map(hosts, int(.vars.db_password)))`, false, secretError},
-		{`{"a": 1}[vars.password] + int(vars.password)`, false, secretError},
-		{`[vars.users[int(vars.password)], 1][1]`, false, secretError},
-		{"{{ if [int(vars.password), true][1] }}x{{ end }}", true, secretError},
-		{"{{ for x in [int(vars.password), 1][1:] }}{{ x }}{{ end }}", true, secretError},
-		{"{{ for k, v in vars.cfg }}{{ [int(v), 1][1] }}{{ end }}", true, secretError},
-		{`[int(vars.cfg.user), 1][1]`, false, "invalid operation: int(app)"},
-		{`[int(host.name), 1][1]`, false, "invalid operation: int(web1)"},
-		{"{{ if vars.password }}x{{ end }}", true, secretError},
-		{"{{ for x in vars.password }}{{ end }}", true, secretError},
+		{`int(vars.password)`, false, SecretError},
+		{`duration(vars.password)`, false, SecretError},
+		{`vars.users[int(vars.password)]`, false, SecretError},
+		{"{{ int(vars.password) }}", true, SecretError},
+		{`[int(vars.password), 1][1]`, false, SecretError},
+		{`{"a": int(vars.password), "b": 1}.b`, false, SecretError},
+		{`let x = int(vars.password); 1`, false, SecretError},
+		{"{{ [int(vars.password), 1][1] }}", true, SecretError},
+		{`[int(vars.url), 1][1]`, false, SecretError},
+		{"{{ for x in [vars.password] }}{{ [int(x), 1][1] }}{{ end }}", true, SecretError},
+		{`false ? 1 : [int(vars.password), 1][1]`, false, SecretError},
+		{`len(filter([1], int(vars.password) == #))`, false, SecretError},
+		{`[int(vars.cfg.pass), 1][1]`, false, SecretError},
+		{`let c = vars.cfg; [int(c.pass), 1][1]`, false, SecretError},
+		{`[int(host.vars.db_password), 1][1]`, false, SecretError},
+		{`len(map(hosts, int(.vars.db_password)))`, false, SecretError},
+		{`{"a": 1}[vars.password] + int(vars.password)`, false, SecretError},
+		{`[vars.users[int(vars.password)], 1][1]`, false, SecretError},
+		{"{{ if [int(vars.password), true][1] }}x{{ end }}", true, SecretError},
+		{"{{ for x in [int(vars.password), 1][1:] }}{{ x }}{{ end }}", true, SecretError},
+		{"{{ for k, v in vars.cfg }}{{ [int(v), 1][1] }}{{ end }}", true, SecretError},
+		{`[int(vars.cfg.user), 1][1]`, false, "cannot make a number from app\n  [int(vars.cfg.user), 1][1]\n   ^"},
+		{`[int(host.name), 1][1]`, false, "cannot make a number from web1\n  [int(host.name), 1][1]\n   ^"},
+		{"{{ if vars.password }}x{{ end }}", true, SecretError},
+		{"{{ for x in vars.password }}{{ end }}", true, SecretError},
 		{`quote(vars.users)`, false, "quote needs text, not a list"},
 	}
 	for _, tt := range tests {
@@ -374,29 +374,29 @@ func TestSecretErrors(t *testing.T) {
 // are load errors.
 func TestUses(t *testing.T) {
 	tests := []struct {
-		src       string
-		vars      []string
-		hostVars  []string
-		hosts     bool
-		peerFacts bool
-		errs      []string
+		src      string
+		vars     []string
+		hostVars []string
+		hosts    bool
+		facts    bool
+		errs     []string
 	}{
 		{src: `vars.a + vars.b_2`, vars: []string{"a@0", "b_2@9"}},
-		{src: `vars.users[item].name`, vars: []string{"users@0"}},
-		{src: `vars[item]`, errs: []string{"0: vars can be read only by name, such as vars.port"}},
+		{src: `vars.users[item].name`, facts: true, vars: []string{"users@0"}},
+		{src: `vars[item]`, facts: true, errs: []string{"0: vars can be read only by name, such as vars.port"}},
 		{src: `keys(vars)`, errs: []string{"5: vars can be read only by name, such as vars.port"}},
 		{src: `host.vars.x`, hostVars: []string{"x"}},
-		{src: `host.facts.os.id`},
-		{src: `host.facts.os`},
-		{src: `host.facts.os.versoin`, errs: []string{"0: unknown fact os.versoin; did you mean os.version?"}},
-		{src: `host.facts.kernel`, errs: []string{"0: unknown fact kernel; the facts are os.id, os.version, os.codename, os.arch, reboot_required, ssh.ed25519, ssh.ecdsa, ssh.rsa, net.ipv4, and net.ipv6"}},
-		{src: `filter(hosts, .facts.os.id == "debian")`, hosts: true, peerFacts: true},
-		{src: `map(hosts, .facts.net.ipv5)`, hosts: true, peerFacts: true,
+		{src: `host.facts.os.id`, facts: true},
+		{src: `host.facts.os`, facts: true},
+		{src: `host.facts.os.versoin`, facts: true, errs: []string{"0: unknown fact os.versoin; did you mean os.version?"}},
+		{src: `host.facts.kernel`, facts: true, errs: []string{"0: unknown fact kernel; the facts are os.id, os.version, os.codename, os.arch, reboot_required, ssh.ed25519, ssh.ecdsa, ssh.rsa, net.ipv4, and net.ipv6"}},
+		{src: `filter(hosts, .facts.os.id == "debian")`, hosts: true, facts: true},
+		{src: `map(hosts, .facts.net.ipv5)`, hosts: true, facts: true,
 			errs: []string{"11: unknown fact net.ipv5; did you mean net.ipv4?"}},
-		{src: `hosts[0].facts.reboot_required`, hosts: true, peerFacts: true},
+		{src: `hosts[0].facts.reboot_required`, hosts: true, facts: true},
 		{src: `map(hosts, .vars.role)`, hosts: true, hostVars: []string{"role"}},
 		{src: `map(hosts, .name)`, hosts: true},
-		{src: `vars.cfg.facts.foo`, vars: []string{"cfg@0"}},
+		{src: `vars.cfg.facts.foo`, vars: []string{"cfg@0"}, facts: true},
 		// Facts: an unknown field of host, and a fact compared with a
 		// value of another type.
 		{src: `quote(1)`, errs: []string{"0: quote needs text, not the number 1"}},
@@ -405,13 +405,13 @@ func TestUses(t *testing.T) {
 		{src: `host.nam`, errs: []string{"0: unknown field nam of host; did you mean name?"}},
 		{src: `map(hosts, .addrss)`, hosts: true,
 			errs: []string{"11: unknown field addrss of host; did you mean address?"}},
-		{src: `host.facts.os.version == 13`,
+		{src: `host.facts.os.version == 13`, facts: true,
 			errs: []string{"0: the fact os.version is text, so it cannot be compared with the number 13"}},
-		{src: `13 < host.facts.os.version`,
+		{src: `13 < host.facts.os.version`, facts: true,
 			errs: []string{"5: the fact os.version is text, so it cannot be compared with the number 13"}},
-		{src: `host.facts.reboot_required == "yes"`,
+		{src: `host.facts.reboot_required == "yes"`, facts: true,
 			errs: []string{"0: the fact reboot_required is true or false, so it cannot be compared with the text \"yes\""}},
-		{src: `host.facts.os.version == "13"`},
+		{src: `host.facts.os.version == "13"`, facts: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.src, func(t *testing.T) {
@@ -436,8 +436,8 @@ func TestUses(t *testing.T) {
 				hostVars = append(hostVars, r.Name)
 			}
 			if !slices.Equal(vars, tt.vars) || !slices.Equal(hostVars, tt.hostVars) ||
-				e.Hosts != tt.hosts || e.PeerFacts != tt.peerFacts {
-				t.Errorf("got %v %v %v %v", vars, hostVars, e.Hosts, e.PeerFacts)
+				e.Hosts != tt.hosts || e.Facts != tt.facts {
+				t.Errorf("got %v %v %v %v", vars, hostVars, e.Hosts, e.Facts)
 			}
 		})
 	}
@@ -460,7 +460,7 @@ func TestTemplateUses(t *testing.T) {
 	if e, _ := errors.AsType[*Error](errs[0]); e.Msg != "unknown fact os.idd; did you mean os.id?" || e.Off != 38 {
 		t.Errorf("got %v at %d", e.Msg, e.Off)
 	}
-	if len(tp.Vars) != 1 || !tp.Hosts || !tp.PeerFacts {
+	if len(tp.Vars) != 1 || !tp.Hosts || !tp.Facts {
 		t.Errorf("uses %+v", tp.Uses)
 	}
 }
@@ -472,5 +472,94 @@ func TestPosition(t *testing.T) {
 	}
 	if off := offset("ab\ncd", 2, 2); off != 4 {
 		t.Errorf("got %d", off)
+	}
+}
+
+// An error of the type check or of the run of an expression is in plain
+// words, with the line of the expression and a ^ under the position. A
+// syntax error keeps the text of the library.
+func TestPlainErrors(t *testing.T) {
+	tests := []struct {
+		src  string
+		tpl  bool
+		want string
+	}{
+		{`vars.port + vars.name`, false, "cannot use + on a number and text"},
+		{`vars.name > vars.port`, false, "cannot use > on text and a number"},
+		{`-vars.name`, false, "cannot use - on text"},
+		{`"a" + 1`, false, "cannot use + on text and a number"},
+		{`1 + true`, false, "cannot use + on a number and true or false"},
+		{`vars.port % 0`, false, "division by zero"},
+		{`vars.users[5]`, false, "the list has 2 elements, so it has no element 5"},
+		{`vars.cfg.none.x`, false, "cannot read x of a missing value"},
+		{`vars.name.x`, false, "cannot read x of text"},
+		{`vars.port[0]`, false, "cannot read 0 of a number"},
+		{`vars.users[vars.name]`, false, "cannot read app of a list"},
+		{`vars.cfg.none + 1`, false, "cannot use + on a missing value and a number"},
+		{`int(vars.name)`, false, "cannot make a number from app"},
+		{`1..vars.name`, false, "cannot make a number from text"},
+		{`not vars.port`, false, "needs true or false, not a number"},
+		{`vars.port ? 1 : 2`, false, "needs true or false, not a number"},
+		{`split(vars.port, ",")`, false, "needs text, not a number"},
+		{`len(vars.port)`, false, "len cannot take a number"},
+		{`upper(1)`, false, "upper needs text, not a number"},
+		{`vars.name in vars.port`, false, "cannot use in on a number"},
+		{`"a" matches vars.name + "["`, false, "[ is not a regular expression: missing closing ]"},
+		{`vars.name matches "["`, false, "[ is not a regular expression: missing closing ]"},
+		{`date(vars.name)`, false, "app is not a date"},
+		{`duration(vars.name)`, false, "app is not a duration"},
+		{`fromJSON("{")`, false, "the text is not JSON"},
+		{`sum(vars.port)`, false, "the expression cannot run with these values"},
+		{"line one\n{{ vars.port + vars.name }}\n", true, "cannot use + on a number and text"},
+		{"{{ if vars.port + vars.name }}x{{ end }}", true, "cannot use + on a number and text"},
+		{"{{ for x in vars.port + vars.name }}x{{ end }}", true, "cannot use + on a number and text"},
+	}
+	for _, tt := range tests {
+		var err error
+		var errs []error
+		src := tt.src
+		if tt.tpl {
+			var tp *Template
+			if tp, errs = ParseTemplate(tt.src); len(errs) == 0 {
+				_, err = tp.Exec(testEnv())
+			}
+		} else {
+			var x *Expr
+			if x, errs = Compile(tt.src); len(errs) == 0 {
+				_, err = x.Eval(testEnv())
+			}
+		}
+		if len(errs) > 0 {
+			err = errs[0]
+		}
+		e, ok := errors.AsType[*Error](err)
+		if !ok {
+			t.Errorf("%s: got %v", tt.src, err)
+			continue
+		}
+		line, col := Position(src, e.Off)
+		want := tt.want + "\n  " + strings.Split(src, "\n")[line-1] + "\n  " + strings.Repeat(" ", col-1) + "^"
+		if e.Msg != want {
+			t.Errorf("%s: got\n%s\nwant\n%s", tt.src, e.Msg, want)
+		}
+	}
+
+	// The position is the one of the library.
+	x, _ := Compile("vars.port +\n  vars.name.x")
+	_, err := x.Eval(testEnv())
+	if want := "cannot read x of text\n    vars.name.x\n              ^"; err == nil || err.Error() != want {
+		t.Errorf("got\n%v\nwant\n%s", err, want)
+	}
+	// A syntax error keeps the text of the library, without the expression.
+	for _, src := range []string{`vars.port +`, `nil.x`, `foo(1)`} {
+		_, errs := Compile(src)
+		if len(errs) == 0 || strings.Contains(errs[0].Error(), "\n") {
+			t.Errorf("%s: got %v", src, errs)
+		}
+	}
+	// An error of winch has no line of the expression.
+	_, errs := Compile(`quote(vars.users)`)
+	if len(errs) != 0 {
+		t.Fatal(errs)
 	}
 }

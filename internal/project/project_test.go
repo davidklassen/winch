@@ -130,7 +130,7 @@ func TestLoadErrors(t *testing.T) {
 				"winch.yaml:3:19: parallelism 0 is below 1",
 				"winch.yaml:3:35: a healthcheck needs command",
 				"winch.yaml:3:44: stable -5s is below zero",
-				"winch.yaml:3:58: timeout 0s is not above zero",
+				"winch.yaml:3:58: timeout must be more than 0",
 				"winch.yaml:4:52: timeout must be a duration, such as 90s, not the number 10",
 			}},
 
@@ -147,8 +147,8 @@ func TestLoadErrors(t *testing.T) {
 			nil, []string{"winch.yaml:7:5: the step has no module or recipe"}},
 		{"two modules", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    recipe: {steps: []}\n"},
 			nil, []string{"winch.yaml:7:5: a step has one module or recipe, not probe and recipe"}},
-		{"module of the spec", map[string]string{"winch.yaml": hosts + "steps:\n  - file: {path: /a}\n"},
-			nil, []string{"winch.yaml:7:5: file: not implemented"}},
+		{"module of the spec", map[string]string{"winch.yaml": hosts + "steps:\n  - pkg: {name: nginx}\n"},
+			nil, []string{"winch.yaml:7:5: pkg: not implemented"}},
 		{"unknown module", map[string]string{"winch.yaml": hosts + "steps:\n  - prob: {path: /a}\n"},
 			nil, []string{"winch.yaml:7:5: unknown key prob; did you mean probe?"}},
 		{"recipe step keys", map[string]string{"winch.yaml": hosts + "steps:\n  - recipe: {steps: []}\n    loop: [1]\n    on_change: x\n"},
@@ -614,7 +614,7 @@ func TestTemplateFile(t *testing.T) {
 	})
 	p.secrets = map[*value.Value]eval.Secret{p.Vars[0].Value: eval.NewSecret(canary)}
 	s := p.Values(nil).Host(p.Hosts[0])
-	v, err := noLeak(t)(s.Template(p.Stages[0].Steps[0], "template", nil))
+	v, err := noLeak(t)(s.Content(p.Stages[0].Steps[0], "template", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,8 +723,8 @@ func TestLoadStopped(t *testing.T) {
 	}
 }
 
-// Facts: the project knows when an expression reads .facts of hosts, in a
-// value or in a template file.
+// Facts: when one expression of the project reads facts and one uses
+// hosts, winch reads the facts of every host.
 func TestPeerFacts(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -736,6 +736,17 @@ func TestPeerFacts(t *testing.T) {
 		{"a value", map[string]string{"winch.yaml": hosts + "vars:\n  peers: !expr map(hosts, .facts.net.ipv4)\nsteps:\n  - probe:\n      path: !expr vars.peers[0]\n"}, true},
 		{"a template file", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a, template: t.conf}\n",
 			"t.conf": "{{ for h in hosts }}{{ h.facts.ssh.ed25519 }}{{ end }}\n"}, true},
+		{"a value of a host that reads its own facts", map[string]string{"winch.yaml": hosts + "vars:\n  os: !expr host.facts.os.id\nsteps:\n  - probe:\n      path: !expr map(hosts, .vars.os)[0]\n"}, true},
+		{"the vars of hosts without facts", map[string]string{"winch.yaml": hosts + "vars:\n  os: debian\nsteps:\n  - probe:\n      path: !expr map(hosts, .vars.os)[0]\n"}, false},
+		{"a template file whose path is computed", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a, template: !tpl \"{{ host.name }}.conf\"}\n"}, true},
+		{"a variable that holds hosts", map[string]string{"winch.yaml": hosts + "steps:\n  - probe:\n      path: !expr let hs = hosts; hs[0].facts.os.id\n"}, true},
+		{"a variable that holds a host", map[string]string{"winch.yaml": hosts + "steps:\n  - probe:\n      path: !expr let h = hosts[0]; h.facts.os.id\n"}, true},
+		{"a value that holds hosts", map[string]string{"winch.yaml": hosts + "vars:\n  dbs: !expr 'filter(hosts, \"db\" in .groups)'\nsteps:\n  - probe:\n      path: !expr vars.dbs[0].facts.os.id\n"}, true},
+		{"find", map[string]string{"winch.yaml": hosts + "vars:\n  db: !expr 'find(hosts, \"db\" in .groups)'\nsteps:\n  - probe:\n      path: !expr vars.db.facts.os.id\n"}, true},
+		{"reduce", map[string]string{"winch.yaml": hosts + "vars:\n  db: !expr 'reduce(hosts, #, hosts[0])'\nsteps:\n  - probe:\n      path: !expr vars.db.facts.os.id\n"}, true},
+		{"a variable that holds a value", map[string]string{"winch.yaml": hosts + "vars:\n  dbs: !expr 'filter(hosts, \"db\" in .groups)'\nsteps:\n  - probe:\n      path: !expr let d = vars.dbs[0]; d.facts.os.id\n"}, true},
+		{"a value that is hosts", map[string]string{"winch.yaml": hosts + "vars:\n  all: !expr hosts\nsteps:\n  - probe:\n      path: !expr vars.all[0].facts.os.id\n"}, true},
+		{"a key that is computed", map[string]string{"winch.yaml": hosts + "vars:\n  k: facts\nsteps:\n  - probe:\n      path: !expr hosts[0][vars.k].os.id\n"}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

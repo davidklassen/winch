@@ -1,10 +1,12 @@
 usage: winch plan [flags]
 
-show what apply will change
+Show what winch apply would change. The hosts are not changed.
 
 flags:
   --hosts <names>            only these hosts, by group or host name, such as web,db1
   --stages <names>           only these stages, by name
-  --set vars.<name>=<value>  a value for this run, read as YAML; it is never secret
-  --user <name>              the login user for all hosts, such as root on a new host
-  --exit-code                exit 2 when the plan has a change; steps that run every time do not count
+  --set vars.<name>=<value>  set a value for this run
+  --user <name>              log in as this user on all hosts
+  --exit-code                exit with 2 when there is something to change
+
+Run winch doc plan for how to read the plan.

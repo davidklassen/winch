@@ -1,0 +1,534 @@
+package helper
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/user"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Info is what is at a path. A link is not followed.
+type Info struct {
+	Kind         string // "" when nothing is there, or file, directory, link, or other
+	Owner, Group string // the names, or the numbers when they have no name
+	UID, GID     int
+	Mode         string // four octal digits, such as 0644
+}
+
+// File is a file to write. With Attrs, the content stays, and only the
+// Owner, Group, and Mode that are not empty are set.
+type File struct {
+	Path         string
+	Content      []byte
+	Attrs        bool
+	Owner, Group string // a name or a number
+	Mode         string // octal digits
+	// Validate is a command that runs with the new file in place. When it
+	// fails, the old file comes back.
+	Validate string
+	Limit    time.Duration
+	// Private gives the new directories of the path the mode 0700 in place
+	// of 0755.
+	Private bool
+}
+
+// The errors that winch shows with the value of a field of the step. The
+// texts of the helper name no value of a request: a value can be a secret.
+var (
+	ErrNoUser  = errors.New("the host has no such user")
+	ErrNoGroup = errors.New("the host has no such group")
+	ErrNoDir   = errors.New("the directory does not exist")
+	ErrNotDir  = errors.New("not a directory")
+	ErrLimit   = errors.New("the command ran longer than its limit")
+	ErrEnded   = errors.New("the run on the host was ended")
+	ErrLink    = errors.New("the path goes through a symbolic link that a user other than root can change")
+)
+
+var (
+	errDangling = errors.New("a symbolic link in the path points to a path that does not exist")
+	errChanged  = errors.New("the path changed while winch read it")
+)
+
+// known are the errors that a reply carries as a number: its place here.
+// New ones go at the end.
+var known = []error{nil, ErrNoUser, ErrNoGroup, ErrNoDir, ErrNotDir, ErrLimit, ErrLink, ErrEnded}
+
+func (r *Reply) fail(err error) {
+	if err == nil {
+		return
+	}
+	r.Err = err.Error()
+	r.Known = max(0, slices.IndexFunc(known, func(k error) bool { return k != nil && errors.Is(err, k) }))
+}
+
+func (r *Reply) Error() error {
+	switch {
+	case r.Err == "":
+		return nil
+	case r.Known > 0 && r.Known < len(known):
+		return known[r.Known]
+	}
+	return errors.New(r.Err)
+}
+
+// cause returns the error without the path of the request.
+func cause(err error) error {
+	if e, ok := errors.AsType[*fs.PathError](err); ok {
+		return e.Err
+	}
+	if e, ok := errors.AsType[*os.LinkError](err); ok {
+		return e.Err
+	}
+	return err
+}
+
+// parent is the open directory that holds a path, and the name of the
+// path in it. The requests work on the open directory, so that a user of
+// the host cannot put a link in their place.
+type parent struct {
+	dir   *os.Root // nil when the directory does not exist
+	name  string
+	below bool // the path is below a file
+}
+
+func (p *parent) close() {
+	if p.dir != nil {
+		p.dir.Close()
+	}
+}
+
+func split(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+}
+
+// rootOnly tells whether only root can put a name in the directory.
+func rootOnly(dir *os.File) (bool, error) {
+	fi, err := dir.Stat()
+	if err != nil {
+		return false, cause(err)
+	}
+	return fi.Sys().(*syscall.Stat_t).Uid == 0 && fi.Mode().Perm()&0o022 == 0, nil
+}
+
+// openParent opens the directory that holds the clean path. It follows a
+// symbolic link only in a directory that only root can write. With
+// dirMode, it creates the directories that do not exist, as root with that
+// mode.
+func openParent(path string, dirMode uint32) (*parent, error) {
+	dir, name := filepath.Split(path)
+	if name == "" {
+		name = "."
+	}
+	p := &parent{name: name}
+	parts := split(dir)
+	// The first must parts are the target of a link: they exist.
+	must := 0
+	for range 40 {
+		target, err := p.walk(parts, must, dirMode)
+		if err != nil {
+			p.close()
+			return nil, err
+		}
+		if target == nil {
+			return p, nil
+		}
+		parts, must = target.parts, target.must
+	}
+	p.close()
+	return nil, errors.New("the path has too many symbolic links")
+}
+
+// link is the path that a walk goes on with after a symbolic link.
+type link struct {
+	parts []string
+	must  int
+}
+
+func (p *parent) walk(parts []string, must int, dirMode uint32) (*link, error) {
+	cur, err := os.OpenRoot("/")
+	if err != nil {
+		return nil, cause(err)
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			cur.Close()
+		}
+	}()
+	for i, part := range parts {
+		fi, err := cur.Lstat(part)
+		created := false
+		if errors.Is(err, fs.ErrNotExist) {
+			switch {
+			case i < must:
+				return nil, errDangling
+			case dirMode == 0:
+				return nil, nil
+			}
+			if err := cur.Mkdir(part, 0o700); err != nil {
+				return nil, cause(err)
+			}
+			created = true
+			fi, err = cur.Lstat(part)
+		}
+		if err != nil {
+			return nil, cause(err)
+		}
+		here, err := cur.Open(".")
+		if err != nil {
+			return nil, cause(err)
+		}
+		safe, err := rootOnly(here)
+		here.Close()
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case fi.Mode()&fs.ModeSymlink != 0 && !safe:
+			return nil, ErrLink
+		case fi.Mode()&fs.ModeSymlink != 0:
+			target, err := cur.Readlink(part)
+			if err != nil {
+				return nil, cause(err)
+			}
+			if !filepath.IsAbs(target) {
+				target = "/" + strings.Join(parts[:i], "/") + "/" + target
+			}
+			to := split(filepath.Clean(target))
+			return &link{parts: append(to, parts[i+1:]...), must: len(to)}, nil
+		case !fi.IsDir() && dirMode == 0:
+			// A path below a file does not exist.
+			p.below = true
+			return nil, nil
+		case !fi.IsDir():
+			return nil, syscall.ENOTDIR
+		}
+		next, err := cur.OpenRoot(part)
+		if err != nil {
+			return nil, cause(err)
+		}
+		d, err := next.Open(".")
+		if err == nil {
+			var opened fs.FileInfo
+			if opened, err = d.Stat(); err == nil && !os.SameFile(fi, opened) {
+				err = errChanged
+			}
+			// A user of the host can put a directory of their own in the
+			// place of the new one. They cannot make one that root owns.
+			if err == nil && created && int(opened.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+				err = errChanged
+			}
+			if err == nil && created {
+				// A directory with the setgid bit gives its group to a new
+				// one. The helper runs as root.
+				if err = d.Chown(os.Geteuid(), os.Getegid()); err == nil {
+					err = syscall.Fchmod(int(d.Fd()), dirMode)
+				}
+			}
+			d.Close()
+		}
+		if err != nil {
+			next.Close()
+			return nil, cause(err)
+		}
+		cur.Close()
+		cur = next
+	}
+	keep = true
+	p.dir = cur
+	return nil, nil
+}
+
+func describe(fi fs.FileInfo) Info {
+	st := fi.Sys().(*syscall.Stat_t)
+	info := Info{Kind: "other", UID: int(st.Uid), GID: int(st.Gid), Mode: fmt.Sprintf("%04o", st.Mode&0o7777)}
+	switch {
+	case fi.Mode().IsRegular():
+		info.Kind = "file"
+	case fi.IsDir():
+		info.Kind = "directory"
+	case fi.Mode()&fs.ModeSymlink != 0:
+		info.Kind = "link"
+	}
+	info.Owner, info.Group = strconv.Itoa(info.UID), strconv.Itoa(info.GID)
+	if u, err := user.LookupId(info.Owner); err == nil {
+		info.Owner = u.Username
+	}
+	if g, err := user.LookupGroupId(info.Group); err == nil {
+		info.Group = g.Name
+	}
+	return info
+}
+
+// openDir opens the directory of a command, as openParent walks to it.
+func openDir(path string) (*os.File, error) {
+	p, err := openParent(path+"/.", 0)
+	if err != nil {
+		return nil, err
+	}
+	defer p.close()
+	switch {
+	case p.below:
+		return nil, ErrNotDir
+	case p.dir == nil:
+		return nil, ErrNoDir
+	}
+	d, err := p.dir.Open(".")
+	return d, cause(err)
+}
+
+func stat(path string) (Info, error) {
+	p, err := openParent(path, 0)
+	if err != nil || p.dir == nil {
+		return Info{}, err
+	}
+	defer p.close()
+	fi, err := p.dir.Lstat(p.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Info{}, nil
+	}
+	if err != nil {
+		return Info{}, cause(err)
+	}
+	return describe(fi), nil
+}
+
+// open opens the file with the name in the directory. It does not follow
+// a link.
+func (p *parent) open() (*os.File, error) {
+	if p.dir == nil {
+		return nil, syscall.ENOENT
+	}
+	fi, err := p.dir.Lstat(p.name)
+	if err != nil {
+		return nil, cause(err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a file")
+	}
+	// A pipe that took the place of the file must not block the helper.
+	f, err := p.dir.OpenFile(p.name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, cause(err)
+	}
+	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) {
+		f.Close()
+		return nil, errChanged
+	}
+	return f, nil
+}
+
+func read(path string) ([]byte, error) {
+	p, err := openParent(path, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer p.close()
+	f, err := p.open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	content, err := io.ReadAll(f)
+	return content, cause(err)
+}
+
+func remove(path string) error {
+	p, err := openParent(path, 0)
+	if err != nil {
+		return err
+	}
+	defer p.close()
+	if p.dir == nil {
+		return syscall.ENOENT
+	}
+	return cause(p.dir.Remove(p.name))
+}
+
+// userID returns the number of a user, given as a name or a number, or -1
+// for "".
+func userID(name string) (int, error) {
+	if name == "" {
+		return -1, nil
+	}
+	if id, err := strconv.Atoi(name); err == nil {
+		return id, nil
+	}
+	u, err := user.Lookup(name)
+	if err != nil {
+		return 0, ErrNoUser
+	}
+	return strconv.Atoi(u.Uid)
+}
+
+func groupID(name string) (int, error) {
+	if name == "" {
+		return -1, nil
+	}
+	if id, err := strconv.Atoi(name); err == nil {
+		return id, nil
+	}
+	g, err := user.LookupGroup(name)
+	if err != nil {
+		return 0, ErrNoGroup
+	}
+	return strconv.Atoi(g.Gid)
+}
+
+// setAttrs sets the owner, the group, and the mode of an open file that
+// f gives. The file keeps its mode when f gives none.
+func setAttrs(file *os.File, f File) error {
+	uid, err := userID(f.Owner)
+	if err != nil {
+		return err
+	}
+	gid, err := groupID(f.Group)
+	if err != nil {
+		return err
+	}
+	fi, err := file.Stat()
+	if err != nil {
+		return cause(err)
+	}
+	mode := uint64(fi.Sys().(*syscall.Stat_t).Mode & 0o7777)
+	if f.Mode != "" {
+		if mode, err = strconv.ParseUint(f.Mode, 8, 12); err != nil {
+			return fmt.Errorf("the mode is not an octal number up to 7777")
+		}
+	}
+	if uid >= 0 || gid >= 0 {
+		if err := file.Chown(uid, gid); err != nil {
+			return cause(err)
+		}
+	}
+	// chown clears the setuid bits, so the mode comes last.
+	return syscall.Fchmod(int(file.Fd()), uint32(mode))
+}
+
+// place puts the new file at f.Path. With Validate, it returns undo,
+// which puts back what was there before, and keep, which deletes the copy
+// of the old file. One of them must be called.
+func place(f File) (undo, keep func() error, err error) {
+	dirMode := uint32(0o755)
+	switch {
+	case f.Attrs:
+		dirMode = 0
+	case f.Private:
+		dirMode = 0o700
+	}
+	p, err := openParent(f.Path, dirMode)
+	if err != nil {
+		return nil, nil, err
+	}
+	fail := func(err error) (func() error, func() error, error) {
+		p.close()
+		return nil, nil, cause(err)
+	}
+	if f.Attrs {
+		file, err := p.open()
+		if err != nil {
+			return fail(err)
+		}
+		defer file.Close()
+		if err := setAttrs(file, f); err != nil {
+			return fail(err)
+		}
+		p.close()
+		return nil, nil, nil
+	}
+	tmp := "." + p.name + ".winch-" + rand.Text()
+	file, err := p.dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fail(err)
+	}
+	_, err = file.Write(f.Content)
+	if err == nil {
+		err = setAttrs(file, f)
+	}
+	// After a power loss, a file that was moved into place without this
+	// can be empty.
+	if err == nil {
+		err = file.Sync()
+	}
+	if cerr := file.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		p.dir.Remove(tmp) //nolint:errcheck // the write failed
+		return fail(err)
+	}
+	if f.Validate == "" {
+		if err := p.dir.Rename(tmp, p.name); err != nil {
+			p.dir.Remove(tmp) //nolint:errcheck // the write failed
+			return fail(err)
+		}
+		p.close()
+		return nil, nil, nil
+	}
+
+	// The old file gets a second name, so that the path always holds the
+	// old file or the new one.
+	old, had := tmp+".old", true
+	if err := p.dir.Link(p.name, old); errors.Is(err, fs.ErrNotExist) {
+		had = false
+	} else if err != nil {
+		p.dir.Remove(tmp) //nolint:errcheck // the write failed
+		return fail(err)
+	}
+	if err := p.dir.Rename(tmp, p.name); err != nil {
+		p.dir.Remove(tmp) //nolint:errcheck // the write failed
+		if had {
+			p.dir.Remove(old) //nolint:errcheck // the write failed
+		}
+		return fail(err)
+	}
+	undo = func() error {
+		defer p.close()
+		var err error
+		if had {
+			err = p.dir.Rename(old, p.name)
+		} else {
+			err = p.dir.Remove(p.name)
+		}
+		if err != nil {
+			return fmt.Errorf("put the old file back: %w", cause(err))
+		}
+		return nil
+	}
+	keep = func() error {
+		defer p.close()
+		if had {
+			return cause(p.dir.Remove(old))
+		}
+		return nil
+	}
+	return undo, keep, nil
+}
+
+func credential(name string) (*syscall.Credential, string, error) {
+	u, err := user.Lookup(name)
+	if err != nil {
+		return nil, "", ErrNoUser
+	}
+	uid, _ := strconv.ParseUint(u.Uid, 10, 32)
+	gid, _ := strconv.ParseUint(u.Gid, 10, 32)
+	ids, err := u.GroupIds()
+	if err != nil {
+		return nil, "", err
+	}
+	c := &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}
+	for _, id := range ids {
+		g, _ := strconv.ParseUint(id, 10, 32)
+		c.Groups = append(c.Groups, uint32(g))
+	}
+	return c, u.HomeDir, nil
+}

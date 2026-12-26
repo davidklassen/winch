@@ -100,6 +100,18 @@ func (l *Label) HasSecret() bool {
 	return slices.ContainsFunc(l.Elems, (*Label).HasSecret)
 }
 
+// pieces returns the text of a value in parts, each plain or secret. The
+// Pieces of a label are the parts of one text. An expression such as
+// a ? b : c gives its value the labels of both b and c, so the text can
+// be another one: it is then secret as a whole. The text that the parts
+// hold is always the text of the value.
+func (l *Label) pieces(text string) []Piece {
+	if l != nil && l.Pieces != nil && join(l.Pieces) == text {
+		return l.Pieces
+	}
+	return []Piece{{Text: text, Secret: l.HasSecret()}}
+}
+
 // whole marks the value as secret when any part of it is.
 func (l *Label) whole() *Label {
 	if l.HasSecret() {
@@ -171,8 +183,7 @@ func union(a, b *Label) *Label {
 	return u
 }
 
-// String returns the value as the output shows it, with (secret) for
-// each secret part.
+// String returns the value with (secret) for each secret part.
 func (v Value) String() string {
 	var b strings.Builder
 	render(&b, v.v, v.L)
@@ -185,7 +196,7 @@ func render(b *strings.Builder, v any, l *Label) {
 		b.WriteString("(secret)")
 		return
 	case l != nil && l.Pieces != nil:
-		for _, p := range l.Pieces {
+		for _, p := range l.pieces(fmt.Sprint(v)) {
 			if p.Secret {
 				b.WriteString("(secret)")
 			} else {
@@ -232,4 +243,12 @@ func (v Value) Elems() ([]Value, bool) {
 		out[i] = Value{v: x, L: v.L.index(i)}
 	}
 	return out, true
+}
+
+func (v Value) Pieces() ([]Piece, bool) {
+	s, ok := v.v.(string)
+	if !ok {
+		return nil, false
+	}
+	return v.L.pieces(s), true
 }

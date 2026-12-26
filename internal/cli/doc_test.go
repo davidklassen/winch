@@ -12,7 +12,7 @@ func TestDocIndex(t *testing.T) {
 		t.Fatalf("got %d, stderr %q", code, stderr)
 	}
 	for _, topic := range []string{"commands", "flags", "exit-codes", "project", "hosts", "recipes",
-		"steps", "values", "expressions", "facts", "handlers", "secrets"} {
+		"steps", "values", "expressions", "facts", "handlers", "secrets", "plan", "apply"} {
 		if !strings.Contains(stdout, "  "+topic+" ") {
 			t.Errorf("index has no topic %s:\n%s", topic, stdout)
 		}
@@ -32,17 +32,23 @@ func TestDocTopics(t *testing.T) {
 			"winch secret encrypt [<path>]", "winch secret generate [<path>]",
 			"winch secret decrypt [<path>]", "winch secret rekey",
 			"winch doc [<topic> | <module>[.<key>]]", "winch version",
-			`hosts["db1.shop.com"].vars`, "sh -e as root", "winch's stdin", "while a plan or an apply runs",
-			"winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt", "winch exec db1 -- psql < fix.sql",
-			"winch exec db1 -- pg_dump shop | gzip > shop.sql.gz", "a pipe or a file", "/dev/null",
-			"web1.shop.com: 22:15  up 66 days", "db2.shop.com: 22:15  up 66 days", "exit status 3", "secrets in it are not hidden",
+			`hosts["db1.shop.com"].vars`, "while a plan or an apply runs",
+			"a pipe or a file", "all of stdin", "exit status 3", "--yes", "winch doc apply",
 		}},
 		{"flags", []string{
 			"--hosts <names>", "--stages <names>", "--set vars.<name>=<value>",
 			"--user <name>", "--yes", "--exit-code", "--timeout <duration>",
 			"-h, --help",
 		}},
-		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 ", "or with 255 after an error"}},
+		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 ", "with 255", "Answering no", "3 before 1"}},
+		{"plan", []string{"  +  ", "  ~  ", "  -  ", "  ?  ", "  !  ", "known after", "runs every time",
+			"3 hosts: 2 to change, 1 unchanged", "1 failed", "--exit-code", "does not change", "manage the same file"}},
+		{"apply", []string{"Apply these changes? [y/N]", "y or yes", "nothing changed", "--yes", "terminal",
+			"already in place", "checks", "64 KiB", "failed after 2 changes", "failed, no changes",
+			"unreachable", "interrupted", "3 hosts: 1 changed, 2 unchanged", "at the same time"}},
+		{"file", []string{"content", "template", "source", "owner", "group", "mode", "validate", "absent", "0644", "Symbolic links"}},
+		{"line", []string{"match", "line", "absent", "validate", "RE2"}},
+		{"cmd", []string{"command", "creates", "unless", "user", "dir", "timeout", "every apply", "sh -e", "10m"}},
 		{"project", []string{"!include", "name", "stages", "parallelism", "healthcheck", "stable", "timeout"}},
 		{"hosts", []string{"address", "user", "groups", "vars", "--user", "amd64 or arm64",
 			"sh, coreutils, and gzip", "sudo without a password", "/var/lib/winch",
@@ -55,7 +61,8 @@ func TestDocTopics(t *testing.T) {
 		{"facts", []string{"os.id", "os.version", "os.codename", "os.arch", "reboot_required",
 			"ssh.ed25519", "ssh.ecdsa", "ssh.rsa", "net.ipv4", "net.ipv6"}},
 		{"handlers", []string{"on_change"}},
-		{"secrets", []string{"!secret", "recipients", "~/.config/winch/age.key", "WINCH_AGE_KEY"}},
+		{"secrets", []string{"!secret", "recipients", "~/.config/winch/age.key", "WINCH_AGE_KEY",
+			"(secret value changed)", "(line hidden: may hold a secret)", "/var/lib/winch", "base64", "(secret)"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.topic, func(t *testing.T) {

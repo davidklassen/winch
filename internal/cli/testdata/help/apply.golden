@@ -1,10 +1,12 @@
 usage: winch apply [flags]
 
-show the plan, ask to approve it, and change the hosts
+Show the plan, ask you to confirm it, and change the hosts.
 
 flags:
   --hosts <names>            only these hosts, by group or host name, such as web,db1
   --stages <names>           only these stages, by name
-  --set vars.<name>=<value>  a value for this run, read as YAML; it is never secret
-  --user <name>              the login user for all hosts, such as root on a new host
+  --set vars.<name>=<value>  set a value for this run
+  --user <name>              log in as this user on all hosts
   --yes                      apply without asking
+
+Run winch doc apply for what apply prints and what it does on a failure.
