@@ -70,14 +70,28 @@ func (r *Reply) fail(err error) {
 	r.Known = max(0, slices.IndexFunc(known, func(k error) bool { return k != nil && errors.Is(err, k) }))
 }
 
+// ValidateError is the error of a Validate command that did not end
+// by itself.
+type ValidateError struct {
+	Err error
+}
+
+func (e *ValidateError) Error() string { return "validate: " + e.Err.Error() }
+
+func (e *ValidateError) Unwrap() error { return e.Err }
+
 func (r *Reply) Error() error {
-	switch {
-	case r.Err == "":
+	if r.Err == "" {
 		return nil
-	case r.Known > 0 && r.Known < len(known):
-		return known[r.Known]
 	}
-	return errors.New(r.Err)
+	err := errors.New(r.Err)
+	if r.Known > 0 && r.Known < len(known) {
+		err = known[r.Known]
+	}
+	if r.Validate {
+		return &ValidateError{Err: err}
+	}
+	return err
 }
 
 // cause returns the error without the path of the request.
@@ -414,10 +428,10 @@ func setAttrs(file *os.File, f File) error {
 	return syscall.Fchmod(int(file.Fd()), uint32(mode))
 }
 
-// place puts the new file at f.Path. With Validate, it returns undo,
-// which puts back what was there before, and keep, which deletes the copy
-// of the old file. One of them must be called.
-func place(f File) (undo, keep func() error, err error) {
+// place puts the new file at f.Path. With Validate, it returns finish,
+// which must be called. It keeps the new file when the command passed,
+// and else puts back what was there before.
+func place(f File) (finish func(passed bool) error, err error) {
 	dirMode := uint32(0o755)
 	switch {
 	case f.Attrs:
@@ -427,11 +441,11 @@ func place(f File) (undo, keep func() error, err error) {
 	}
 	p, err := openParent(f.Path, dirMode)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	fail := func(err error) (func() error, func() error, error) {
+	fail := func(err error) (func(bool) error, error) {
 		p.close()
-		return nil, nil, cause(err)
+		return nil, cause(err)
 	}
 	if f.Attrs {
 		file, err := p.open()
@@ -443,7 +457,7 @@ func place(f File) (undo, keep func() error, err error) {
 			return fail(err)
 		}
 		p.close()
-		return nil, nil, nil
+		return nil, nil
 	}
 	tmp := "." + p.name + ".winch-" + rand.Text()
 	file, err := p.dir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -472,7 +486,7 @@ func place(f File) (undo, keep func() error, err error) {
 			return fail(err)
 		}
 		p.close()
-		return nil, nil, nil
+		return nil, nil
 	}
 
 	// The old file gets a second name, so that the path always holds the
@@ -491,8 +505,14 @@ func place(f File) (undo, keep func() error, err error) {
 		}
 		return fail(err)
 	}
-	undo = func() error {
+	return func(passed bool) error {
 		defer p.close()
+		if passed && had {
+			return cause(p.dir.Remove(old))
+		}
+		if passed {
+			return nil
+		}
 		var err error
 		if had {
 			err = p.dir.Rename(old, p.name)
@@ -503,15 +523,7 @@ func place(f File) (undo, keep func() error, err error) {
 			return fmt.Errorf("put the old file back: %w", cause(err))
 		}
 		return nil
-	}
-	keep = func() error {
-		defer p.close()
-		if had {
-			return cause(p.dir.Remove(old))
-		}
-		return nil
-	}
-	return undo, keep, nil
+	}, nil
 }
 
 func credential(name string) (*syscall.Credential, string, error) {

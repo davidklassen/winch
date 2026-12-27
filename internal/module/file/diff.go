@@ -1,16 +1,13 @@
-package module
+package file
 
 import (
 	"bytes"
-	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/davidklassen/winch/internal/eval"
-	"github.com/davidklassen/winch/internal/helper"
 )
 
 // Hidden shows in place of a removed line that can hold a secret.
@@ -116,9 +113,9 @@ func (l line) fits(old string) bool {
 	return true
 }
 
-// Lines returns the lines of content as the plan shows them, and whether
-// one of them holds a secret.
-func Lines(content []eval.Piece) (shown []string, secret bool) {
+// shownLines returns the lines of content as the plan shows them, and
+// whether one of them holds a secret.
+func shownLines(content []eval.Piece) (shown []string, secret bool) {
 	for _, l := range lines(content) {
 		shown = append(shown, l.shown())
 	}
@@ -143,7 +140,7 @@ func Diff(old []byte, content []eval.Piece, rec *Record) []string {
 	}
 	// A removed line can hold a secret that winch does not know.
 	guarded := rec != nil || hasSecret(content)
-	written := rec.Matches(old)
+	written := rec.matches(old)
 	removed := func(i int) string {
 		switch {
 		case !guarded:
@@ -299,43 +296,4 @@ search:
 	ops := slices.Repeat([]byte{' '}, pre)
 	ops = append(ops, mid...)
 	return append(ops, slices.Repeat([]byte{' '}, post)...)
-}
-
-// Write writes a file, and its record before it: when winch stops between
-// the two, the file has a record that does not match it, and the plan
-// hides its lines. rec is the record that the file has, and next the one
-// that it gets. Either can be nil.
-func Write(ctx context.Context, h Host, f helper.File, shown Shown, rec, next *Record) error {
-	if next != nil && next != rec {
-		if err := writeRecord(ctx, h, f.Path, next); err != nil {
-			return err
-		}
-	}
-	code, output, err := h.Write(ctx, f)
-	if v, ok := errors.AsType[*ValidateError](err); ok {
-		err = CommandError("validate", 0, output, LimitError(v.Err, ""))
-	} else if err = WriteError(shown, err); err == nil {
-		err = CommandError("validate", code, output, nil)
-	}
-	switch {
-	case err == nil && next == nil && rec != nil:
-		return deleteRecord(ctx, h, f.Path)
-	case err == nil || next == nil || next == rec:
-	// The file is the old one, so it gets its record back. The first
-	// error is the one to show.
-	case rec != nil:
-		writeRecord(ctx, h, f.Path, rec) //nolint:errcheck // see above
-	default:
-		deleteRecord(ctx, h, f.Path) //nolint:errcheck // see above
-	}
-	return err
-}
-
-// Delete removes a file and its record. rec is the record that the file
-// has, or nil.
-func Delete(ctx context.Context, h Host, path Value, rec *Record) error {
-	if err := Remove(ctx, h, path); err != nil || rec == nil {
-		return err
-	}
-	return deleteRecord(ctx, h, path.Real)
 }

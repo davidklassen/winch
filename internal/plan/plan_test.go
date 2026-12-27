@@ -79,7 +79,7 @@ func mustResolve(t *testing.T, yaml string, files map[string]string) []*Step {
 // run makes the plan of the steps and returns its text with its errors.
 func run(h module.Host, steps []*Step) (*Plan, string) {
 	p := Check(context.Background(), h, steps)
-	text := p.Text(func(s string) string { return s }, func(lines []string) []string { return lines })
+	text := p.Text(func(s string) string { return s })
 	for _, err := range p.Errs {
 		text += "error: " + err.Error() + "\n"
 	}

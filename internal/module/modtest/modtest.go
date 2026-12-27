@@ -139,7 +139,7 @@ func (h *Host) Write(_ context.Context, f helper.File) (int, string, error) {
 		}
 	}
 	if r.Err != nil {
-		return 0, r.Output, &module.ValidateError{Err: r.Err}
+		return 0, r.Output, &helper.ValidateError{Err: r.Err}
 	}
 	return r.Code, r.Output, nil
 }

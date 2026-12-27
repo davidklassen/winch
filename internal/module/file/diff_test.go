@@ -1,4 +1,4 @@
-package module_test
+package file
 
 import (
 	"encoding/json"
@@ -9,7 +9,6 @@ import (
 
 	"github.com/davidklassen/winch/internal/eval"
 	"github.com/davidklassen/winch/internal/helper"
-	"github.com/davidklassen/winch/internal/module"
 	"github.com/davidklassen/winch/internal/module/modtest"
 )
 
@@ -35,26 +34,26 @@ func pieces(s string) []eval.Piece {
 
 // write writes a whole file with the content, as a file step does. rec is
 // the record that the file has.
-func write(t *testing.T, h *modtest.Host, f helper.File, content []eval.Piece, rec *module.Record) error {
+func write(t *testing.T, h *modtest.Host, f helper.File, content []eval.Piece, rec *Record) error {
 	t.Helper()
 	for _, p := range content {
 		f.Content = append(f.Content, p.Text...)
 	}
-	var next *module.Record
-	if lines, secret := module.Lines(content); secret {
-		next = module.NewRecord(lines, f.Content)
+	var next *Record
+	if lines, secret := shownLines(content); secret {
+		next = newRecord(lines, f.Content)
 	}
-	return module.Write(t.Context(), h, f, module.Shown{Path: f.Path, Owner: f.Owner, Group: f.Group}, rec, next)
+	return writeRecorded(t.Context(), h, f, Shown{Path: f.Path, Owner: f.Owner, Group: f.Group}, rec, next)
 }
 
 // record returns the record that winch keeps after it wrote content.
-func record(t *testing.T, content []eval.Piece) *module.Record {
+func record(t *testing.T, content []eval.Piece) *Record {
 	t.Helper()
 	h := modtest.New()
 	if err := write(t, h, helper.File{Path: "/f"}, content, nil); err != nil {
 		t.Fatal(err)
 	}
-	r, err := module.ReadRecord(t.Context(), h, "/f")
+	r, err := readRecord(t.Context(), h, "/f")
 	if err != nil || r == nil {
 		t.Fatalf("no record: %v", err)
 	}
@@ -89,7 +88,7 @@ func TestDiff(t *testing.T) {
 		{"new content with a NUL byte", "", "a\x00", []string{"content (binary)"}},
 	}
 	for _, tt := range tests {
-		got := module.Diff([]byte(tt.old), plain(tt.new), nil)
+		got := Diff([]byte(tt.old), plain(tt.new), nil)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)
 		}
@@ -102,7 +101,7 @@ func TestDiffSecrets(t *testing.T) {
 	tests := []struct {
 		name string
 		old  string
-		rec  *module.Record
+		rec  *Record
 		new  []eval.Piece
 		want []string
 	}{
@@ -122,21 +121,21 @@ func TestDiffSecrets(t *testing.T) {
 		// secret. A line shows only as a new line that it fits.
 		{"the file differs from its record", "workers = 9\nAPI_KEY=other\nDEBUG=hunter2\n", record(t, written),
 			pieces("workers = 4\nAPI_KEY=<new-key>\n"),
-			[]string{"@@ -1,3 +1,2 @@", "-" + module.Hidden, "-API_KEY=(secret)", "-" + module.Hidden, "+workers = 4", "+API_KEY=(secret) (secret value changed)"}},
+			[]string{"@@ -1,3 +1,2 @@", "-" + Hidden, "-API_KEY=(secret)", "-" + Hidden, "+workers = 4", "+API_KEY=(secret) (secret value changed)"}},
 		{"no record, a line that fits none", "PASSWORD=hunter2\nuser = app\n", nil, pieces("user = app\nTOKEN=<t>\n"),
-			[]string{"@@ -1 +0,0 @@", "-" + module.Hidden, "@@ -2,0 +2 @@", "+TOKEN=(secret)"}},
+			[]string{"@@ -1 +0,0 @@", "-" + Hidden, "@@ -2,0 +2 @@", "+TOKEN=(secret)"}},
 		// A removed line that equals a new plain line shows as that line.
 		{"no record, a line that equals a new line", "A\nB\nB2\n", nil, pieces("B\nB2\nA\nK=<s>\n"),
 			[]string{"@@ -1 +0,0 @@", "-A", "@@ -3,0 +3,2 @@", "+A", "+K=(secret)"}},
 		// A new line that is only a secret fits no line.
 		{"a line that is only a secret", "anything\n", nil, pieces("<s>\n"),
-			[]string{"@@ -1 +1 @@", "-" + module.Hidden, "+(secret)"}},
+			[]string{"@@ -1 +1 @@", "-" + Hidden, "+(secret)"}},
 		// Rule 2: a new line that is a secret and white space fits no line,
 		// so no old line shows as it, and the new line has no note.
 		{"a line that is white space and a secret", "  name: prod\n  port: 80\n", nil, pieces("  <s>\n"),
-			[]string{"@@ -1,2 +1 @@", "-" + module.Hidden, "-" + module.Hidden, "+  (secret)"}},
+			[]string{"@@ -1,2 +1 @@", "-" + Hidden, "-" + Hidden, "+  (secret)"}},
 		{"a line that is a secret between white space", "\tname: prod \n", nil, pieces("\t<s> \n"),
-			[]string{"@@ -1 +1 @@", "-" + module.Hidden, "+\t(secret) "}},
+			[]string{"@@ -1 +1 @@", "-" + Hidden, "+\t(secret) "}},
 		// The note also shows when the line moves past a line that stays.
 		{"a line moves and its secret changes", "K=old\nx\n", nil, pieces("x\nK=<new>\n"),
 			[]string{"@@ -1 +0,0 @@", "-K=(secret)", "@@ -2,0 +2 @@", "+K=(secret) (secret value changed)"}},
@@ -147,17 +146,17 @@ func TestDiffSecrets(t *testing.T) {
 		{"a secret stays next to one that changes", "K=a\nK=b\n", nil, pieces("K=<a>\nK=<c>\n"),
 			[]string{"@@ -2 +2 @@", "-K=(secret)", "+K=(secret) (secret value changed)"}},
 		{"a secret of two lines", "a\n", nil, pieces("<one\ntwo>\n"),
-			[]string{"@@ -1 +1,2 @@", "-" + module.Hidden, "+(secret)", "+(secret)"}},
+			[]string{"@@ -1 +1,2 @@", "-" + Hidden, "+(secret)", "+(secret)"}},
 		{"secrets inside a line", "url=http://u:p@h/db\n", nil, pieces("url=http://<u>:<p2>@h/db\n"),
 			[]string{"@@ -1 +1 @@", "-url=http://(secret):(secret)@h/db", "+url=http://(secret):(secret)@h/db (secret value changed)"}},
 		{"plain parts differ", "url=http://u:p@other/db\n", nil, pieces("url=http://<u>:<p>@h/db\n"),
-			[]string{"@@ -1 +1 @@", "-" + module.Hidden, "+url=http://(secret):(secret)@h/db"}},
+			[]string{"@@ -1 +1 @@", "-" + Hidden, "+url=http://(secret):(secret)@h/db"}},
 		// A record that does not match, and new content without a secret.
 		{"a record, new content without a secret", "a\nb\n", record(t, written), pieces("a\nc\n"),
-			[]string{"@@ -2 +2 @@", "-" + module.Hidden, "+c"}},
+			[]string{"@@ -2 +2 @@", "-" + Hidden, "+c"}},
 	}
 	for _, tt := range tests {
-		got := module.Diff([]byte(tt.old), tt.new, tt.rec)
+		got := Diff([]byte(tt.old), tt.new, tt.rec)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)
 		}
@@ -173,8 +172,8 @@ func TestDiffHidesSecretValues(t *testing.T) {
 		written := pieces("user = app\nPASSWORD=<" + oldValue + ">\nend\n")
 		next := pieces("user = web\nPASSWORD=<" + newValue + ">\n")
 		old := "user = app\nPASSWORD=" + oldValue + "\nend\n"
-		for _, rec := range []*module.Record{nil, record(t, written)} {
-			got := strings.Join(module.Diff([]byte(old), next, rec), "\n")
+		for _, rec := range []*Record{nil, record(t, written)} {
+			got := strings.Join(Diff([]byte(old), next, rec), "\n")
 			if strings.Contains(got, oldValue) || strings.Contains(got, newValue) {
 				t.Errorf("the diff shows a secret:\n%s", got)
 			}
@@ -197,14 +196,14 @@ func TestWriteRecord(t *testing.T) {
 	if got := h.Text("/etc/app.env"); got != "KEY=CANARY\nplain\n" {
 		t.Errorf("the file is %q", got)
 	}
-	rec, err := module.ReadRecord(t.Context(), h, "/etc/app.env")
+	rec, err := readRecord(t.Context(), h, "/etc/app.env")
 	if err != nil || rec == nil {
 		t.Fatalf("no record: %v", err)
 	}
 	if !slices.Equal(rec.Lines, []string{"KEY=(secret)", "plain"}) {
 		t.Errorf("the lines of the record are %q", rec.Lines)
 	}
-	path := module.RecordPath(h, "/etc/app.env")
+	path := recordPath(h, "/etc/app.env")
 	// Security: winch's files are readable by root only.
 	if file := h.Files[path]; file.Mode != "0600" || strings.Contains(string(file.Content), "CANARY") {
 		t.Errorf("the record has mode %s and content %s", file.Mode, file.Content)
@@ -225,10 +224,10 @@ func TestWriteRecord(t *testing.T) {
 	}
 
 	// Connection: a record that a newer winch wrote fails the host.
-	newer, _ := json.Marshal(module.Record{Version: 2})
+	newer, _ := json.Marshal(Record{Version: 2})
 	saved := h.Files[path].Content
 	h.Files[path].Content = newer
-	if _, err := module.ReadRecord(t.Context(), h, "/etc/app.env"); err == nil || err.Error() != path+" was written by a newer winch; upgrade winch" {
+	if _, err := readRecord(t.Context(), h, "/etc/app.env"); err == nil || err.Error() != path+" was written by a newer winch; upgrade winch" {
 		t.Errorf("a newer record: got %v", err)
 	}
 	h.Files[path].Content = saved
@@ -238,7 +237,7 @@ func TestWriteRecord(t *testing.T) {
 	if err := write(t, h, f, pieces("plain\n"), rec); err != nil {
 		t.Fatal(err)
 	}
-	if rec, err := module.ReadRecord(t.Context(), h, "/etc/app.env"); err != nil || rec != nil {
+	if rec, err := readRecord(t.Context(), h, "/etc/app.env"); err != nil || rec != nil {
 		t.Errorf("the record stays: %v %v", rec, err)
 	}
 	if want := []string{"write /etc/app.env", "remove " + path}; !slices.Equal(h.Log, want) {
@@ -252,25 +251,26 @@ func TestWriteRecord(t *testing.T) {
 func TestStopBetweenRecordAndFile(t *testing.T) {
 	for _, old := range []string{"", "KEY=first\n"} {
 		h := modtest.New()
-		var rec *module.Record
+		var rec *Record
 		if old != "" {
 			if err := write(t, h, helper.File{Path: "/etc/app.env"}, pieces("KEY=<first>\n"), nil); err != nil {
 				t.Fatal(err)
 			}
-			rec, _ = module.ReadRecord(t.Context(), h, "/etc/app.env")
+			rec, _ = readRecord(t.Context(), h, "/etc/app.env")
 		}
 		// The new record is written, and then the file with the new secret,
 		// but winch does not see the end of that write.
 		content := pieces("KEY=<second>\nTOKEN=<third>\n")
-		lines, _ := module.Lines(content)
-		next := module.NewRecord(lines, []byte("KEY=second\nTOKEN=third\n"))
+		lines, _ := shownLines(content)
+		next := newRecord(lines, []byte("KEY=second\nTOKEN=third\n"))
 		for name, file := range map[string]string{"the old file": old, "the new file": "KEY=second\nTOKEN=third\n"} {
-			h.Files[module.RecordPath(h, "/etc/app.env")] = module.RecordFile(next)
-			got, err := module.ReadRecord(t.Context(), h, "/etc/app.env")
+			data, _ := json.Marshal(next)
+			h.Put(recordPath(h, "/etc/app.env"), string(data))
+			got, err := readRecord(t.Context(), h, "/etc/app.env")
 			if err != nil {
 				t.Fatal(err)
 			}
-			diff := strings.Join(module.Diff([]byte(file), plain("KEY=none\n"), got), "\n")
+			diff := strings.Join(Diff([]byte(file), plain("KEY=none\n"), got), "\n")
 			for _, secret := range []string{"first", "second", "third"} {
 				if strings.Contains(diff, secret) {
 					t.Errorf("%s, had a record: %v: the diff shows %s:\n%s", name, rec != nil, secret, diff)
@@ -290,7 +290,7 @@ func TestWriteValidateFails(t *testing.T) {
 	if err == nil || err.Error() != "validate: exit status 2: bad line 1\nmore" {
 		t.Errorf("got %v", err)
 	}
-	if rec, _ := module.ReadRecord(t.Context(), h, "/etc/app.conf"); rec != nil || h.Text("/etc/app.conf") != "old\n" {
+	if rec, _ := readRecord(t.Context(), h, "/etc/app.conf"); rec != nil || h.Text("/etc/app.conf") != "old\n" {
 		t.Errorf("the file is %q, the record %v", h.Text("/etc/app.conf"), rec)
 	}
 	// A file that has a record keeps it.
@@ -299,11 +299,11 @@ func TestWriteValidateFails(t *testing.T) {
 	if err := write(t, h, helper.File{Path: "/etc/app.conf"}, pieces("KEY=<old>\n"), nil); err != nil {
 		t.Fatal(err)
 	}
-	rec, _ := module.ReadRecord(t.Context(), h, "/etc/app.conf")
+	rec, _ := readRecord(t.Context(), h, "/etc/app.conf")
 	if err := write(t, h, helper.File{Path: "/etc/app.conf", Validate: "app -t"}, pieces("KEY=<new>\nmore\n"), rec); err == nil {
 		t.Error("validate passed")
 	}
-	if got, _ := module.ReadRecord(t.Context(), h, "/etc/app.conf"); got == nil || !got.Matches([]byte("KEY=old\n")) {
+	if got, _ := readRecord(t.Context(), h, "/etc/app.conf"); got == nil || !got.matches([]byte("KEY=old\n")) {
 		t.Errorf("the record after a failed validate: %+v", got)
 	}
 	// A command that did not end by itself.
@@ -314,7 +314,7 @@ func TestWriteValidateFails(t *testing.T) {
 	}
 	// An error of the write is not an error of validate. Its message
 	// shows the values of the step as the plan shows them.
-	shown := module.Shown{Path: "/etc/(secret)", Owner: "(secret)", Group: "g(secret)"}
+	shown := Shown{Path: "/etc/(secret)", Owner: "(secret)", Group: "g(secret)"}
 	file := helper.File{Path: "/etc/hunter2", Owner: "hunter3", Group: "ghunter4", Validate: "app -t"}
 	for cause, want := range map[error]string{
 		helper.ErrNoUser:                "no user (secret) on the host",
@@ -322,57 +322,9 @@ func TestWriteValidateFails(t *testing.T) {
 		errors.New("permission denied"): "write /etc/(secret): permission denied",
 	} {
 		h.WriteErr = cause
-		err = module.Write(t.Context(), h, file, shown, nil, nil)
+		err = Write(t.Context(), h, file, shown)
 		if err == nil || err.Error() != want {
 			t.Errorf("got %v, want %s", err, want)
-		}
-	}
-}
-
-// A module that reads a field that it did not declare gets an error for
-// the step, so a wrong name in a module fails the tests of the module.
-func TestUndeclaredField(t *testing.T) {
-	var reads func(f module.Fields)
-	m := &module.Module{
-		Name:   "probe",
-		Fields: []module.Field{{Name: "path", Type: module.Path}, {Name: "absent", Type: module.Bool}},
-	}
-	m.Step = func(f module.Fields) (module.Step, error) {
-		reads(f)
-		return nil, nil
-	}
-	values := modtest.Fields(map[string]any{"path": "/a"})
-	for name, tt := range map[string]struct {
-		reads func(f module.Fields)
-		want  string
-	}{
-		"declared fields": {func(f module.Fields) {
-			f.Path("path")
-			f.Text("path")
-			f.Value("path")
-			f.Bool("absent")
-			f.Has("absent")
-			f.Get("path")
-		}, ""},
-		"Text":  {func(f module.Fields) { f.Text("pathh") }, "pathh"},
-		"Value": {func(f module.Fields) { f.Value("owner") }, "owner"},
-		"Path":  {func(f module.Fields) { f.Path("dir") }, "dir"},
-		"Bool":  {func(f module.Fields) { f.Bool("abSent") }, "abSent"},
-		"Has":   {func(f module.Fields) { f.Has("line") }, "line"},
-		"Get":   {func(f module.Fields) { f.Get("content") }, "content"},
-	} {
-		reads = tt.reads
-		_, err := m.NewStep(values, false)
-		want := ""
-		if tt.want != "" {
-			want = "the module probe reads the field " + tt.want + ", which it does not declare"
-		}
-		got := ""
-		if err != nil {
-			got = err.Error()
-		}
-		if got != want {
-			t.Errorf("%s: got %q, want %q", name, got, want)
 		}
 	}
 }

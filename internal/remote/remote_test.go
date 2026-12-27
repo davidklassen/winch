@@ -394,7 +394,7 @@ func TestFiles(t *testing.T) {
 	if err != nil || info.Kind != "" {
 		t.Errorf("a missing path: got %+v, %v", info, err)
 	}
-	if _, _, err := c.Write(t.Context(), helper.File{Path: path, Content: []byte("hello\n"), Mode: "0640"}, io.Discard); err != nil {
+	if _, err := c.Write(t.Context(), helper.File{Path: path, Content: []byte("hello\n"), Mode: "0640"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	info, err = c.Stat(t.Context(), path)
@@ -419,22 +419,22 @@ func TestFiles(t *testing.T) {
 	}
 
 	// Without content, only the mode that the step gives changes.
-	if _, _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Mode: "0600"}, io.Discard); err != nil {
+	if _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Mode: "0600"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	info, _ = c.Stat(t.Context(), path)
 	if got, _ := c.Read(t.Context(), path); info.Mode != "0600" || string(got) != "hello\n" {
 		t.Errorf("after a change of the mode: got %+v, %q", info, got)
 	}
-	if _, _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Owner: "no-such-user"}, io.Discard); !errors.Is(err, helper.ErrNoUser) {
+	if _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Owner: "no-such-user"}, io.Discard); !errors.Is(err, helper.ErrNoUser) {
 		t.Errorf("an unknown owner: got %v", err)
 	}
-	if _, _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Group: "no-such-group"}, io.Discard); !errors.Is(err, helper.ErrNoGroup) {
+	if _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Group: "no-such-group"}, io.Discard); !errors.Is(err, helper.ErrNoGroup) {
 		t.Errorf("an unknown group: got %v", err)
 	}
 
 	// No error names a path: the path can hold a secret.
-	_, _, err = c.Write(t.Context(), helper.File{Path: filepath.Join(path, "x"), Content: []byte("x")}, io.Discard)
+	_, err = c.Write(t.Context(), helper.File{Path: filepath.Join(path, "x"), Content: []byte("x")}, io.Discard)
 	if err == nil || err.Error() != "not a directory" {
 		t.Errorf("a write under a file: got %v", err)
 	}
@@ -458,7 +458,7 @@ func TestWriteValidate(t *testing.T) {
 	path := filepath.Join(dir, "conf")
 	write := func(content, validate string) (int, string, error) {
 		var out bytes.Buffer
-		code, _, err := c.Write(t.Context(), helper.File{Path: path, Content: []byte(content), Mode: "0644",
+		code, err := c.Write(t.Context(), helper.File{Path: path, Content: []byte(content), Mode: "0644",
 			Validate: validate, Limit: time.Minute}, &out)
 		return code, out.String(), err
 	}
@@ -475,7 +475,8 @@ func TestWriteValidate(t *testing.T) {
 		t.Errorf("a new file that fails: got %d %q %v, the file is %q", code, out, err, read())
 	}
 	// An error of the write is not an error of validate.
-	if _, validate, err := c.Write(t.Context(), helper.File{Path: path, Owner: "no-such-user", Validate: "true", Limit: time.Minute}, io.Discard); !errors.Is(err, helper.ErrNoUser) || validate {
+	_, err = c.Write(t.Context(), helper.File{Path: path, Owner: "no-such-user", Validate: "true", Limit: time.Minute}, io.Discard)
+	if _, validate := errors.AsType[*helper.ValidateError](err); !errors.Is(err, helper.ErrNoUser) || validate {
 		t.Errorf("an unknown owner: got %v, of validate: %v", err, validate)
 	}
 	code, out, err = write("one\n", "grep -q one "+path)
@@ -498,8 +499,8 @@ func TestWriteValidate(t *testing.T) {
 	}
 	// A command that the limit stops fails too.
 	var out2 bytes.Buffer
-	_, validate, err := c.Write(t.Context(), helper.File{Path: path, Content: []byte("three\n"), Mode: "0644", Validate: "sleep 30", Limit: 100 * time.Millisecond}, &out2)
-	if !errors.Is(err, helper.ErrLimit) || !validate || read() != "two\n" {
+	_, err = c.Write(t.Context(), helper.File{Path: path, Content: []byte("three\n"), Mode: "0644", Validate: "sleep 30", Limit: 100 * time.Millisecond}, &out2)
+	if _, validate := errors.AsType[*helper.ValidateError](err); !errors.Is(err, helper.ErrLimit) || !validate || read() != "two\n" {
 		t.Errorf("a command that runs too long: got %v, of validate: %v, the file is %q", err, validate, read())
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
@@ -536,7 +537,7 @@ func TestWriteValidateKeepsPath(t *testing.T) {
 		if i%2 == 1 {
 			validate = "false"
 		}
-		if _, _, err := c.Write(t.Context(), helper.File{Path: path, Content: []byte("new\n"), Mode: "0644", Validate: validate, Limit: time.Minute}, io.Discard); err != nil {
+		if _, err := c.Write(t.Context(), helper.File{Path: path, Content: []byte("new\n"), Mode: "0644", Validate: validate, Limit: time.Minute}, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -551,7 +552,7 @@ func TestWriteValidateKeepsPath(t *testing.T) {
 func TestWriteValidateKeepsDirs(t *testing.T) {
 	c := serve(t, t.TempDir())
 	dir := t.TempDir()
-	code, _, err := c.Write(t.Context(), helper.File{Path: filepath.Join(dir, "a", "b", "conf"), Content: []byte("x"), Mode: "0644", Validate: "false", Limit: time.Minute}, io.Discard)
+	code, err := c.Write(t.Context(), helper.File{Path: filepath.Join(dir, "a", "b", "conf"), Content: []byte("x"), Mode: "0644", Validate: "false", Limit: time.Minute}, io.Discard)
 	if err != nil || code != 1 {
 		t.Fatalf("got %d %v", code, err)
 	}
@@ -570,7 +571,7 @@ func TestAttrsCreateNoDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = c.Write(t.Context(), helper.File{Path: filepath.Join(dir, "a", "b", "conf"), Attrs: true, Mode: "0600"}, io.Discard)
+	_, err = c.Write(t.Context(), helper.File{Path: filepath.Join(dir, "a", "b", "conf"), Attrs: true, Mode: "0600"}, io.Discard)
 	if err == nil || err.Error() != "no such file or directory" {
 		t.Errorf("got %v", err)
 	}
@@ -612,7 +613,7 @@ func TestNewDirs(t *testing.T) {
 		{helper.File{Path: filepath.Join(dir, "v", "w", "conf"), Content: []byte("x"), Mode: "0644", Validate: "true", Limit: time.Minute}, 0o755},
 		{helper.File{Path: filepath.Join(dir, "p", "q", "conf"), Content: []byte("x"), Mode: "0600", Private: true}, 0o700},
 	} {
-		if _, _, err := c.Write(t.Context(), tt.file, io.Discard); err != nil {
+		if _, err := c.Write(t.Context(), tt.file, io.Discard); err != nil {
 			t.Fatal(err)
 		}
 		for d := filepath.Dir(tt.file.Path); d != dir; d = filepath.Dir(d) {
@@ -639,7 +640,7 @@ func TestAttrsKeepMode(t *testing.T) {
 	if err := os.Chmod(path, 0o755|os.ModeSetuid); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Owner: strconv.Itoa(os.Getuid())}, io.Discard); err != nil {
+	if _, err := c.Write(t.Context(), helper.File{Path: path, Attrs: true, Owner: strconv.Itoa(os.Getuid())}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if info, err := c.Stat(t.Context(), path); err != nil || info.Mode != "4755" {
@@ -674,11 +675,11 @@ func TestLinkInUserDirectory(t *testing.T) {
 		bad("stat", err)
 		_, err = c.Read(t.Context(), path)
 		bad("read", err)
-		_, _, err = c.Write(t.Context(), helper.File{Path: path, Content: []byte("x"), Mode: "0644"}, io.Discard)
+		_, err = c.Write(t.Context(), helper.File{Path: path, Content: []byte("x"), Mode: "0644"}, io.Discard)
 		bad("write", err)
-		_, _, err = c.Write(t.Context(), helper.File{Path: path, Content: []byte("x"), Mode: "0644", Validate: "true", Limit: time.Minute}, io.Discard)
+		_, err = c.Write(t.Context(), helper.File{Path: path, Content: []byte("x"), Mode: "0644", Validate: "true", Limit: time.Minute}, io.Discard)
 		bad("write with validate", err)
-		_, _, err = c.Write(t.Context(), helper.File{Path: path, Attrs: true, Mode: "0600"}, io.Discard)
+		_, err = c.Write(t.Context(), helper.File{Path: path, Attrs: true, Mode: "0600"}, io.Discard)
 		bad("attributes", err)
 		bad("remove", c.Remove(t.Context(), path))
 	}
@@ -708,11 +709,11 @@ func TestLinkInUserDirectory(t *testing.T) {
 	if _, err := c.Read(t.Context(), last); err == nil || err.Error() != "not a file" {
 		t.Errorf("read of a link: got %v", err)
 	}
-	if _, _, err := c.Write(t.Context(), helper.File{Path: last, Attrs: true, Mode: "0600"}, io.Discard); err == nil || err.Error() != "not a file" {
+	if _, err := c.Write(t.Context(), helper.File{Path: last, Attrs: true, Mode: "0600"}, io.Discard); err == nil || err.Error() != "not a file" {
 		t.Errorf("attributes of a link: got %v", err)
 	}
 	// A write puts a file in the place of the link.
-	if _, _, err := c.Write(t.Context(), helper.File{Path: last, Content: []byte("x"), Mode: "0644"}, io.Discard); err != nil {
+	if _, err := c.Write(t.Context(), helper.File{Path: last, Content: []byte("x"), Mode: "0644"}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(filepath.Join(target, "passwd")); string(got) != "root\n" {
@@ -758,7 +759,7 @@ func TestCommandOutputOrder(t *testing.T) {
 	}
 	out.Reset()
 	path := filepath.Join(t.TempDir(), "f")
-	code, _, err = c.Write(t.Context(), helper.File{Path: path, Content: []byte("a"), Owner: strconv.Itoa(os.Getuid()), Group: strconv.Itoa(os.Getgid()), Mode: "0644", Validate: script, Limit: time.Minute}, &out)
+	code, err = c.Write(t.Context(), helper.File{Path: path, Content: []byte("a"), Owner: strconv.Itoa(os.Getuid()), Group: strconv.Itoa(os.Getgid()), Mode: "0644", Validate: script, Limit: time.Minute}, &out)
 	if err != nil || code != 0 || out.String() != want.String() {
 		t.Errorf("validate: got %d %v, %d bytes in another order", code, err, out.Len())
 	}

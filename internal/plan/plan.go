@@ -156,8 +156,8 @@ steps:
 
 // Text returns the lines of the plan as the block of a host shows them,
 // under the name of the host. These can hold text from the host: show
-// makes one line of a title, and under makes the lines under a step.
-func (p *Plan) Text(show func(string) string, under func([]string) []string) string {
+// makes one line of a title, or of a line under a step.
+func (p *Plan) Text(show func(string) string) string {
 	var b strings.Builder
 	var open []*Recipe
 	for _, l := range p.Lines {
@@ -171,8 +171,8 @@ func (p *Plan) Text(show func(string) string, under func([]string) []string) str
 		open = l.Recipes
 		indent := strings.Repeat("  ", len(open)+1)
 		fmt.Fprintf(&b, "%s%c %s\n", indent, l.Mark, show(l.Title))
-		for _, u := range under(l.Under) {
-			fmt.Fprintf(&b, "%s    %s\n", indent, u)
+		for _, u := range l.Under {
+			fmt.Fprintf(&b, "%s    %s\n", indent, show(u))
 		}
 	}
 	return b.String()

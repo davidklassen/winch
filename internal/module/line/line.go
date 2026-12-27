@@ -14,6 +14,7 @@ import (
 	"github.com/davidklassen/winch/internal/eval"
 	"github.com/davidklassen/winch/internal/helper"
 	"github.com/davidklassen/winch/internal/module"
+	"github.com/davidklassen/winch/internal/module/file"
 	"github.com/davidklassen/winch/internal/value"
 )
 
@@ -151,23 +152,14 @@ func (s *step) Conflict(other module.Step) string {
 }
 
 func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error) {
-	info, err := module.Stat(ctx, h, s.path)
-	if err != nil {
+	info, err := file.StatFile(ctx, h, s.path)
+	switch {
+	case err != nil:
 		return nil, err
-	}
-	switch info.Kind {
-	case "file":
-	case "":
-		if s.absent {
-			return nil, nil
-		}
+	case info.Kind == "" && s.absent:
+		return nil, nil
+	case info.Kind == "":
 		return nil, fmt.Errorf("%s does not exist", s.path.Shown)
-	case "directory":
-		return nil, fmt.Errorf("%s is a directory, not a file", s.path.Shown)
-	case "link":
-		return nil, fmt.Errorf("%s is a symbolic link, not a file", s.path.Shown)
-	default:
-		return nil, fmt.Errorf("%s is not a file", s.path.Shown)
 	}
 	old, err := module.Read(ctx, h, s.path)
 	if err != nil {
@@ -220,7 +212,7 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 	}
 
 	// The file keeps its owner, group, and mode.
-	file := helper.File{Path: s.path.Real, Content: []byte(plain.String()), Owner: strconv.Itoa(info.UID), Group: strconv.Itoa(info.GID),
+	f := helper.File{Path: s.path.Real, Content: []byte(plain.String()), Owner: strconv.Itoa(info.UID), Group: strconv.Itoa(info.GID),
 		Mode: info.Mode, Validate: s.validate.Real, Limit: module.Limit("")}
 	var under []string
 	if s.validate.Real != "" {
@@ -228,10 +220,10 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 	}
 	return &module.Change{
 		Mark:  '~',
-		Under: append(under, module.Diff(old, content, nil)...),
-		After: &module.Written{Info: info, Content: file.Content},
+		Under: append(under, file.Diff(old, content, nil)...),
+		After: &module.Written{Info: info, Content: f.Content},
 		Apply: func(ctx context.Context, h module.Host) error {
-			return module.Write(ctx, h, file, module.Shown{Path: s.path.Shown}, nil, nil)
+			return file.Write(ctx, h, f, file.Shown{Path: s.path.Shown})
 		},
 	}, nil
 }
