@@ -426,11 +426,21 @@ func applyStages(ctx context.Context, stages []*project.Stage, runs []*hostRun, 
 	}
 }
 
-// applyStage applies one stage to the hosts in order, on at most
-// st.Parallelism hosts at a time. The first st.Parallelism hosts always
-// start. A later host does not start once a host has failed. A
-// Parallelism of 0 means all hosts.
+// applyStage applies one stage to the hosts, on at most st.Parallelism
+// hosts at a time. The hosts with a pending health check of the stage
+// come first, then the rest, each in host order. The first
+// st.Parallelism hosts always start. A later host does not start once a
+// host has failed. A Parallelism of 0 means all hosts.
 func applyStage(ctx context.Context, st *project.Stage, runs []*hostRun, pr *progress) {
+	var pending, rest []*hostRun
+	for _, r := range runs {
+		if r.pending.Health(st) {
+			pending = append(pending, r)
+		} else {
+			rest = append(rest, r)
+		}
+	}
+	runs = slices.Concat(pending, rest)
 	first := cmp.Or(st.Parallelism, len(runs))
 	free := make(chan struct{}, first)
 	var failed atomic.Bool
@@ -469,13 +479,16 @@ func applyHost(ctx context.Context, st *project.Stage, r *hostRun, pr *progress)
 
 // applyLine returns the line that apply prints for a step: its mark and
 // title, or "already in place" when c is nil. A step without a stage
-// stands for a record of a pending handler that apply removed; its line
-// is the title alone.
+// stands for a pending record that apply removed; its line is the title
+// alone.
 func applyLine(stdout *stream, host string, s *plan.Step, c *module.Change) string {
 	if s.Stage == nil {
 		return host + ": " + clean(s.Title) + "\n"
 	}
 	line := host + ": " + clean(s.Prefix())
+	if s.Health() {
+		return line + clean(s.Title) + " passed\n"
+	}
 	if c == nil {
 		return line + clean(s.Title) + ": already in place\n"
 	}

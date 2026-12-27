@@ -10,7 +10,7 @@ import (
 	"github.com/davidklassen/winch/internal/module/modtest"
 )
 
-const pendingPath = "/var/lib/winch/projects/test/handlers"
+const pendingPath = "/var/lib/winch/projects/test/pending"
 
 const siteRecipe = `steps:
   - file: {path: !tpl "/etc/sites/{{ vars.site }}", content: "s\n"}
@@ -208,7 +208,7 @@ func TestPendingHandler(t *testing.T) {
 		stderr != "web1: nginx: handler reload: cmd reload: exit status 1: bad config\nweb1: failed after 1 change\n" {
 		t.Errorf("the first run: got %d\n%s\n%s", code, stdout, stderr)
 	}
-	if got := web1.Text(pendingPath); got != `{"version":1,"handlers":[{"stage":"","recipes":["nginx"],"handler":"reload"}]}` {
+	if got := web1.Text(pendingPath); got != `{"version":1,"pending":[{"stage":"","recipes":["nginx"],"handler":"reload"}]}` {
 		t.Errorf("the records are %s", got)
 	}
 	if f := web1.Files[pendingPath]; f == nil || f.Mode != "0600" || f.Owner != "0" || !slices.Contains(web1.Private, pendingPath) {
@@ -404,7 +404,7 @@ func TestPendingHandlerGone(t *testing.T) {
 	web1.Put("/etc/base", "b\n")
 	web1.Put("/etc/nginx.conf", "listen 80;\n")
 	web1.Put("/etc/nginx.d", "gzip on;\n")
-	web1.Put(pendingPath, `{"version":1,"handlers":[`+
+	web1.Put(pendingPath, `{"version":1,"pending":[`+
 		`{"stage":"web","recipes":["nginx"],"handler":"reload"},`+
 		`{"stage":"web","recipes":["nginx"],"handler":"old"},`+
 		`{"stage":"db","recipes":null,"handler":"restart"},`+
@@ -437,7 +437,7 @@ web1: web: nginx: ! handler reload
 	if code != exitOK || stdout != want || stderr != "" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
-	if got := web1.Text(pendingPath); got != `{"version":1,"handlers":[{"stage":"base","recipes":null,"handler":"restart"}]}` {
+	if got := web1.Text(pendingPath); got != `{"version":1,"pending":[{"stage":"base","recipes":null,"handler":"restart"}]}` {
 		t.Errorf("the records are %s", got)
 	}
 	// Without --stages, the handler of the stage base runs in its stage.
@@ -458,7 +458,7 @@ web1: base: ! handler restart
 	}
 
 	// A host whose only lines are handlers that cannot run is unchanged.
-	const old = `{"version":1,"handlers":[{"stage":"web","recipes":["nginx"],"handler":"old\u001b[2J"}]}`
+	const old = `{"version":1,"pending":[{"stage":"web","recipes":["nginx"],"handler":"old\u001b[2J"}]}`
 	web1.Put(pendingPath, old)
 	code, stdout, stderr = memRun(t.Context(), t, "plan", options{exitCode: true}, hosts)
 	plan := `web1
@@ -485,7 +485,7 @@ func TestPendingHandlerWaitsForStage(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": goneProject, "nginx.yaml": resumeRecipe})
 	web1 := memHost{Host: modtest.New()}
 	web1.Put("/etc/base", "b\n")
-	const record = `{"version":1,"handlers":[{"stage":"web","recipes":["nginx"],"handler":"reload"}]}`
+	const record = `{"version":1,"pending":[{"stage":"web","recipes":["nginx"],"handler":"reload"}]}`
 	web1.Put(pendingPath, record)
 	hosts := map[string]memHost{"web1": web1}
 	want := `web1
@@ -517,7 +517,7 @@ stages:
 `})
 	web1, web2 := memHost{Host: modtest.New()}, memHost{Host: modtest.New()}
 	web1.Commands["setup"] = modtest.Result{Code: 1}
-	const record = `{"version":1,"handlers":[{"stage":"web","recipes":null,"handler":"old"}]}`
+	const record = `{"version":1,"pending":[{"stage":"web","recipes":null,"handler":"old"}]}`
 	web2.Put(pendingPath, record)
 	web2.Put("/var/lib/setup", "")
 	code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, map[string]memHost{"web1": web1, "web2": web2})
@@ -540,7 +540,7 @@ vars: {port: 80}
 steps:
   - recipe: !include nginx.yaml
     ` + key + "\n"})
-		web1.Put(pendingPath, `{"version":1,"handlers":[{"stage":"","recipes":["nginx"],"handler":"reload"}]}`)
+		web1.Put(pendingPath, `{"version":1,"pending":[{"stage":"","recipes":["nginx"],"handler":"reload"}]}`)
 		code, stdout, stderr := memRun(t.Context(), t, "plan", options{}, hosts)
 		want := "web1\n  ! handler reload will not run: recipe nginx no longer runs on this host\n\n"
 		if code != exitOK || !strings.HasPrefix(stdout, want) || stderr != "" {
@@ -575,7 +575,7 @@ func TestPendingRecordFile(t *testing.T) {
 	web1 := memHost{Host: modtest.New()}
 	web1.Put("/etc/nginx.conf", "listen 80;\n")
 	hosts := map[string]memHost{"web1": web1}
-	web1.Put(pendingPath, `{"version":2,"handlers":[{"stage":"","recipes":["nginx"],"handler":"reload","at":"end"}]}`)
+	web1.Put(pendingPath, `{"version":2,"pending":[{"stage":"","recipes":["nginx"],"handler":"reload","at":"end"}]}`)
 	for _, cmd := range []string{"plan", "apply"} {
 		code, stdout, stderr := memRun(t.Context(), t, cmd, options{yes: true}, hosts)
 		wantErr := "web1: " + pendingPath + " was written by a newer winch; upgrade winch\n\n"
@@ -587,14 +587,14 @@ func TestPendingRecordFile(t *testing.T) {
 		}
 	}
 	// A newer record can have a different format.
-	web1.Put(pendingPath, `{"version":2,"handlers":{"reload":{}}}`)
+	web1.Put(pendingPath, `{"version":2,"pending":{"reload":{}}}`)
 	if code, _, stderr := memRun(t.Context(), t, "plan", options{}, hosts); code != exitFailed || !strings.Contains(stderr, "upgrade winch") {
 		t.Errorf("a newer record in another form: got %d\n%s", code, stderr)
 	}
-	for _, text := range []string{"", "{\"version\":1,\"handlers\":[{\"stage\"", "hello\n", `{"version":1,"handlers":{}}`} {
+	for _, text := range []string{"", "{\"version\":1,\"pending\":[{\"stage\"", "hello\n", `{"version":1,"pending":{}}`} {
 		web1.Put(pendingPath, text)
 		code, stdout, stderr := memRun(t.Context(), t, "plan", options{}, hosts)
-		wantErr := "web1: winch cannot read " + pendingPath + "; delete it to go on (its pending handlers are lost)\n\n"
+		wantErr := "web1: winch cannot read " + pendingPath + "; delete it to go on (its pending handlers and health checks are lost)\n\n"
 		if code != exitFailed || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || stderr != wantErr {
 			t.Errorf("the record %q: got %d\n%s\n%s", text, code, stdout, stderr)
 		}
@@ -659,7 +659,7 @@ handlers:
 	if code != exitFailed || stderr != "web1: interrupted\nweb1: interrupted after 1 change\n" || len(web1.Ran) != 1 {
 		t.Errorf("got %d\n%s\nthe host ran %v", code, stderr, web1.Ran)
 	}
-	if got := web1.Text(pendingPath); got != `{"version":1,"handlers":[{"stage":"","recipes":null,"handler":"reload"}]}` {
+	if got := web1.Text(pendingPath); got != `{"version":1,"pending":[{"stage":"","recipes":null,"handler":"reload"}]}` {
 		t.Errorf("the records are %s", got)
 	}
 	code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, hosts)

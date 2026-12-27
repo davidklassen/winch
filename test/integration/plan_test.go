@@ -1491,8 +1491,8 @@ steps:
 	// The helper stops the command and ends when it sees the connection
 	// end.
 	got := vm.MustRun(t, "while pgrep -x sleep >/dev/null || pgrep -f '^/var/lib/winch/bin/' >/dev/null; do sleep 0.1; done; "+
-		"stat -c '%U %a' /var/lib/winch/projects /var/lib/winch/projects/it/handlers; cat /var/lib/winch/projects/it/handlers; ls /tmp/hd-reloaded 2>&1 || true")
-	if got != "root 700\nroot 600\n"+`{"version":1,"handlers":[{"stage":"","recipes":null,"handler":"reload"}]}`+"ls: cannot access '/tmp/hd-reloaded': No such file or directory\n" {
+		"stat -c '%U %a' /var/lib/winch/projects /var/lib/winch/projects/it/pending; cat /var/lib/winch/projects/it/pending; ls /tmp/hd-reloaded 2>&1 || true")
+	if got != "root 700\nroot 600\n"+`{"version":1,"pending":[{"stage":"","recipes":null,"handler":"reload"}]}`+"ls: cannot access '/tmp/hd-reloaded': No such file or directory\n" {
 		t.Errorf("the host after the kill: %q", got)
 	}
 
@@ -1515,4 +1515,88 @@ steps:
 	if got := vm.MustRun(t, "wc -l </tmp/hd-reloaded"); strings.TrimSpace(got) != "1" {
 		t.Errorf("after the next run, the handler ran %s times", got)
 	}
+}
+
+// Stages, Order on a host, Modules, Secrets in output: the health check
+// of a stage on a real host. Its command runs as the command of a step
+// does, once a second, until it has passed for the time in stable. A
+// check that failed stays in the state of the project on the host, and
+// the next run does it. The output of the command passes the secret
+// filter.
+func TestHealthcheck(t *testing.T) {
+	t.Parallel()
+	vm := lab.StartVM(t, "hc")
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := project(t, "", "")
+	if err := os.WriteFile(filepath.Join(dir, "age.key"), []byte(id.String()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	token := secret(t, id, "CANARY-token")
+	run := func(healthcheck string, args ...string) (int, string, string) {
+		t.Helper()
+		vars := ""
+		if strings.Contains(healthcheck, "vars.token") {
+			vars = "vars:\n  token: " + token + "\n"
+		}
+		write(t, dir, "winch.yaml", "name: it\nssh_config: ssh_config\nhosts: {hc: }\nrecipients: ["+id.Recipient().String()+"]\n"+
+			vars+"stages:\n  - name: web\n    steps:\n      - file: {path: /etc/hc.conf, content: \"a\\n\"}\n"+
+			"    healthcheck: "+healthcheck+"\n")
+		cmd := winchCommand(t, dir, "", args...)
+		cmd.Env = append(os.Environ(), "WINCH_AGE_KEY=age.key")
+		code, stdout, stderr := output(t, cmd)
+		if strings.Contains(stdout+stderr, "CANARY") {
+			t.Errorf("the output shows a secret:\n%s%s", stdout, stderr)
+		}
+		return code, stdout, stderr
+	}
+	const records = "cat /var/lib/winch/projects/it/pending"
+	const pending = `{"version":1,"pending":[{"stage":"web","recipes":null,"healthcheck":true}]}`
+
+	// The shell cannot find the command: the host fails at once.
+	code, stdout, stderr := run(`{command: !tpl "hc-probe {{ vars.token }}"}`, "apply", "--yes")
+	if !strings.HasSuffix(stdout, "\nhc: web: + file /etc/hc.conf\n\n1 host: 0 changed, 0 unchanged, 1 failed\n") {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+	if code != 1 || stderr != "hc: web: health check: exit status 127: /dev/fd/3: 1: hc-probe: not found\nhc: failed after 1 change\n" {
+		t.Errorf("got exit %d, stderr %q", code, stderr)
+	}
+	if got := vm.MustRun(t, records); got != pending {
+		t.Errorf("the records after the failure: %q", got)
+	}
+
+	plan := func(command string) string {
+		return "hc\n  web\n    ! health check\n        " + command + "\n\n1 host: 1 to change, 0 unchanged\n"
+	}
+	const failing = "echo refused (secret); echo $(id -u):$(pwd):$HOME >>/tmp/hc-runs; false"
+	const passing = "n=$(cat /tmp/hc-n 2>/dev/null || echo 0); echo $((n+1)) >/tmp/hc-n; test $n -ge 2"
+	const fails = `{command: !tpl "echo refused {{ vars.token }}; echo $(id -u):$(pwd):$HOME >>/tmp/hc-runs; false", timeout: 3s}`
+	code, stdout, stderr = run(fails, "plan", "--exit-code")
+	check(t, code, stdout, stderr, 2, plan(failing), "")
+
+	// The check has not passed after timeout. The command printed the
+	// secret.
+	code, stdout, stderr = run(fails, "apply", "--yes")
+	check(t, code, stdout, stderr, 1, plan(failing)+"\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
+		"hc: web: health check: did not pass within 3s: exit status 1: refused (secret)\nhc: failed, no changes\n")
+	if got := vm.MustRun(t, "sort -u /tmp/hc-runs; wc -l </tmp/hc-runs"); got != "0:/:/root\n2\n" && got != "0:/:/root\n3\n" {
+		t.Errorf("the runs of the command: %q", got)
+	}
+	if got := vm.MustRun(t, records); got != pending {
+		t.Errorf("the records after the timeout: %q", got)
+	}
+
+	// The command fails twice and then passes. winch runs it for the
+	// time in stable more.
+	const passes = `{command: "` + passing + `", stable: 2s}`
+	code, stdout, stderr = run(passes, "apply", "--yes")
+	check(t, code, stdout, stderr, 0, plan(passing)+"\nhc: web: health check passed\n\n1 host: 0 changed, 1 unchanged\n", "")
+	// A slow connection can make two runs more than two seconds apart.
+	if got := vm.MustRun(t, "cat /tmp/hc-n; "+records); got != "5\n"+`{"version":1,"pending":[]}` && got != "4\n"+`{"version":1,"pending":[]}` {
+		t.Errorf("the runs of the command and the records: %q", got)
+	}
+	code, stdout, stderr = run(passes, "apply", "--yes")
+	check(t, code, stdout, stderr, 0, "1 host: 0 to change, 1 unchanged\n", "")
 }

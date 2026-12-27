@@ -251,30 +251,6 @@ func TestAsk(t *testing.T) {
 	}
 }
 
-// Stages: winch loads a healthcheck. Until winch can run it, plan and
-// apply fail with "not implemented", and validate passes.
-func TestPlanNotImplemented(t *testing.T) {
-	helpers := func() (map[string]remote.Helper, error) {
-		return map[string]remote.Helper{"amd64": {}, "arm64": {}}, nil
-	}
-	tests := []struct{ yaml, want string }{
-		{"stages:\n  - {name: web, steps: [], healthcheck: {command: \"true\"}}\n", "winch.yaml:4:28: healthcheck: not implemented\n"},
-	}
-	for _, tt := range tests {
-		inProject(t, map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\n" + tt.yaml})
-		for _, cmd := range []string{"plan", "apply"} {
-			var out, errOut bytes.Buffer
-			code := Run(t.Context(), []string{cmd}, strings.NewReader(""), &out, &errOut, "v0.6.0", helpers)
-			if code != 3 || out.String() != "" || errOut.String() != tt.want {
-				t.Errorf("winch %s: got %d %q %q", cmd, code, out.String(), errOut.String())
-			}
-		}
-		if code, _, stderr := run(t, "validate"); code != 0 {
-			t.Errorf("validate: got %d %q", code, stderr)
-		}
-	}
-}
-
 // planOf loads the project in the current directory as winch plan does.
 // It returns the plan of the project's first host, checked against h, as
 // stdout shows it, and the secret values that the filter looks for.

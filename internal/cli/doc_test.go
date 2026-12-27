@@ -56,10 +56,14 @@ func TestDocTopics(t *testing.T) {
 		{"cmd", []string{"command", "creates", "unless", "user", "dir", "timeout", "every apply", "sh -e", "10m"}},
 		{"project", []string{"!include", "name", "stages", "winch doc stages"}},
 		{"stages", []string{"parallelism", "A name cannot be a number", "--stages web", "its number", "before any host starts the next",
-			"not started: web1.shop.com failed in stage web", "no new host starts", "steps or stages, not both"}},
+			"not started: web1.shop.com failed in stage web", "no new host starts", "steps or stages, not both",
+			"healthcheck: {command: curl -sf http://localhost/, stable: 10s}", "stable ", "timeout ", "60s", "exit status 127", "The plan does not show the check", "stable included",
+			"web1.shop.com: web: health check passed", "! health check", "health check: did not pass within 60s: exit status 7", "stage web no longer has a health check", "passed, but not for 10s within 60s",
+			"health check waits for stage web", "pending health check removed"}},
 		{"hosts", []string{"address", "user", "groups", "vars", "--user", "amd64 (x86_64) or arm64 (aarch64)",
 			"sh, coreutils, and gzip", "sudo without a password", "/var/lib/winch",
-			"ssh asks no questions", "ssh-add", "45 seconds", "ControlMaster", "exec works at any time", "a login that runs commands"}},
+			"ssh asks no questions", "ssh-add", "45 seconds", "ControlMaster", "exec works at any time", "a login that runs commands",
+			"health checks that are still pending"}},
 		{"recipes", []string{"recipe: !include", "handlers", "vars", "when the recipe is done", "site: blog"}},
 		{"steps", []string{"name", "hosts", "when", "loop", "on_change", "item", "vars", "the handler runs once"}},
 		{"values", []string{"--set vars.<name>=<value>", "!expr", "!tpl"}},
@@ -111,13 +115,5 @@ func TestDocCommandsColumn(t *testing.T) {
 	}
 	if len(cols) != 1 {
 		t.Errorf("descriptions start in columns %v:\n%s", cols, stdout)
-	}
-}
-
-// winch doc stages does not show healthcheck as long as a project with a
-// healthcheck fails with "not implemented".
-func TestDocStagesWithoutHealthcheck(t *testing.T) {
-	if strings.Contains(docStages, "healthcheck") {
-		t.Errorf("winch doc stages shows healthcheck")
 	}
 }

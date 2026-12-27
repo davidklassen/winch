@@ -19,7 +19,7 @@ var topics = []struct {
 	{"flags", "every flag and the commands that take it", docFlags},
 	{"exit-codes", "what each exit code means", docExitCodes},
 	{"project", "winch.yaml and its keys, and !include", text(docProject)},
-	{"stages", "steps that all hosts finish before the next ones start", text(docStages)},
+	{"stages", "steps that all hosts finish before the next ones start; health checks", text(docStages)},
 	{"hosts", "hosts and groups", text(docHosts)},
 	{"steps", "the fields of a step", text(docSteps)},
 	{"handlers", "steps that run after a change, such as a reload", text(docHandlers)},

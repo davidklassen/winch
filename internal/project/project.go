@@ -35,9 +35,6 @@ type Project struct {
 	// PeerFacts is true when one expression reads facts and one uses
 	// hosts. The run then reads the facts of every host.
 	PeerFacts bool
-	// Unbuilt has an error for each part of the project that winch loads
-	// and cannot run yet.
-	Unbuilt []error
 
 	sets    []value.Entry // from --set
 	exprs   map[*value.Value]*eval.Expr
@@ -76,6 +73,9 @@ type Healthcheck struct {
 	Command *value.Value // text or !tpl
 	Stable  time.Duration
 	Timeout time.Duration
+	// StableText and TimeoutText are the two times as the project writes
+	// them, for messages.
+	StableText, TimeoutText string
 }
 
 // A Handler is a list of steps that runs after a step that names it in
@@ -639,36 +639,35 @@ func (l *loader) stage(v *value.Value) *Stage {
 		}
 	}
 	if x := v.Get("healthcheck"); x != nil && l.fields(x, "healthcheck", "command", "stable", "timeout") {
-		for _, e := range v.Map {
-			if e.Key == "healthcheck" {
-				l.p.Unbuilt = append(l.p.Unbuilt, value.Errorf(e.KeyPos, "healthcheck: not implemented"))
-			}
-		}
-		hc := &Healthcheck{Timeout: 60 * time.Second}
+		hc := &Healthcheck{Timeout: 60 * time.Second, StableText: "0s", TimeoutText: "60s"}
 		st.Healthcheck = hc
 		if c := x.Get("command"); c != nil {
 			hc.Command = c
-			if c.Kind != value.String && c.Kind != value.Tpl {
+			switch {
+			case c.Kind != value.String && c.Kind != value.Tpl:
 				l.errorf(c.Pos, "command must be text or a !tpl, not %s", c.Describe())
+			case c.Kind == value.String && c.Str == "":
+				l.errorf(c.Pos, "command is empty")
 			}
 			l.compile(c, nil)
 		} else {
 			l.errorf(x.Pos, "a healthcheck needs command")
 		}
-		stableOK, timeoutOK, timeout := true, true, "60s"
+		stableOK, timeoutOK := true, true
 		s := x.Get("stable")
 		if s != nil {
+			hc.StableText = s.Str
 			hc.Stable, stableOK = l.duration(s, "stable")
 		}
 		if t := x.Get("timeout"); t != nil {
-			timeout = t.Str
+			hc.TimeoutText = t.Str
 			if hc.Timeout, timeoutOK = l.duration(t, "timeout"); timeoutOK && hc.Timeout == 0 {
 				l.errorf(t.Pos, "timeout must be more than 0, not %s", t.Str)
 				timeoutOK = false
 			}
 		}
 		if s != nil && stableOK && timeoutOK && hc.Stable >= hc.Timeout {
-			l.errorf(s.Pos, "stable %s is not shorter than timeout %s", s.Str, timeout)
+			l.errorf(s.Pos, "stable %s is not shorter than timeout %s", s.Str, hc.TimeoutText)
 		}
 	}
 	return st
