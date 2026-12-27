@@ -65,8 +65,6 @@ var secretSteps = []string{
 	`file: {path: !tpl "/etc/missing-{{ vars.pw }}", mode: "0600"}`,
 	`file: {path: /etc/motd, content: "hello\n", validate: !tpl "check {{ vars.pw }}"}`,
 	`file: {path: !tpl "/etc/old-{{ vars.pw }}", absent: true}`,
-	`line: {path: /etc/hosts.allow, match: "^key=", line: !tpl "key={{ vars.pw }}", validate: !tpl "check {{ vars.pw }}"}`,
-	`line: {path: !tpl "/etc/no-{{ vars.pw }}", match: !tpl "^{{ vars.pw }}", line: !expr vars.pw}`,
 	`cmd: {command: !tpl "deploy {{ vars.pw }}"}`,
 	`cmd: {command: !tpl "init {{ vars.pw }}\nsecond line", creates: !tpl "/var/lib/{{ vars.pw }}", user: !expr vars.pw, dir: !tpl "/srv/{{ vars.pw }}", timeout: 5s}`,
 	`cmd: {command: reload, unless: !tpl "test {{ vars.pw }}", dir: !tpl "/srv/{{ vars.pw }}"}`,
@@ -77,7 +75,7 @@ var secretSteps = []string{
 	`cmd: {command: plain, timeout: !expr vars.pw}`,
 	`file: {path: /etc/t, template: !tpl "{{ vars.pw }}.conf", mode: !expr vars.pw}`,
 	`file: {path: /etc/s, source: !tpl "files/{{ vars.pw }}", owner: !expr '[vars.pw]'}`,
-	`line: {path: /etc/hosts.allow, match: !tpl "^{{ vars.pw }}|^x", absent: !expr 'vars.pw != ""'}`,
+	`file: {path: !tpl "/etc/gone-{{ vars.pw }}", absent: !expr 'vars.pw != ""'}`,
 	`cmd: {command: plain}`,
 }
 
@@ -88,7 +86,7 @@ func secretHost(rng *rand.Rand, pw string) memHost {
 	h := modtest.New()
 	for _, f := range [][2]string{
 		{"/etc/app.env", "USER=root\nKEY=old\nMODE=fast\n"}, {"/etc/" + pw + ".conf", "b\n"}, {"/etc/missing-" + pw, "x\n"},
-		{"/etc/motd", "bye\n"}, {"/etc/old-" + pw, "x\n"}, {"/etc/hosts.allow", "key=0\nx\n"}, {"/etc/no-" + pw, "a\n"},
+		{"/etc/motd", "bye\n"}, {"/etc/old-" + pw, "x\n"}, {"/etc/gone-" + pw, "x\n"},
 		{"/var/lib/" + pw, ""}, {"/etc/in-" + pw, ""},
 	} {
 		if rng.IntN(4) > 0 {

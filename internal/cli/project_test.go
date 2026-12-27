@@ -76,6 +76,9 @@ func TestValidateErrors(t *testing.T) {
 	})
 	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - pkg: {name: nginx}\n"})
 	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: pkg: not implemented"}})
+	// Modules: line is no module of winch.
+	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - line: {path: /etc/c, match: a, line: a}\n"})
+	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: unknown key line; did you mean link?"}})
 }
 
 // Modules: winch checks at load each rule of a field that the plain
@@ -87,9 +90,6 @@ steps:
   - file: {path: etc/a, content: a, owner: 4294967295, group: "-1", validate: ""}
   - file: {path: /etc/a, content: a, owner: 4294967294, group: "0"}
   - file: {path: /etc/b, absent: true, mode: "0600"}
-  - line: {path: /etc/c, match: "^a", line: "a\nb"}
-  - line: {path: /etc/c, match: "^a", line: a, absent: true}
-  - line: {path: /etc/c, match: "^a"}
   - cmd: {command: "", creates: x, dir: y}
   - cmd: {command: "true", unless: ""}
   - cmd: {command: "true", creates: /x, unless: "true"}
@@ -99,14 +99,11 @@ winch.yaml:4:44: owner must be a name, or a number from 0 to 4294967294, not the
 winch.yaml:4:63: group must be a name, or a number from 0 to 4294967294, not the text "-1"
 winch.yaml:4:79: validate must be a command, not the text ""
 winch.yaml:6:11: absent: true cannot be used with mode
-winch.yaml:7:45: line must be one line of text, not the text "a\nb"
-winch.yaml:8:11: set line or absent: true, not both
-winch.yaml:9:11: set line or absent: true
-winch.yaml:10:20: command must be a command, not the text ""
-winch.yaml:10:33: creates must be a path that starts with /, not the text "x"
-winch.yaml:10:41: dir must be a path that starts with /, not the text "y"
-winch.yaml:11:36: unless must be a command, not the text ""
-winch.yaml:12:10: set creates or unless, not both`}})
+winch.yaml:7:20: command must be a command, not the text ""
+winch.yaml:7:33: creates must be a path that starts with /, not the text "x"
+winch.yaml:7:41: dir must be a path that starts with /, not the text "y"
+winch.yaml:8:36: unless must be a command, not the text ""
+winch.yaml:9:10: set creates or unless, not both`}})
 }
 
 func TestValidateNoProject(t *testing.T) {

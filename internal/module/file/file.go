@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/davidklassen/winch/internal/eval"
 	"github.com/davidklassen/winch/internal/helper"
@@ -140,11 +141,7 @@ func newStep(f module.Fields) (module.Step, error) {
 	return s, nil
 }
 
-func (s *step) Path() string { return s.path.Real }
-
-func (s *step) Conflict(module.Step) string {
-	return "manages " + s.path.Shown + " too"
-}
+func (s *step) Path() module.Value { return s.path }
 
 func (s *step) Runs() bool { return false }
 
@@ -184,34 +181,34 @@ func or(v module.Value, text string) module.Value {
 	return v
 }
 
-// StatFile returns what is at the path of a step: a file, or nothing.
-// Any other kind is an error.
-func StatFile(ctx context.Context, h module.Host, p module.Value) (helper.Info, error) {
-	info, err := module.Stat(ctx, h, p)
-	switch {
-	case err != nil || info.Kind == "" || info.Kind == "file":
-		return info, err
-	case info.Kind == "directory":
-		return info, fmt.Errorf("%s is a directory, not a file", p.Shown)
-	case info.Kind == "link":
-		return info, fmt.Errorf("%s is a symbolic link, not a file", p.Shown)
+func read(ctx context.Context, h module.Host, p module.Value) ([]byte, error) {
+	content, err := h.Read(ctx, p.Real)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", p.Shown, err)
 	}
-	return info, fmt.Errorf("%s is not a file", p.Shown)
+	return content, nil
 }
 
 func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error) {
-	info, err := StatFile(ctx, h, s.path)
-	if err != nil {
+	info, err := module.Stat(ctx, h, s.path)
+	switch {
+	case err != nil:
 		return nil, err
+	case info.Kind == "directory":
+		return nil, fmt.Errorf("%s is a directory, not a file", s.path.Shown)
+	case info.Kind == "link":
+		return nil, fmt.Errorf("%s is a symbolic link, not a file", s.path.Shown)
+	case info.Kind != "" && info.Kind != "file":
+		return nil, fmt.Errorf("%s is not a file", s.path.Shown)
 	}
 	owner, group, mode := s.owner, s.group, s.mode
 	if s.content != nil {
 		owner, group, mode = or(owner, "root"), or(group, "root"), or(mode, "0644")
 	}
-	shown := Shown{Path: s.path.Shown, Owner: owner.Shown, Group: group.Shown}
+	shown := shownFile{path: s.path.Shown, owner: owner.Shown, group: group.Shown}
 	// setAttrs changes the owner, the group, and the mode in place.
 	setAttrs := func(ctx context.Context, h module.Host) error {
-		return Write(ctx, h, helper.File{Path: s.path.Real, Attrs: true, Owner: owner.Real, Group: group.Real, Mode: mode.Real}, shown)
+		return writeFile(ctx, h, helper.File{Path: s.path.Real, Attrs: true, Owner: owner.Real, Group: group.Real, Mode: mode.Real}, shown)
 	}
 	switch {
 	case s.absent && info.Kind == "":
@@ -221,7 +218,7 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		if err != nil {
 			return nil, err
 		}
-		return &module.Change{Mark: '-', After: &module.Written{}, Apply: func(ctx context.Context, h module.Host) error {
+		return &module.Change{Mark: '-', Apply: func(ctx context.Context, h module.Host) error {
 			if err := remove(ctx, h, s.path); err != nil || rec == nil {
 				return err
 			}
@@ -234,22 +231,18 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		if under == nil {
 			return nil, nil
 		}
-		return &module.Change{Mark: '~', Under: under, Apply: setAttrs}, nil
+		return &module.Change{Mark: '~', Under: under, After: "file", Apply: setAttrs}, nil
 	}
 
 	var plain bytes.Buffer
 	for _, p := range s.content {
 		plain.WriteString(p.Text)
 	}
-	after := &module.Written{
-		Kind: "file", Owner: owner.Real, Group: group.Real, Mode: mode.Real,
-		Content: plain.Bytes(),
-	}
-	var next *Record
+	var next *record
 	if lines, secret := shownLines(s.content); secret {
-		next = newRecord(lines, after.Content)
+		next = newRecord(lines, plain.Bytes())
 	}
-	c := &module.Change{Mark: '+', After: after}
+	c := &module.Change{Mark: '+', After: "file"}
 	var old []byte
 	if info.Kind == "" {
 		dir, err := newDir(ctx, h, s.path)
@@ -270,17 +263,17 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 			c.Under = append(c.Under, "mode: "+s.mode.Shown)
 		}
 	} else {
-		if old, err = module.Read(ctx, h, s.path); err != nil {
+		if old, err = read(ctx, h, s.path); err != nil {
 			return nil, err
 		}
 		c.Mark = '~'
 		c.Under = attrs(info, owner, group, mode)
-		if bytes.Equal(old, after.Content) {
+		if bytes.Equal(old, plain.Bytes()) {
 			if c.Under == nil {
 				return nil, nil
 			}
 			// The content stays, so validate has nothing to check.
-			c.After, c.Apply = nil, setAttrs
+			c.Apply = setAttrs
 			return c, nil
 		}
 	}
@@ -289,10 +282,10 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		return nil, err
 	}
 	if s.validate.Real != "" {
-		c.Under = append(c.Under, module.Labeled("validate", s.validate.Shown)...)
+		c.Under = append(c.Under, strings.Split("validate: "+strings.TrimRight(s.validate.Shown, "\n"), "\n")...)
 	}
-	c.Diff = Diff(old, s.content, rec, h.Hide)
-	file := helper.File{Path: s.path.Real, Content: after.Content, Owner: owner.Real, Group: group.Real, Mode: mode.Real,
+	c.Diff = planDiff(old, s.content, rec, h.Hide)
+	file := helper.File{Path: s.path.Real, Content: plain.Bytes(), Owner: owner.Real, Group: group.Real, Mode: mode.Real,
 		Validate: s.validate.Real, Limit: module.Limit("")}
 	c.Apply = func(ctx context.Context, h module.Host) error {
 		return writeRecorded(ctx, h, file, shown, rec, next)

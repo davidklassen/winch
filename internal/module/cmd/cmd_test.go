@@ -25,7 +25,7 @@ func TestEveryTime(t *testing.T) {
 	h := modtest.New()
 	s := newTestStep(t, map[string]any{"command": "systemctl reload app"})
 	plan, c := modtest.Plan(t, h, s)
-	if plan != "!\nruns every time" || !c.Every || !c.Runs || s.Reads() || s.Path() != "" {
+	if plan != "!\nruns every time" || !c.Every || !c.Runs || s.Reads() || s.Path().Real != "" {
 		t.Errorf("got %q, %+v", plan, c)
 	}
 	if len(h.Ran) != 0 {
@@ -47,7 +47,7 @@ func TestCreates(t *testing.T) {
 	if plan != "!" || c.Every || !c.Runs || !s.Reads() {
 		t.Errorf("got %q, %+v", plan, c)
 	}
-	h.Files["/usr/local/bin/app"] = &module.Written{Kind: "directory"}
+	h.Files["/usr/local/bin/app"] = &modtest.File{Kind: "directory"}
 	if plan, _ := modtest.Plan(t, h, s); plan != "ok" {
 		t.Errorf("the path exists: got %q", plan)
 	}

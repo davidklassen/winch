@@ -18,12 +18,11 @@ import (
 	"github.com/davidklassen/winch/internal/module"
 	"github.com/davidklassen/winch/internal/module/cmd"
 	"github.com/davidklassen/winch/internal/module/file"
-	"github.com/davidklassen/winch/internal/module/line"
 	"github.com/davidklassen/winch/internal/module/modtest"
 	"github.com/davidklassen/winch/internal/project"
 )
 
-var modules = []*module.Module{file.Module, line.Module, cmd.Module}
+var modules = []*module.Module{file.Module, cmd.Module}
 
 const hosts = "name: test\nhosts:\n  web1: {groups: [web]}\n  db1: {groups: [db]}\n"
 
@@ -154,14 +153,14 @@ steps:
     hosts: web,db1
   - file: {path: !expr 1 / 0, content: a}
     when: !expr host.facts.os.id == "ubuntu"
-  - line: {path: /etc/hosts, match: '^10\.0\.0\.1 ', line: !tpl "10.0.0.1 {{ host.name }}"}
+  - file: {path: /etc/hostname, content: !tpl "{{ host.name }}\n"}
     when: !expr host.facts.os.version == "13"
 `, nil)
 	var got []string
 	for _, s := range steps {
 		got = append(got, s.Title)
 	}
-	wantTitles := "file /etc/motd|the login banner|cmd echo one|file /etc/web|line /etc/hosts"
+	wantTitles := "file /etc/motd|the login banner|cmd echo one|file /etc/web|file /etc/hostname"
 	if strings.Join(got, "|") != wantTitles {
 		t.Errorf("got %q", got)
 	}
@@ -182,7 +181,7 @@ steps:
 `, nil)
 	var got []string
 	for _, s := range steps {
-		got = append(got, s.Title+"="+s.Path())
+		got = append(got, s.Title+"="+s.Path().Real)
 	}
 	if strings.Join(got, "|") != "hush alice=/home/alice/.hushlogin|hush bob=/home/bob/.hushlogin|file /srv/a=/srv/a" {
 		t.Errorf("got %q", got)
@@ -202,14 +201,12 @@ steps:
   - file: {path: !expr '"etc/b"', content: a}
     name: relative
   - cmd: {command: !expr '""', creates: !expr '"x"', dir: !expr '"y"'}
-  - line: {path: /etc/e, match: '^a', line: !tpl "a\nb"}
   - file: {path: /etc/f, content: a, owner: !expr 4294967295, group: !expr '"-1"', validate: !expr '""'}
   - file: {path: /etc/g, absent: !expr 1 == 1, content: a}
-  - line: {path: /etc/h, match: '^a', line: a, absent: !expr 1 == 1}
   - recipe: !include recipes/app.yaml
   - file: {path: /etc/c, source: files/none}
   - cmd: {command: "true", timeout: !expr '"soon"', unless: !tpl ""}
-`, map[string]string{"recipes/app.yaml": "steps:\n  - line: {path: /etc/d, match: '^a', line: b}\n"})
+`, map[string]string{"recipes/app.yaml": "steps:\n  - file: {path: /etc/d, absent: !expr 1 == 1, mode: \"0600\"}\n"})
 	wantErrs := []string{
 		"file /etc/a: winch.yaml:8:11: when returns the number 3, not true or false",
 		"cmd true: winch.yaml:10:11: loop returns the number 3, not a list",
@@ -219,16 +216,14 @@ steps:
 		`cmd: winch.yaml:14:20: command must be a command, not the text ""`,
 		`cmd: winch.yaml:14:41: creates must be a path that starts with /, not the text "x"`,
 		`cmd: winch.yaml:14:59: dir must be a path that starts with /, not the text "y"`,
-		`line /etc/e: winch.yaml:15:45: line must be one line of text, not the text "a\nb"`,
-		"file /etc/f: winch.yaml:16:45: owner must be a name, or a number from 0 to 4294967294, not the number 4294967295",
-		`file /etc/f: winch.yaml:16:70: group must be a name, or a number from 0 to 4294967294, not the text "-1"`,
-		`file /etc/f: winch.yaml:16:94: validate must be a command, not the text ""`,
+		"file /etc/f: winch.yaml:15:45: owner must be a name, or a number from 0 to 4294967294, not the number 4294967295",
+		`file /etc/f: winch.yaml:15:70: group must be a name, or a number from 0 to 4294967294, not the text "-1"`,
+		`file /etc/f: winch.yaml:15:94: validate must be a command, not the text ""`,
 		"file /etc/g: absent: true cannot be used with content",
-		"line /etc/h: set line or absent: true, not both",
-		"app: line /etc/d: match ^a does not match the line b; winch would add the line on every run",
-		"file /etc/c: winch.yaml:20:34: open files/none: no such file or directory",
-		`cmd true: winch.yaml:21:61: unless must be a command, not the text ""`,
-		`cmd true: winch.yaml:21:37: timeout must be a duration, such as 90s, not the text "soon"`,
+		"app: file /etc/d: absent: true cannot be used with mode",
+		"file /etc/c: winch.yaml:18:34: open files/none: no such file or directory",
+		`cmd true: winch.yaml:19:61: unless must be a command, not the text ""`,
+		`cmd true: winch.yaml:19:37: timeout must be a duration, such as 90s, not the text "soon"`,
 	}
 	if strings.Join(errs, "\n") != strings.Join(wantErrs, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(errs, "\n"), strings.Join(wantErrs, "\n"))
@@ -336,10 +331,10 @@ func TestPlan(t *testing.T) {
 // runs a program and is not ok. Every other step shows its new value.
 func TestKnownAfter(t *testing.T) {
 	steps := mustResolve(t, `steps:
-  - line: {path: /etc/app.conf, match: '^a=', line: a=1}
+  - file: {path: /etc/app.conf, mode: "0644"}
   - cmd: {command: "make install", creates: /usr/bin/app}
     name: install the app
-  - line: {path: /etc/app.conf, match: '^b=', line: b=2}
+  - file: {path: /etc/app.env, mode: "0600"}
   - file: {path: /etc/app.conf.d, mode: "0700"}
   - cmd: {command: "app init", unless: "app status"}
   - cmd: {command: "app migrate", creates: /var/lib/app/db}
@@ -348,11 +343,12 @@ func TestKnownAfter(t *testing.T) {
 `, nil)
 	h := modtest.New()
 	h.Put("/etc/app.conf", "a=1\n")
+	h.Put("/etc/app.env", "")
 	h.Put("/etc/app.conf.d", "")
 	p, text := run(h, steps)
 	want(t, "a new host", text, `  ! install the app
       make install
-  ? line /etc/app.conf
+  ? file /etc/app.env
       known after install the app
   ? file /etc/app.conf.d
       known after install the app
@@ -378,9 +374,8 @@ func TestKnownAfter(t *testing.T) {
 	h.Commands["app status"] = modtest.Result{Code: 3}
 	h.Put("/etc/motd", "hi\n")
 	_, text = run(h, steps)
-	want(t, "the app is installed", text, `  ~ line /etc/app.conf
-      @@ -1,0 +2 @@
-      +b=2
+	want(t, "the app is installed", text, `  ~ file /etc/app.env
+      mode: 0644 -> 0600
   ~ file /etc/app.conf.d
       mode: 0644 -> 0700
   ? cmd app init
@@ -398,82 +393,65 @@ func TestKnownAfter(t *testing.T) {
 func TestEveryTimeIsNotKnownAfter(t *testing.T) {
 	steps := mustResolve(t, `steps:
   - cmd: {command: "pg_ctlcluster 17 main reload"}
-  - line: {path: /etc/pg_hba.conf, match: '^local', line: local all all peer}
+  - file: {path: /etc/pg_hba.conf, mode: "0600"}
   - file: {path: /etc/pg.conf, mode: "0640"}
   - cmd: {command: "make", creates: /usr/bin/app}
 `, nil)
 	h := modtest.New()
-	h.Put("/etc/pg_hba.conf", "local all all peer\n")
+	h.Put("/etc/pg_hba.conf", "")
+	h.Files["/etc/pg_hba.conf"].Mode = "0600"
 	h.Put("/etc/pg.conf", "")
 	h.Files["/etc/pg.conf"].Mode = "0640"
 	h.Put("/usr/bin/app", "")
 	p, text := run(h, steps)
-	want(t, "the line is in the file", text, "  ! cmd pg_ctlcluster 17 main reload\n      runs every time\n")
+	want(t, "the files have their modes", text, "  ! cmd pg_ctlcluster 17 main reload\n      runs every time\n")
 	if p.Changes() {
 		t.Error("the host is not unchanged")
 	}
 
-	h.Put("/etc/pg_hba.conf", "local all all md5\n")
+	h.Put("/etc/pg_hba.conf", "")
 	h.Put("/etc/pg.conf", "")
 	delete(h.Files, "/usr/bin/app")
 	steps = append(steps, mustResolve(t, `steps:
-  - line: {path: /etc/app.conf, match: '^a=', line: a=1}
+  - file: {path: /etc/app.conf, mode: "0644"}
 `, nil)...)
-	h.Put("/etc/app.conf", "a=1\n")
+	h.Put("/etc/app.conf", "")
 	_, text = run(h, steps)
-	want(t, "the line is not in the file", text, `  ! cmd pg_ctlcluster 17 main reload
+	want(t, "the files have other modes", text, `  ! cmd pg_ctlcluster 17 main reload
       runs every time
-  ~ line /etc/pg_hba.conf
-      @@ -1 +1 @@
-      -local all all md5
-      +local all all peer
+  ~ file /etc/pg_hba.conf
+      mode: 0644 -> 0600
   ~ file /etc/pg.conf
       mode: 0644 -> 0640
   ! cmd make
-  ? line /etc/app.conf
+  ? file /etc/app.conf
       known after cmd make
 `)
 }
 
 // Plan: two steps of a host that manage the same path are a plan error
-// that names both. Several line steps on one file are allowed, unless the
-// match of one matches the line of another. A line step and a step that
-// writes the whole file are not.
+// that names both.
 func TestSamePath(t *testing.T) {
 	steps := mustResolve(t, `steps:
   - file: {path: /etc/motd, content: a}
   - file: {path: /etc//motd, absent: true}
     name: remove the motd
-  - line: {path: /etc/motd, match: '^a', line: a}
-  - line: {path: /etc/ssh/sshd_config, match: '^#?Port ', line: Port 22}
-  - line: {path: /etc/ssh/sshd_config, match: '^#?PermitRootLogin ', line: PermitRootLogin no}
-  - line: {path: /etc/ssh/sshd_config, match: '22$', line: ListenAddress 10.0.0.1:22}
+  - file: {path: /etc/motd, mode: "0600"}
   - file: {path: !tpl "/etc/{{ item }}", content: a}
     loop: [x, x]
 `, nil)
-	h := modtest.New()
-	h.Put("/etc/ssh/sshd_config", "#Port 22\n#PermitRootLogin yes\n")
-	_, text := run(h, steps)
+	_, text := run(modtest.New(), steps)
 	want(t, "the plan", text, `  + file /etc/motd
       @@ -0,0 +1 @@
       +a
       \ No newline at end of file
-  ~ line /etc/ssh/sshd_config
-      @@ -1 +1 @@
-      -#Port 22
-      +Port 22
-  ~ line /etc/ssh/sshd_config
-      @@ -2 +2 @@
-      -#PermitRootLogin yes
-      +PermitRootLogin no
   + file /etc/x
       @@ -0,0 +1 @@
       +a
       \ No newline at end of file
 error: remove the motd: the file step at winch.yaml:6:5 manages /etc/motd too
-error: line /etc/motd: the file step at winch.yaml:6:5 manages /etc/motd too
-error: line /etc/ssh/sshd_config: the line step at winch.yaml:10:5 has a line that the match of this step matches
-error: file /etc/x: the file step at winch.yaml:13:5 manages /etc/x too
+error: file /etc/motd: the file step at winch.yaml:6:5 manages /etc/motd too
+error: file /etc/x: the file step at winch.yaml:10:5 manages /etc/x too
 `)
 }
 
@@ -482,14 +460,14 @@ error: file /etc/x: the file step at winch.yaml:13:5 manages /etc/x too
 func TestPlanErrorsAndCopy(t *testing.T) {
 	steps := mustResolve(t, `steps:
   - file: {path: /etc/dir, content: a}
-  - line: {path: /etc/none, match: '^a', line: a}
+  - file: {path: /etc/none, mode: "0600"}
   - file: {path: /usr/bin/app, content: "#!/bin/sh\n", mode: "0755"}
   - cmd: {command: "make install", creates: /usr/bin/app}
   - file: {path: /etc/old, absent: true}
   - cmd: {command: "touch /etc/old", creates: /etc/old}
 `, nil)
 	h := modtest.New()
-	h.Files["/etc/dir"] = &module.Written{Kind: "directory"}
+	h.Files["/etc/dir"] = &modtest.File{Kind: "directory"}
 	h.Put("/etc/old", "")
 	_, text := run(h, steps)
 	want(t, "the plan", text, `  + file /usr/bin/app
@@ -499,7 +477,7 @@ func TestPlanErrorsAndCopy(t *testing.T) {
   - file /etc/old
   ! cmd touch /etc/old
 error: file /etc/dir: /etc/dir is a directory, not a file
-error: line /etc/none: /etc/none does not exist
+error: file /etc/none: /etc/none does not exist
 `)
 }
 
@@ -561,7 +539,7 @@ func TestApplyStops(t *testing.T) {
 	steps = mustResolve(t, "steps:\n  - file: {path: /etc/a, content: a}\n  - file: {path: /etc/b, content: b}\n", nil)
 	h = modtest.New()
 	p, _ = run(h, steps)
-	h.Files["/etc/a"] = &module.Written{Kind: "directory"}
+	h.Files["/etc/a"] = &modtest.File{Kind: "directory"}
 	out, _ = apply(p, h)
 	want(t, "apply", out, "error: file /etc/a: /etc/a is a directory, not a file\n")
 }
@@ -681,12 +659,6 @@ func TestSecretFields(t *testing.T) {
 `
 		absent = `  - file: {path: !tpl "/etc/{{ upper(vars.pw) }}/a", absent: true}
 `
-		line = `  - line:
-      path: !tpl "/etc/{{ upper(vars.pw) }}/l"
-      match: !tpl "^{{ upper(vars.pw) }}="
-      line: !tpl "{{ upper(vars.pw) }}=1"
-      validate: !tpl "check {{ upper(vars.pw) }}"
-`
 		cmd = `  - cmd:
       command: !tpl "run {{ upper(vars.pw) }}"
       unless: !tpl "test {{ upper(vars.pw) }}"
@@ -697,7 +669,7 @@ func TestSecretFields(t *testing.T) {
 	)
 	// The texts that no output shows: the values of the fields.
 	secrets := []string{"hunter2", "HUNTER2", "0751", "1001", "7s"}
-	dir := &module.Written{Kind: "directory"}
+	dir := &modtest.File{Kind: "directory"}
 	app := helper.Info{Kind: "file", Owner: "app", UID: 5, Group: "app", GID: 5, Mode: "0600"}
 	tests := []struct {
 		name  string
@@ -796,32 +768,6 @@ error: file /etc/(secret)/a: validate: the command ran longer than its limit of 
       +k=(secret)
 error: file /etc/(secret)/a: the file step at winch.yaml:8:5 manages /etc/(secret)/a too
 `},
-		{"a line", line, func(h *modtest.Host) { h.Put("/etc/HUNTER2/l", "a\nHUNTER2=0\n") }, `  ~ line /etc/(secret)/l
-      validate: check (secret)
-      @@ -2 +2 @@
-      -(line hidden: may hold a secret)
-      +(secret)=1
-~ line /etc/(secret)/l
-`},
-		{"a line in a file that does not exist", line, func(*modtest.Host) {},
-			"error: line /etc/(secret)/l: /etc/(secret)/l does not exist\n"},
-		{"a line in a directory", line, func(h *modtest.Host) { h.Files["/etc/HUNTER2/l"] = dir },
-			"error: line /etc/(secret)/l: /etc/(secret)/l is a directory, not a file\n"},
-		{"a match that fits two lines", line, func(h *modtest.Host) { h.Put("/etc/HUNTER2/l", "HUNTER2=0\nHUNTER2=2\n") },
-			"error: line /etc/(secret)/l: match ^(secret)= matches 2 lines in /etc/(secret)/l\n"},
-		{"a line and a file on one path", line + `  - file: {path: !tpl "/etc/{{ upper(vars.pw) }}/l", absent: true}
-`, func(*modtest.Host) {}, `error: line /etc/(secret)/l: /etc/(secret)/l does not exist
-error: file /etc/(secret)/l: the line step at winch.yaml:8:5 manages /etc/(secret)/l too
-`},
-		{"a write of a line that fails", line, func(h *modtest.Host) {
-			h.Put("/etc/HUNTER2/l", "a\n")
-			h.WriteErr = errors.New("permission denied")
-		}, `  ~ line /etc/(secret)/l
-      validate: check (secret)
-      @@ -1,0 +2 @@
-      +(secret)=1
-error: line /etc/(secret)/l: write /etc/(secret)/l: permission denied
-`},
 		{"a command", cmd, func(h *modtest.Host) { h.Commands["test HUNTER2"] = modtest.Result{Code: 1} },
 			"  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\n! cmd run (secret)\n"},
 		{"creates", strings.Replace(cmd, `unless: !tpl "test {{ upper(vars.pw) }}"`, `creates: !tpl "/srv/{{ upper(vars.pw) }}/./done"`, 1), func(*modtest.Host) {},
@@ -863,9 +809,6 @@ error: line /etc/(secret)/l: write /etc/(secret)/l: permission denied
 	for yaml, wantErr := range map[string]string{
 		`  - file: {path: !expr vars.pw, content: a}`:                                                "file: winch.yaml:8:18: path must be a path that starts with /, not a secret value",
 		`  - cmd: {command: !tpl "run {{ vars.pw }}", timeout: !expr 'vars.pw != "" ? "0s" : "1s"'}`: "cmd run (secret): timeout must be more than 0",
-		`  - line: {path: /a, match: !tpl "^{{ vars.pw }}", line: !tpl "x{{ vars.pw }}"}`:            "line /a: match ^(secret) does not match the line x(secret); winch would add the line on every run",
-		`  - line: {path: /a, match: !tpl "[{{ vars.pw }}", line: a}`:                                "line /a: match [(secret) is not a regular expression: missing closing ]",
-		`  - line: {path: /a, match: !tpl "({{ vars.pw }})*", line: a}`:                              "line /a: match ((secret))* matches an empty line",
 	} {
 		_, errs := withSecretErrs(t, yaml+"\n")
 		if len(errs) != 1 || errs[0] != wantErr {
@@ -884,9 +827,9 @@ func TestCreatesOnceAndRecipeName(t *testing.T) {
   - file: {path: /etc/app/keys/c, content: "c\n"}
   - recipe: !include recipes/site.yaml
     name: Shop site
-  - recipe: {steps: [{line: {path: /etc/none2, match: a, line: a}}]}
+  - recipe: {steps: [{file: {path: /etc/none2, mode: "0600"}}]}
     name: In place
-`, map[string]string{"recipes/site.yaml": "steps:\n  - line: {path: /etc/none, match: a, line: a}\n"})
+`, map[string]string{"recipes/site.yaml": "steps:\n  - file: {path: /etc/none, mode: \"0600\"}\n"})
 	_, text := run(modtest.New(), steps)
 	want(t, "the plan", text, `  + file /etc/app/conf.d/a
       new directory: /etc/app
@@ -899,8 +842,8 @@ func TestCreatesOnceAndRecipeName(t *testing.T) {
       new directory: /etc/app/keys
       @@ -0,0 +1 @@
       +c
-error: site: Shop site: line /etc/none: /etc/none does not exist
-error: recipe: In place: line /etc/none2: /etc/none2 does not exist
+error: site: Shop site: file /etc/none: /etc/none does not exist
+error: recipe: In place: file /etc/none2: /etc/none2 does not exist
 `)
 }
 
@@ -917,21 +860,21 @@ file /etc/c: winch.yaml:10:34: the expression reads a secret, so its error is no
 }
 
 // Plan: a step that the plan cannot check is a plan error, also after a
-// command that will run. A line step on a file that exists shows known
-// after.
+// command that will run. A file step without content on a file that
+// exists shows known after.
 func TestCannotCheckAfterCommand(t *testing.T) {
 	h := modtest.New()
-	h.Files["/etc/resolv.conf"] = &module.Written{Kind: "link"}
+	h.Files["/etc/resolv.conf"] = &modtest.File{Kind: "link"}
 	h.Put("/etc/hostname", "web1\n")
 	h.Put("/etc/there.conf", "")
 	_, text := run(h, mustResolve(t, `steps:
   - cmd: {command: clear, creates: /var/cleared}
   - file: {path: /etc/resolv.conf, content: "nameserver 1.1.1.1\n"}
   - file: {path: /etc/hostname/x, content: "x\n"}
-  - line: {path: /etc/there.conf, match: "^a", line: a}
+  - file: {path: /etc/there.conf, mode: "0600"}
 `, nil))
 	want(t, "the plan", text, `  ! cmd clear
-  ? line /etc/there.conf
+  ? file /etc/there.conf
       known after cmd clear
 error: file /etc/resolv.conf: /etc/resolv.conf is a symbolic link, not a file
 error: file /etc/hostname/x: write /etc/hostname/x: /etc/hostname is not a directory
@@ -960,7 +903,7 @@ func TestUnlessAfterChange(t *testing.T) {
   - file: {path: /etc/app.conf, absent: true}
   - cmd: {command: "app --init", unless: "test -e /etc/app.conf"}
   - cmd: {command: "app --make", creates: /etc/app.conf}
-  - line: {path: /etc/app.d, match: "^a", line: a}
+  - file: {path: /etc/app.d, mode: "0600"}
 `, nil)
 	h := modtest.New()
 	h.Put("/etc/app.d", "")
@@ -969,7 +912,7 @@ func TestUnlessAfterChange(t *testing.T) {
 	want(t, "no earlier change", text, `  ! cmd app --init
   ? cmd app --make
       known after cmd app --init
-  ? line /etc/app.d
+  ? file /etc/app.d
       known after cmd app --init
 `)
 	h.Put("/etc/app.conf", "x\n")
@@ -980,7 +923,7 @@ func TestUnlessAfterChange(t *testing.T) {
       known after file /etc/app.conf
   ? cmd app --make
       known after cmd app --init
-  ? line /etc/app.d
+  ? file /etc/app.d
       known after cmd app --init
 `)
 	if len(h.Ran) != 0 {
@@ -995,7 +938,7 @@ const staged = `stages:
   - name: web
     steps:
       - recipe: !include nginx.yaml
-      - line: {path: /etc/app.conf, match: "^port", line: port 80}
+      - file: {path: /etc/app.conf, mode: "0600"}
       - cmd: {command: reload}
   - steps:
       - file: {path: /etc/c, content: "c\n"}
@@ -1023,7 +966,7 @@ func TestStagesInPlan(t *testing.T) {
       + file /etc/nginx.conf
           @@ -0,0 +1 @@
           +n
-    ? line /etc/app.conf
+    ? file /etc/app.conf
         known after cmd make install
     ! cmd reload
         runs every time
@@ -1082,7 +1025,7 @@ func TestApplyStage(t *testing.T) {
 		t.Errorf("%d changes, the files are %v", n, h.Paths())
 	}
 	out, n = stage(1)
-	want(t, "stage web", out, "web: nginx: + file /etc/nginx.conf\nweb: ~ line /etc/app.conf\nerror: web: cmd reload: exit status 1: no pid\n")
+	want(t, "stage web", out, "web: nginx: + file /etc/nginx.conf\nweb: ~ file /etc/app.conf\nerror: web: cmd reload: exit status 1: no pid\n")
 	if n != 2 || h.Text("/etc/c") != "(no file)" {
 		t.Errorf("%d changes, /etc/c is %q", n, h.Text("/etc/c"))
 	}
@@ -1102,7 +1045,7 @@ func TestStepsOfProgress(t *testing.T) {
 	var at []string
 	add := func(s *Step) { at = append(at, s.Prefix()+s.Title) }
 	p := Check(context.Background(), h, steps, add)
-	all := "1: cmd make install|1: file /etc/a|web: nginx: file /etc/nginx.conf|web: line /etc/app.conf|web: cmd reload|3: file /etc/c"
+	all := "1: cmd make install|1: file /etc/a|web: nginx: file /etc/nginx.conf|web: file /etc/app.conf|web: cmd reload|3: file /etc/c"
 	if got := strings.Join(at, "|"); got != all {
 		t.Errorf("the plan: got %s", got)
 	}
@@ -1110,7 +1053,7 @@ func TestStepsOfProgress(t *testing.T) {
 	if _, err := p.Apply(context.Background(), h, stages[1], add, func(*Step, *module.Change) {}); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(at, "|"); got != "web: nginx: file /etc/nginx.conf|web: line /etc/app.conf|web: cmd reload" {
+	if got := strings.Join(at, "|"); got != "web: nginx: file /etc/nginx.conf|web: file /etc/app.conf|web: cmd reload" {
 		t.Errorf("apply: got %s", got)
 	}
 }

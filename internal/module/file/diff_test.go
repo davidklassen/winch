@@ -37,20 +37,20 @@ func pieces(s string) []eval.Piece {
 
 // write writes a whole file with the content, as a file step does. rec is
 // the record that the file has.
-func write(t *testing.T, h *modtest.Host, f helper.File, content []eval.Piece, rec *Record) error {
+func write(t *testing.T, h *modtest.Host, f helper.File, content []eval.Piece, rec *record) error {
 	t.Helper()
 	for _, p := range content {
 		f.Content = append(f.Content, p.Text...)
 	}
-	var next *Record
+	var next *record
 	if lines, secret := shownLines(content); secret {
 		next = newRecord(lines, f.Content)
 	}
-	return writeRecorded(t.Context(), h, f, Shown{Path: f.Path, Owner: f.Owner, Group: f.Group}, rec, next)
+	return writeRecorded(t.Context(), h, f, shownFile{path: f.Path, owner: f.Owner, group: f.Group}, rec, next)
 }
 
-// record returns the record that winch keeps after it wrote content.
-func record(t *testing.T, content []eval.Piece) *Record {
+// recordOf returns the record that winch keeps after it wrote content.
+func recordOf(t *testing.T, content []eval.Piece) *record {
 	t.Helper()
 	h := modtest.New()
 	if err := write(t, h, helper.File{Path: "/f"}, content, nil); err != nil {
@@ -91,7 +91,7 @@ func TestDiff(t *testing.T) {
 		{"new content with a NUL byte", "", "a\x00", []string{"content (binary)"}},
 	}
 	for _, tt := range tests {
-		got := Diff([]byte(tt.old), plain(tt.new), nil, noHide)
+		got := planDiff([]byte(tt.old), plain(tt.new), nil, noHide)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)
 		}
@@ -104,7 +104,7 @@ func TestDiffSecrets(t *testing.T) {
 	tests := []struct {
 		name string
 		old  string
-		rec  *Record
+		rec  *record
 		new  []eval.Piece
 		want []string
 	}{
@@ -113,53 +113,53 @@ func TestDiffSecrets(t *testing.T) {
 		{"a changed secret, no record", "API_KEY=old-key\n", nil, pieces("API_KEY=<new-key>\n"),
 			[]string{"@@ -1 +1 @@", "-API_KEY=(secret)", "+API_KEY=(secret) (secret value changed)"}},
 		// Rule 1: the file matches the hash, so the lines of the record show.
-		{"the file matches its record", "workers = 2\nAPI_KEY=old-key\nmode = fast\n", record(t, written),
+		{"the file matches its record", "workers = 2\nAPI_KEY=old-key\nmode = fast\n", recordOf(t, written),
 			pieces("workers = 4\nAPI_KEY=<new-key>\n"),
 			[]string{"@@ -1,3 +1,2 @@", "-workers = 2", "-API_KEY=(secret)", "-mode = fast", "+workers = 4", "+API_KEY=(secret) (secret value changed)"}},
 		// Rule 1 also when the new content has no secret.
-		{"the file matches its record, and the secret goes", "workers = 2\nAPI_KEY=old-key\nmode = fast\n", record(t, written),
+		{"the file matches its record, and the secret goes", "workers = 2\nAPI_KEY=old-key\nmode = fast\n", recordOf(t, written),
 			pieces("workers = 2\nmode = fast\n"),
 			[]string{"@@ -2 +1,0 @@", "-API_KEY=(secret)"}},
 		// Rule 2 and 3: someone changed the file, so its lines can hold any
 		// secret. A line shows only as a new line that it fits.
-		{"the file differs from its record", "workers = 9\nAPI_KEY=other\nDEBUG=hunter2\n", record(t, written),
+		{"the file differs from its record", "workers = 9\nAPI_KEY=other\nDEBUG=hunter2\n", recordOf(t, written),
 			pieces("workers = 4\nAPI_KEY=<new-key>\n"),
-			[]string{"@@ -1,3 +1,2 @@", "-" + Hidden, "-API_KEY=(secret)", "-" + Hidden, "+workers = 4", "+API_KEY=(secret) (secret value changed)"}},
+			[]string{"@@ -1,3 +1,2 @@", "-" + hidden, "-API_KEY=(secret)", "-" + hidden, "+workers = 4", "+API_KEY=(secret) (secret value changed)"}},
 		{"no record, a line that fits none", "PASSWORD=hunter2\nuser = app\n", nil, pieces("user = app\nTOKEN=<t>\n"),
-			[]string{"@@ -1 +0,0 @@", "-" + Hidden, "@@ -2,0 +2 @@", "+TOKEN=(secret)"}},
+			[]string{"@@ -1 +0,0 @@", "-" + hidden, "@@ -2,0 +2 @@", "+TOKEN=(secret)"}},
 		// A removed line that equals a new plain line shows as that line.
 		{"no record, a line that equals a new line", "A\nB\nB2\n", nil, pieces("B\nB2\nA\nK=<s>\n"),
 			[]string{"@@ -1 +0,0 @@", "-A", "@@ -3,0 +3,2 @@", "+A", "+K=(secret)"}},
 		// A new line that is only a secret fits no line.
 		{"a line that is only a secret", "anything\n", nil, pieces("<s>\n"),
-			[]string{"@@ -1 +1 @@", "-" + Hidden, "+(secret)"}},
+			[]string{"@@ -1 +1 @@", "-" + hidden, "+(secret)"}},
 		// Rule 2: a new line that is a secret and white space fits no line,
 		// so no old line shows as it, and the new line has no note.
 		{"a line that is white space and a secret", "  name: prod\n  port: 80\n", nil, pieces("  <s>\n"),
-			[]string{"@@ -1,2 +1 @@", "-" + Hidden, "-" + Hidden, "+  (secret)"}},
+			[]string{"@@ -1,2 +1 @@", "-" + hidden, "-" + hidden, "+  (secret)"}},
 		{"a line that is a secret between white space", "\tname: prod \n", nil, pieces("\t<s> \n"),
-			[]string{"@@ -1 +1 @@", "-" + Hidden, "+\t(secret) "}},
+			[]string{"@@ -1 +1 @@", "-" + hidden, "+\t(secret) "}},
 		// The note also shows when the line moves past a line that stays.
 		{"a line moves and its secret changes", "K=old\nx\n", nil, pieces("x\nK=<new>\n"),
 			[]string{"@@ -1 +0,0 @@", "-K=(secret)", "@@ -2,0 +2 @@", "+K=(secret) (secret value changed)"}},
 		{"a line moves and its secret stays", "K=same\nx\n", nil, pieces("x\nK=<same>\n"),
 			[]string{"@@ -1 +0,0 @@", "-K=(secret)", "@@ -2,0 +2 @@", "+K=(secret)"}},
-		{"a line moves, with a record", "K=old\nx\n", record(t, pieces("K=<old>\nx\n")), pieces("x\nK=<new>\n"),
+		{"a line moves, with a record", "K=old\nx\n", recordOf(t, pieces("K=<old>\nx\n")), pieces("x\nK=<new>\n"),
 			[]string{"@@ -1 +0,0 @@", "-K=(secret)", "@@ -2,0 +2 @@", "+K=(secret) (secret value changed)"}},
 		{"a secret stays next to one that changes", "K=a\nK=b\n", nil, pieces("K=<a>\nK=<c>\n"),
 			[]string{"@@ -2 +2 @@", "-K=(secret)", "+K=(secret) (secret value changed)"}},
 		{"a secret of two lines", "a\n", nil, pieces("<one\ntwo>\n"),
-			[]string{"@@ -1 +1,2 @@", "-" + Hidden, "+(secret)", "+(secret)"}},
+			[]string{"@@ -1 +1,2 @@", "-" + hidden, "+(secret)", "+(secret)"}},
 		{"secrets inside a line", "url=http://u:p@h/db\n", nil, pieces("url=http://<u>:<p2>@h/db\n"),
 			[]string{"@@ -1 +1 @@", "-url=http://(secret):(secret)@h/db", "+url=http://(secret):(secret)@h/db (secret value changed)"}},
 		{"plain parts differ", "url=http://u:p@other/db\n", nil, pieces("url=http://<u>:<p>@h/db\n"),
-			[]string{"@@ -1 +1 @@", "-" + Hidden, "+url=http://(secret):(secret)@h/db"}},
+			[]string{"@@ -1 +1 @@", "-" + hidden, "+url=http://(secret):(secret)@h/db"}},
 		// A record that does not match, and new content without a secret.
-		{"a record, new content without a secret", "a\nb\n", record(t, written), pieces("a\nc\n"),
-			[]string{"@@ -2 +2 @@", "-" + Hidden, "+c"}},
+		{"a record, new content without a secret", "a\nb\n", recordOf(t, written), pieces("a\nc\n"),
+			[]string{"@@ -2 +2 @@", "-" + hidden, "+c"}},
 	}
 	for _, tt := range tests {
-		got := Diff([]byte(tt.old), tt.new, tt.rec, noHide)
+		got := planDiff([]byte(tt.old), tt.new, tt.rec, noHide)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)
 		}
@@ -175,8 +175,8 @@ func TestDiffHidesSecretValues(t *testing.T) {
 		written := pieces("user = app\nPASSWORD=<" + oldValue + ">\nend\n")
 		next := pieces("user = web\nPASSWORD=<" + newValue + ">\n")
 		old := "user = app\nPASSWORD=" + oldValue + "\nend\n"
-		for _, rec := range []*Record{nil, record(t, written)} {
-			got := strings.Join(Diff([]byte(old), next, rec, noHide), "\n")
+		for _, rec := range []*record{nil, recordOf(t, written)} {
+			got := strings.Join(planDiff([]byte(old), next, rec, noHide), "\n")
 			if strings.Contains(got, oldValue) || strings.Contains(got, newValue) {
 				t.Errorf("the diff shows a secret:\n%s", got)
 			}
@@ -227,7 +227,7 @@ func TestWriteRecord(t *testing.T) {
 	}
 
 	// Connection: a record that a newer winch wrote fails the host.
-	newer, _ := json.Marshal(Record{Version: 2})
+	newer, _ := json.Marshal(record{Version: 2})
 	saved := h.Files[path].Content
 	h.Files[path].Content = newer
 	if _, err := readRecord(t.Context(), h, "/etc/app.env"); err == nil || err.Error() != path+" was written by a newer winch; upgrade winch" {
@@ -254,7 +254,7 @@ func TestWriteRecord(t *testing.T) {
 func TestStopBetweenRecordAndFile(t *testing.T) {
 	for _, old := range []string{"", "KEY=first\n"} {
 		h := modtest.New()
-		var rec *Record
+		var rec *record
 		if old != "" {
 			if err := write(t, h, helper.File{Path: "/etc/app.env"}, pieces("KEY=<first>\n"), nil); err != nil {
 				t.Fatal(err)
@@ -273,7 +273,7 @@ func TestStopBetweenRecordAndFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			diff := strings.Join(Diff([]byte(file), plain("KEY=none\n"), got, noHide), "\n")
+			diff := strings.Join(planDiff([]byte(file), plain("KEY=none\n"), got, noHide), "\n")
 			for _, secret := range []string{"first", "second", "third"} {
 				if strings.Contains(diff, secret) {
 					t.Errorf("%s, had a record: %v: the diff shows %s:\n%s", name, rec != nil, secret, diff)
@@ -317,7 +317,7 @@ func TestWriteValidateFails(t *testing.T) {
 	}
 	// An error of the write is not an error of validate. Its message
 	// shows the values of the step as the plan shows them.
-	shown := Shown{Path: "/etc/(secret)", Owner: "(secret)", Group: "g(secret)"}
+	shown := shownFile{path: "/etc/(secret)", owner: "(secret)", group: "g(secret)"}
 	file := helper.File{Path: "/etc/hunter2", Owner: "hunter3", Group: "ghunter4", Validate: "app -t"}
 	for cause, want := range map[error]string{
 		helper.ErrNoUser:                "no user (secret) on the host",
@@ -325,7 +325,7 @@ func TestWriteValidateFails(t *testing.T) {
 		errors.New("permission denied"): "write /etc/(secret): permission denied",
 	} {
 		h.WriteErr = cause
-		err = Write(t.Context(), h, file, shown)
+		err = writeFile(t.Context(), h, file, shown)
 		if err == nil || err.Error() != want {
 			t.Errorf("got %v, want %s", err, want)
 		}
@@ -343,12 +343,12 @@ func (hiding) Hide(s string) string { return strings.ReplaceAll(s, "hunter2", "(
 // secret has the same text.
 func TestDiffFiltersOldLines(t *testing.T) {
 	hide := hiding{}.Hide
-	got := Diff([]byte("user=app\npass=hunter2\nhunter2\n"), plain("user=app\npass=hunter2\nend\nhunter2 \n"), nil, hide)
+	got := planDiff([]byte("user=app\npass=hunter2\nhunter2\n"), plain("user=app\npass=hunter2\nend\nhunter2 \n"), nil, hide)
 	if want := []string{"@@ -3 +3,2 @@", "-(secret)", "+end", "+hunter2 "}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	written := pieces("KEY=<k>\nold hunter2\n")
-	got = Diff([]byte("KEY=k\nold hunter2\n"), pieces("KEY=<k>\n"), record(t, written), hide)
+	got = planDiff([]byte("KEY=k\nold hunter2\n"), pieces("KEY=<k>\n"), recordOf(t, written), hide)
 	if want := []string{"@@ -2 +1,0 @@", "-old (secret)"}; !slices.Equal(got, want) {
 		t.Errorf("with a record: got %q, want %q", got, want)
 	}

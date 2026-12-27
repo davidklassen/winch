@@ -86,9 +86,7 @@ func newStep(f module.Fields) (module.Step, error) {
 	return s, nil
 }
 
-func (s *step) Path() string { return "" }
-
-func (s *step) Conflict(module.Step) string { return "" }
+func (s *step) Path() module.Value { return module.Value{} }
 
 func (s *step) Reads() bool {
 	return s.creates.Real != "" || s.unless != ""

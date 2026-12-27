@@ -19,9 +19,8 @@ import (
 )
 
 // Names are the modules of winch, in the order of the reference.
-var Names = []string{"pkg", "repo", "upgrade", "debconf", "file", "dir", "link", "line",
-	"download", "service", "user", "group", "hostname", "timezone", "firewall", "certbot",
-	"reboot", "cmd"}
+var Names = []string{"pkg", "repo", "upgrade", "debconf", "file", "dir", "link", "download",
+	"service", "user", "group", "hostname", "timezone", "firewall", "certbot", "reboot", "cmd"}
 
 type Type int
 
@@ -38,13 +37,12 @@ const (
 	Mode          // the mode of a file, as text of octal digits
 	Path          // a path of a host
 	Command       // a script for sh -e
-	Line          // text without a line end
 )
 
 var typeNames = []string{"text", "true or false", "a whole number", "a duration, such as 90s",
 	"text or a list of text values", "the path of a file", "the path of a template file", "any value",
 	"a name, or a number from 0 to 4294967294", `a mode in quotes, such as "0644"`,
-	"a path that starts with /", "a command", "one line of text"}
+	"a path that starts with /", "a command"}
 
 func (t Type) String() string {
 	return typeNames[t]
@@ -53,6 +51,8 @@ func (t Type) String() string {
 // maxID is the largest number of a user or a group: the one above it
 // means "no change" to the system.
 const maxID = 1<<32 - 2
+
+var modeRe = regexp.MustCompile(`^[0-7]{3,4}$`)
 
 // Fits tells whether x, the real value of a field, has the type.
 func (t Type) Fits(x any) bool {
@@ -83,13 +83,11 @@ func (t Type) Fits(x any) bool {
 		}
 		return (text || number) && n >= 0 && n <= maxID
 	case Mode:
-		return text && IsMode(s)
+		return text && modeRe.MatchString(s)
 	case Path:
 		return text && strings.HasPrefix(s, "/")
 	case Command:
 		return text && s != ""
-	case Line:
-		return text && !strings.Contains(s, "\n")
 	}
 	return true
 }
@@ -206,12 +204,8 @@ func (f Fields) Has(name string) bool {
 }
 
 type Step interface {
-	// Path is the path that the step manages, or "".
-	Path() string
-	// Conflict says why this step and other, which manages the same path,
-	// cannot both be in the plan of a host. The text follows the name of
-	// other, such as "manages /etc/motd too". It is "" when both can.
-	Conflict(other Step) string
+	// Path is the path that the step manages, or the zero Value.
+	Path() Value
 	// Reads tells whether the result of the step depends on what is on
 	// the host before it.
 	Reads() bool
@@ -229,15 +223,11 @@ type Change struct {
 	Diff  []string // the diff of the change, which the plan shows under them
 	Every bool     // a command that runs every time
 	Runs  bool     // runs a program whose effect winch cannot see
-	// After is the file that the change leaves at its Path, with Kind ""
-	// when it removes the file. Later steps of the plan see it.
-	After *Written
+	// After is the kind of what the change leaves at the Path of its
+	// step, as in helper.Info: "" when it removes the file. Later steps
+	// of the plan see it.
+	After string
 	Apply func(ctx context.Context, h Host) error
-}
-
-type Written struct {
-	helper.Info
-	Content []byte
 }
 
 // Host is what a step does on a host. The plan gives a step a Host that
@@ -271,40 +261,16 @@ func Stat(ctx context.Context, h Host, p Value) (helper.Info, error) {
 	return info, nil
 }
 
-func Read(ctx context.Context, h Host, p Value) ([]byte, error) {
-	content, err := h.Read(ctx, p.Real)
-	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", p.Shown, err)
-	}
-	return content, nil
-}
-
-// Labeled returns the lines that the plan shows for a value of a step
-// under a label, such as "validate: nginx -t". The later lines of the
-// value follow as they are.
-func Labeled(label, shown string) []string {
-	lines := strings.Split(strings.TrimRight(shown, "\n"), "\n")
-	lines[0] = label + ": " + lines[0]
-	return lines
-}
-
 // LimitError adds the limit, with its secrets hidden, to the error of a
-// command that ran longer. limit is "" for DefaultLimit.
+// command that ran longer. limit is "" for defaultLimit.
 func LimitError(err error, limit string) error {
 	if limit == "" {
-		limit = DefaultLimit
+		limit = defaultLimit
 	}
 	if errors.Is(err, helper.ErrLimit) {
 		return fmt.Errorf("%w of %s", err, limit)
 	}
 	return err
-}
-
-var modeRe = regexp.MustCompile(`^[0-7]{3,4}$`)
-
-// IsMode tells whether s is the mode of a file: 3 or 4 octal digits.
-func IsMode(s string) bool {
-	return modeRe.MatchString(s)
 }
 
 // CommandError returns the error of a command that failed: err when it
@@ -329,15 +295,15 @@ func CommandError(what string, code int, output string, err error) error {
 	return errors.New(msg)
 }
 
-// DefaultLimit is the time after which a command is stopped, when the
+// defaultLimit is the time after which a command is stopped, when the
 // step sets no other, as the user writes it.
-const DefaultLimit = "10m"
+const defaultLimit = "10m"
 
 // Limit returns the limit of a command: the text that the step gives, or
-// DefaultLimit for "". The type of the field has checked the text.
+// defaultLimit for "". The type of the field has checked the text.
 func Limit(text string) time.Duration {
 	if text == "" {
-		text = DefaultLimit
+		text = defaultLimit
 	}
 	d, _ := time.ParseDuration(text)
 	return d

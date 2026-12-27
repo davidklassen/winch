@@ -32,26 +32,26 @@ func newDir(ctx context.Context, h module.Host, p module.Value) (string, error) 
 	return found, nil
 }
 
-// Shown are the values of a file that a step writes, as an error shows
-// them.
-type Shown struct {
-	Path, Owner, Group string
+// shownFile are the values of a file that a step writes, as an error
+// shows them.
+type shownFile struct {
+	path, owner, group string
 }
 
-// Write writes a file. The error of a Validate command that failed has
+// writeFile writes a file. The error of a Validate command that failed has
 // the output of the command.
-func Write(ctx context.Context, h module.Host, f helper.File, shown Shown) error {
+func writeFile(ctx context.Context, h module.Host, f helper.File, shown shownFile) error {
 	code, output, err := h.Write(ctx, f)
 	v, validate := errors.AsType[*helper.ValidateError](err)
 	switch {
 	case validate:
 		return module.CommandError("validate", 0, output, module.LimitError(v.Err, ""))
 	case errors.Is(err, helper.ErrNoUser):
-		return fmt.Errorf("no user %s on the host", shown.Owner)
+		return fmt.Errorf("no user %s on the host", shown.owner)
 	case errors.Is(err, helper.ErrNoGroup):
-		return fmt.Errorf("no group %s on the host", shown.Group)
+		return fmt.Errorf("no group %s on the host", shown.group)
 	case err != nil:
-		return fmt.Errorf("write %s: %w", shown.Path, err)
+		return fmt.Errorf("write %s: %w", shown.path, err)
 	}
 	return module.CommandError("validate", code, output, nil)
 }
@@ -60,13 +60,13 @@ func Write(ctx context.Context, h module.Host, f helper.File, shown Shown) error
 // between the two, the file has a record that does not match it, and the
 // plan hides its lines. rec is the record that the file has, and next the
 // one that it gets. Either can be nil.
-func writeRecorded(ctx context.Context, h module.Host, f helper.File, shown Shown, rec, next *Record) error {
+func writeRecorded(ctx context.Context, h module.Host, f helper.File, shown shownFile, rec, next *record) error {
 	if next != nil {
 		if err := writeRecord(ctx, h, f.Path, next); err != nil {
 			return err
 		}
 	}
-	err := Write(ctx, h, f, shown)
+	err := writeFile(ctx, h, f, shown)
 	switch {
 	case err == nil && next == nil && rec != nil:
 		return deleteRecord(ctx, h, f.Path)

@@ -191,7 +191,7 @@ func TestApplyDoesNotStart(t *testing.T) {
 hosts: {web1: , web2: , db1: }
 steps:
   - file: {path: /etc/motd, content: "hello\n"}
-  - line: {path: /etc/app.conf, match: "^port", line: port 80}
+  - file: {path: /etc/app.conf, mode: "0600"}
     hosts: web2
 `})
 	web1, web2 := memHost{Host: modtest.New()}, memHost{Host: modtest.New()}
@@ -204,7 +204,7 @@ steps:
 
 3 hosts: 1 to change, 0 unchanged, 2 failed
 `
-	wantErr := `web2: line /etc/app.conf: /etc/app.conf does not exist
+	wantErr := `web2: file /etc/app.conf: /etc/app.conf does not exist
 db1: unreachable: ssh: connect to host db1 port 22: Connection timed out
 
 apply did not start: 2 hosts failed in the plan
