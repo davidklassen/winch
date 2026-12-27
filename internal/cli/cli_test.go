@@ -16,9 +16,14 @@ const canary = "CANARY-7f3a"
 
 func run(t *testing.T, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	return runIn(t, "", args...)
+}
+
+func runIn(t *testing.T, stdin string, args ...string) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
 	noHelpers := func() (map[string]remote.Helper, error) { return nil, nil }
-	code = Run(t.Context(), args, strings.NewReader(""), &out, &errOut, "v0.6.0", noHelpers)
+	code = Run(t.Context(), args, strings.NewReader(stdin), &out, &errOut, "v0.6.0", noHelpers)
 	for _, s := range []string{out.String(), errOut.String()} {
 		if strings.Contains(s, canary) {
 			t.Errorf("shows a secret: %s", s)
@@ -48,22 +53,6 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 			}
 		})
 	}
-}
-
-// Secrets: the winch secret commands are not implemented yet. Each form
-// fails with "not implemented" and exit code 1.
-func TestNotImplemented(t *testing.T) {
-	inProject(t, map[string]string{"winch.yaml": shop})
-	checkErrors(t, 1, []errCase{
-		{[]string{"secret", "init"}, "winch secret init: not implemented"},
-		{[]string{"secret", "encrypt"}, "winch secret encrypt: not implemented"},
-		{[]string{"secret", "encrypt", "vars.envfiles.conva.DEEPGRAM_API_KEY"}, "winch secret encrypt: not implemented"},
-		{[]string{"secret", "generate", `hosts["db1.shop.com"].vars.x`}, "winch secret generate: not implemented"},
-		{[]string{"secret", "generate"}, "winch secret generate: not implemented"},
-		{[]string{"secret", "decrypt", `["a.b"]["c"].d`}, "winch secret decrypt: not implemented"},
-		{[]string{"secret", "decrypt"}, "winch secret decrypt: not implemented"},
-		{[]string{"secret", "rekey"}, "winch secret rekey: not implemented"},
-	})
 }
 
 // Connection: a winch built with go install has no helpers. plan, apply,

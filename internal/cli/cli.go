@@ -79,9 +79,14 @@ module. Without an argument, list the topics and the modules.
 
 var secretCommands = []command{
 	{name: "secret init", text: "make your age key and add its public key to recipients",
-		help: `Make your age key and add your public key to recipients in
-winch.yaml. When you already have a key, winch keeps it and only adds
-the public key.`},
+		help: `Make your age key and add its public key to recipients in winch.yaml.
+
+Your age key is the file ~/.config/winch/age.key, or the file that
+WINCH_AGE_KEY names. When the file exists, winch keeps it and only
+adds its public key.
+
+A new key cannot read the secrets that the project already has. Ask
+someone who can read them to run winch secret rekey.`},
 	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value",
 		help: `Encrypt a value and write it into the project as a !secret.
 
@@ -89,33 +94,52 @@ the public key.`},
   winch secret encrypt vars.tls_key < tls.key
   winch secret encrypt 'hosts["db1.shop.com"].vars.db_password'
 
-<path> names the value in winch.yaml, such as vars.db_password. A key
-that has a dot goes in brackets and quotes, as in the last example.
-Without a path, winch prints the !secret line and writes nothing.
-
 winch reads the value from stdin. At a terminal, it asks for the value
-twice and does not show what you type.`},
+twice and does not show what you type. From a pipe or a file, winch
+removes the newline at the end of a one-line value.
+
+<path> is the keys that lead to the value, from the top of winch.yaml,
+joined by dots. A key that has a dot goes in brackets and quotes, as
+in the last example. winch replaces the value at the path. If the last
+key is not there yet, winch adds it. The rest of the file stays as it
+is, and winch prints which file it changed.
+
+Without a path, winch prints the !secret line and writes nothing.`,
+		tail: "Run winch doc secrets for more about paths."},
 	{name: "secret generate", args: "[<path>]", text: "encrypt a random password without printing it",
 		help: `Make a random password, encrypt it, and write it into the project as
 a !secret. The password is not printed.
 
   winch secret generate vars.db_password
+  winch secret generate 'hosts["db1.shop.com"].vars.db_password'
 
-<path> names the value in winch.yaml, such as vars.db_password. A key
-that has a dot goes in brackets and quotes:
-'hosts["db1.shop.com"].vars.db_password'. Without a path, winch
-prints the !secret line and writes nothing.`},
+The password has 26 letters and digits. To see it, run winch secret
+decrypt with the same path.
+
+<path> works as in winch secret encrypt. Without a path, winch prints
+the !secret line and writes nothing.`},
 	{name: "secret decrypt", args: "[<path>]", text: "print a secret",
-		help: `Print the plain value of a secret.
+		help: `Print the value of a secret.
 
   winch secret decrypt vars.db_password
   winch secret decrypt 'hosts["db1.shop.com"].vars.db_password'
+  echo '!secret YWdlLWVuY3J5cHRpb24ub3Jn...' | winch secret decrypt
 
-<path> names the value in winch.yaml. Without a path, winch reads a
-!secret line from stdin and decrypts it.`},
+<path> is the keys that lead to the secret, from the top of
+winch.yaml, joined by dots. A key that has a dot goes in brackets and
+quotes. Without a path, winch reads a !secret line from stdin, such
+as the line that winch secret encrypt prints.
+
+winch prints the value exactly as it is, with no newline after it, so
+you can pipe it or write it to a file.`},
 	{name: "secret rekey", text: "encrypt all secrets again for the keys in recipients",
-		help: `Encrypt all secrets of the project again, for the public keys that
-are in recipients now. Run it after you add or remove a public key.`},
+		help: `Encrypt every secret of the project again, for the public keys that
+are in recipients now.
+
+Run it after you add or remove a public key in recipients. Your own
+age key must be able to read the secrets. winch rewrites each file
+that has a secret, winch.yaml and the files that it includes, and
+changes only the secrets.`},
 }
 
 // Run runs winch with args, the command line without the program name.
@@ -209,8 +233,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		return runPlan(ctx, cmd.name, p, hosts, stages, o, stdin, stdout, stderr, helpers)
 	}
-	stderr.errorf("winch %s: not implemented", cmd.name)
-	return exitFailed
+	return runSecret(ctx, cmd, o, stdin, stdout, stderr)
 }
 
 func loadProject(ctx context.Context, name string, o options, stderr *stream) (*project.Project, int) {
@@ -254,7 +277,7 @@ func checkProject(ctx context.Context, name string, o options, stderr *stream) (
 		return nil, nil, nil, exitFailed
 	}
 	path, shown := project.AgeKey(os.Getenv("WINCH_AGE_KEY"), home)
-	if err := p.ReadSecrets(ctx, path, shown, nil); err != nil {
+	if err := p.ReadSecrets(ctx, path, shown, pluginUI(stderr)); err != nil {
 		if _, ok := errors.AsType[*value.Error](err); ok {
 			stderr.errorf("%v", err)
 		} else {

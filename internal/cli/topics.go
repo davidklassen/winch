@@ -426,6 +426,7 @@ To add a secret:
   winch secret init                       make your age key and add its
                                           public key to recipients
   winch secret encrypt vars.db_password   type the value; winch writes it
+                                          into winch.yaml
   winch plan                              the plan shows it as (secret)
 
 A secret is a value encrypted with age (https://age-encryption.org) for
@@ -441,7 +442,17 @@ age-plugin-yubikey, works too. Keep a copy of your age key. When every
 age key is lost, nobody can decrypt the secrets.
 
 To give a colleague access, ask them to run winch secret init. Then
-someone who can already decrypt the secrets runs winch secret rekey.
+someone who can already read the secrets runs winch secret rekey.
+Until then, the colleague's runs fail with:
+
+  your age key cannot read the secrets of this project;
+  ask someone who can read them to run winch secret rekey
+
+rekey encrypts every secret again, in winch.yaml and in the files that
+it includes, for the public keys that are in recipients now.
+
+To take access away, delete the public key from recipients and run
+winch secret rekey.
 
 plan, apply, and exec need the key when the project has secrets.
 validate does not.
@@ -450,6 +461,46 @@ A YubiKey asks for a touch for each secret when a run starts. To touch
 it once, make the key with:
 
   age-plugin-yubikey --generate --touch-policy cached
+
+Changing and reading a secret
+
+  winch secret encrypt vars.api_key < key.txt   encrypt a value from a
+                                                 file or a pipe
+  winch secret generate vars.db_password        encrypt a new random
+                                                 password
+  winch secret decrypt vars.db_password         print the value
+
+The path is the keys that lead to the value, from the top of
+winch.yaml, joined by dots:
+
+  winch secret encrypt vars.envfiles.app.API_KEY
+  winch secret encrypt 'hosts["db1.shop.com"].vars.db_password'
+
+A key that has a dot goes in brackets and quotes, and the path in
+single quotes.
+
+winch replaces the value at the path. If the last key is not in the
+file yet, winch adds it; the keys before it must be there. The file
+keeps its comments and its layout.
+
+When a key on the path is an !include, the path goes on in the
+included file, and winch writes that file. The output says which:
+
+  $ winch secret encrypt vars.smtp_password
+  replaced vars.smtp_password in ../common.yaml
+
+When vars is a list of maps, winch changes the last map that sets the
+variable, because that map wins. A new variable goes into the last
+map.
+
+A path cannot go into a map in braces, such as app: {API_KEY: x}.
+Write its keys on their own lines first:
+
+  app:
+    API_KEY: x
+
+Without a path, encrypt and generate print the !secret line, and
+decrypt reads such a line from stdin.
 
 Secrets in output
 
