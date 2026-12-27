@@ -1461,3 +1461,58 @@ stages:
 		t.Errorf("apply at a terminal: exit %d, %q", code, rest)
 	}
 }
+
+// Order on a host, Connection: winch records a pending handler in the
+// state of the project on the host, in a file that only root can read. A
+// run that is killed before the handler ran leaves the record, and the
+// next run runs the handler.
+func TestHandlers(t *testing.T) {
+	t.Parallel()
+	vm := lab.StartVM(t, "hd")
+	const handler = `handlers:
+  reload:
+    - cmd: {command: "date >>/tmp/hd-reloaded"}
+`
+	dir := project(t, `hosts: {hd: }
+steps:
+  - file: {path: /etc/hd.conf, content: "a\n"}
+    on_change: reload
+  - cmd: {command: "touch /tmp/hd-started; sleep 300", creates: /tmp/hd-done}
+`+handler, "")
+	cmd := winchCommand(t, dir, "", "apply", "--yes")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	vm.MustRun(t, "until test -e /tmp/hd-started; do sleep 0.1; done")
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Wait() //nolint:errcheck // winch was killed
+	// The helper stops the command and ends when it sees the connection
+	// end.
+	got := vm.MustRun(t, "while pgrep -x sleep >/dev/null || pgrep -f '^/var/lib/winch/bin/' >/dev/null; do sleep 0.1; done; "+
+		"stat -c '%U %a' /var/lib/winch/projects /var/lib/winch/projects/it/handlers; cat /var/lib/winch/projects/it/handlers; ls /tmp/hd-reloaded 2>&1 || true")
+	if got != "root 700\nroot 600\n"+`{"version":1,"handlers":[{"stage":"","recipes":null,"handler":"reload"}]}`+"ls: cannot access '/tmp/hd-reloaded': No such file or directory\n" {
+		t.Errorf("the host after the kill: %q", got)
+	}
+
+	write(t, dir, "winch.yaml", "name: it\nssh_config: ssh_config\nhosts: {hd: }\nsteps:\n  - file: {path: /etc/hd.conf, content: \"a\\n\"}\n    on_change: reload\n"+handler)
+	const plan = `hd
+  ! handler reload
+      ! cmd date >>/tmp/hd-reloaded
+
+1 host: 1 to change, 0 unchanged
+`
+	code, stdout, stderr := winch(t, dir, "", "plan", "--exit-code")
+	check(t, code, stdout, stderr, 2, plan, "")
+	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
+	check(t, code, stdout, stderr, 0, plan+"\nhd: ! handler reload\n\n1 host: 1 changed, 0 unchanged\n", "")
+	if got := vm.MustRun(t, "wc -l </tmp/hd-reloaded"); strings.TrimSpace(got) != "1" {
+		t.Errorf("the handler ran %s times", got)
+	}
+	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
+	check(t, code, stdout, stderr, 0, "1 host: 0 to change, 1 unchanged\n", "")
+	if got := vm.MustRun(t, "wc -l </tmp/hd-reloaded"); strings.TrimSpace(got) != "1" {
+		t.Errorf("after the next run, the handler ran %s times", got)
+	}
+}

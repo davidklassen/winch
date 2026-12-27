@@ -7,7 +7,6 @@ commands:
   apply      show the plan, ask to approve it, and change the hosts
   exec       run a command on hosts, with no plan
   validate   check the project, without SSH or the age key
-  fmt        format the project files
   secret     manage the project's secrets
   doc        show documentation for a topic or a module
   version    show the version

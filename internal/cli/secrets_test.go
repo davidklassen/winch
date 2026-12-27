@@ -77,7 +77,21 @@ var secretSteps = []string{
 	`file: {path: /etc/s, source: !tpl "files/{{ vars.pw }}", owner: !expr '[vars.pw]'}`,
 	`file: {path: !tpl "/etc/gone-{{ vars.pw }}", absent: !expr 'vars.pw != ""'}`,
 	`cmd: {command: plain}`,
+	"file: {path: /etc/app.env, content: !tpl \"USER=web\\nKEY={{ vars.pw }}\\n\"}\n  on_change: reload",
+	"cmd: {command: !tpl \"deploy {{ vars.pw }}\", creates: !tpl \"/var/lib/{{ vars.pw }}\"}\n  on_change: restart",
+	"recipe:\n    steps:\n      - file: {path: !tpl \"/etc/site-{{ vars.pw }}\", content: \"s\\n\"}\n        on_change: check\n" +
+		"    handlers:\n      check:\n        - cmd: {command: !tpl \"test {{ vars.pw }}\"}\n  name: !tpl \"site {{ vars.pw }}\"",
 }
+
+// secretHandlers are handlers of the project that use the secret vars.pw.
+const secretHandlers = `handlers:
+  reload:
+    - cmd: {command: !tpl "in {{ vars.pw }}"}
+      name: !tpl "reload {{ vars.pw }}"
+    - file: {path: /etc/reloaded, content: !expr vars.pw}
+  restart:
+    - cmd: {command: !tpl "init {{ vars.pw }}\nsecond line", unless: !tpl "test {{ vars.pw }}", user: !expr vars.pw}
+`
 
 // secretHost returns a host for the steps of secretSteps. rng chooses
 // which files it has, and how its commands and its writes end. Nothing on
@@ -118,7 +132,8 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 	t.Setenv("WINCH_AGE_KEY", "age.key")
 	secrets := []string{canary, "another Value_92"}
 	encrypted := []string{encrypt(t, id, secrets[0]), encrypt(t, id, secrets[1])}
-	failed := 0 // the runs with a host that failed in apply
+	failed := 0  // the runs with a host that failed in apply
+	handled := 0 // the runs with a handler in the plan, in a line of apply, or in an error
 	for seed := range uint64(300) {
 		var outputs []string
 		var stages string
@@ -140,7 +155,7 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 			}
 			stages = b.String()
 			inProject(t, map[string]string{"age.key": id.String() + "\n", "winch.yaml": "name: a\nhosts: {h1: , h2: , h3: }\n" +
-				"recipients: [" + id.Recipient().String() + "]\nvars:\n  pw: " + encrypted[i] + "\nstages:\n" + stages})
+				"recipients: [" + id.Recipient().String() + "]\nvars:\n  pw: " + encrypted[i] + "\n" + secretHandlers + "stages:\n" + stages})
 			hosts := map[string]memHost{}
 			for _, name := range []string{"h1", "h2", "h3"} {
 				if h := secretHost(rng, pw); rng.IntN(30) > 0 {
@@ -160,6 +175,9 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 		if strings.Contains(outputs[0], ": failed") {
 			failed++
 		}
+		if strings.Contains(outputs[0], "handler ") {
+			handled++
+		}
 		if outputs[0] != outputs[1] {
 			t.Fatalf("seed %d: the output depends on the value of the secret:\n%s\n%s\nwith the other value:\n%s", seed, stages, outputs[0], outputs[1])
 		}
@@ -167,5 +185,8 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 	// The generator must keep making runs that reach apply and fail there.
 	if failed < 60 {
 		t.Errorf("a host failed in apply in %d runs of 300", failed)
+	}
+	if handled < 30 {
+		t.Errorf("the output has a handler in %d runs of 300", handled)
 	}
 }

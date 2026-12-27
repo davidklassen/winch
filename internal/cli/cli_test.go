@@ -55,7 +55,6 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 func TestNotImplemented(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": shop})
 	checkErrors(t, 1, []errCase{
-		{[]string{"fmt"}, "winch fmt: not implemented"},
 		{[]string{"secret", "init"}, "winch secret init: not implemented"},
 		{[]string{"secret", "encrypt"}, "winch secret encrypt: not implemented"},
 		{[]string{"secret", "encrypt", "vars.envfiles.conva.DEEPGRAM_API_KEY"}, "winch secret encrypt: not implemented"},
@@ -94,6 +93,7 @@ func TestNoHelpers(t *testing.T) {
 func TestCommandLineErrors(t *testing.T) {
 	checkErrors(t, 3, []errCase{
 		{[]string{"foo"}, "winch: unknown command foo; run winch --help to see the commands"},
+		{[]string{"fmt"}, "winch: unknown command fmt; run winch --help to see the commands"},
 		{[]string{"plann"}, "winch: unknown command plann; did you mean plan?"},
 		{[]string{"secrte", "init"}, "winch: unknown command secrte; did you mean secret?"},
 		{[]string{"--hosts", "web", "plan"}, "winch: --hosts goes after the command, such as winch plan --hosts web"},
@@ -112,7 +112,7 @@ func TestCommandLineErrors(t *testing.T) {
 		{[]string{"apply", "--yes=true"}, "winch apply: --yes takes no value"},
 		{[]string{"plan", "--exit-code="}, "winch plan: --exit-code takes no value"},
 		{[]string{"plan", "--yes=true"}, "winch plan: --yes is only for apply"},
-		{[]string{"fmt", "--foo"}, "winch fmt: unknown flag --foo; fmt takes no flags"},
+		{[]string{"version", "--foo"}, "winch version: unknown flag --foo; version takes no flags"},
 		{[]string{"secret", "encrypt", "-x"}, "winch secret encrypt: unknown flag -x; secret encrypt takes no flags"},
 		{[]string{"plan", "--"}, "winch plan: unexpected argument --; usage: winch plan [flags]"},
 		{[]string{"plan", "--", "x"}, "winch plan: unexpected argument --; usage: winch plan [flags]"},
@@ -121,7 +121,6 @@ func TestCommandLineErrors(t *testing.T) {
 		{[]string{"plan", "--timeout", "5"}, "winch plan: --timeout is only for exec"},
 		{[]string{"validate", "--hosts", "web"}, "winch validate: --hosts is only for plan and apply"},
 		{[]string{"validate", "--user", "root"}, "winch validate: --user is only for plan, apply, and exec"},
-		{[]string{"fmt", "--set", "vars.x=1"}, "winch fmt: --set is only for plan, apply, and validate"},
 		{[]string{"exec", "web", "--set", "vars.x=1", "--", "ls"}, "winch exec: --set is only for plan, apply, and validate"},
 		{[]string{"exec", "--hosts", "web", "web", "--", "ls"}, "winch exec: --hosts is only for plan and apply"},
 		{[]string{"secret", "encrypt", "--yes"}, "winch secret encrypt: --yes is only for apply"},
@@ -130,7 +129,6 @@ func TestCommandLineErrors(t *testing.T) {
 		{[]string{"plan", "extra"}, "winch plan: unexpected argument extra; usage: winch plan [flags]"},
 		{[]string{"apply", "--yes", "web"}, "winch apply: unexpected argument web; usage: winch apply [flags]"},
 		{[]string{"validate", "x"}, "winch validate: unexpected argument x; usage: winch validate [flags]"},
-		{[]string{"fmt", "winch.yaml"}, "winch fmt: unexpected argument winch.yaml; usage: winch fmt"},
 		{[]string{"version", "extra"}, "winch version: unexpected argument extra; usage: winch version"},
 		{[]string{"doc", "commands", "flags"}, "winch doc: unexpected argument flags; usage: winch doc [<topic> | <module>[.<key>]]"},
 	})
@@ -243,7 +241,6 @@ func TestHelp(t *testing.T) {
 		{[]string{"exec", "--help"}, "exec.golden"},
 		{[]string{"exec", "web", "--help", "--", "ls"}, "exec.golden"},
 		{[]string{"validate", "--help"}, "validate.golden"},
-		{[]string{"fmt", "--help"}, "fmt.golden"},
 		{[]string{"secret", "--help"}, "secret.golden"},
 		{[]string{"secret", "init", "--help"}, "secret-init.golden"},
 		{[]string{"secret", "encrypt", "--help"}, "secret-encrypt.golden"},

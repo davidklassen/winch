@@ -67,14 +67,10 @@ func resolveStages(t *testing.T, yaml string, files map[string]string) ([]*proje
 	t.Helper()
 	p := load(t, yaml, files)
 	scope := p.Values(facts).Host(p.Hosts[0])
-	var steps []*Step
 	var texts []string
-	for _, st := range p.Stages {
-		s, errs := Resolve(scope, p.Hosts[0], st)
-		steps = append(steps, s...)
-		for _, err := range errs {
-			texts = append(texts, err.Error())
-		}
+	steps, errs := Resolve(scope, p.Hosts[0], p, p.Stages, &Pending{})
+	for _, err := range errs {
+		texts = append(texts, err.Error())
 	}
 	return p.Stages, steps, texts
 }
@@ -90,10 +86,17 @@ func mustResolve(t *testing.T, yaml string, files map[string]string) []*Step {
 
 // run makes the plan of the steps and returns its text with its errors.
 func run(h module.Host, steps []*Step) (*Plan, string) {
-	p := Check(context.Background(), h, steps, func(*Step) {})
+	pending, err := ReadPending(context.Background(), h)
+	if err != nil {
+		return nil, "error: " + err.Error() + "\n"
+	}
+	p := Check(context.Background(), h, steps, pending, func(*Step) {})
 	var b strings.Builder
 	p.Text(func(indent, name string) { b.WriteString(indent + name + "\n") }, func(indent string, l Line) {
 		b.WriteString(indent + string(l.Mark) + " " + l.Step.Title + "\n")
+		if l.Every {
+			b.WriteString(indent + "    runs every time\n")
+		}
 		for _, u := range slices.Concat(l.Under, l.Diff) {
 			b.WriteString(indent + "    " + u + "\n")
 		}
@@ -577,7 +580,7 @@ steps:
 `, nil)
 	vs := p.Values(map[string]map[string]any{"web1": facts["web1"]})
 	vs.Unread("db1", errors.New("unreachable: ssh: connect to host db1 port 22: Connection timed out"))
-	steps, errs := Resolve(vs.Host(p.Hosts[0]), p.Hosts[0], p.Stages[0])
+	steps, errs := Resolve(vs.Host(p.Hosts[0]), p.Hosts[0], p, p.Stages, &Pending{})
 	const unread = ": read the facts of db1: unreachable: ssh: connect to host db1 port 22: Connection timed out"
 	if len(errs) != 2 || errs[0].Error() != "file /etc/peers: winch.yaml:7:39"+unread || errs[1].Error() != "file /etc/db: winch.yaml:10:36"+unread {
 		t.Errorf("got %v", errs)
@@ -628,7 +631,7 @@ func withSecretFiles(t *testing.T, yaml string, files map[string]string) ([]*Ste
 	if err := p.ReadSecrets(t.Context(), key, key, nil); err != nil {
 		t.Fatal(err)
 	}
-	steps, errs := Resolve(p.Values(facts).Host(p.Hosts[0]), p.Hosts[0], p.Stages[0])
+	steps, errs := Resolve(p.Values(facts).Host(p.Hosts[0]), p.Hosts[0], p, p.Stages, &Pending{})
 	var texts []string
 	for _, err := range errs {
 		texts = append(texts, err.Error())
@@ -1044,7 +1047,7 @@ func TestStepsOfProgress(t *testing.T) {
 	h.Put("/etc/app.conf", "port 81\n")
 	var at []string
 	add := func(s *Step) { at = append(at, s.Prefix()+s.Title) }
-	p := Check(context.Background(), h, steps, add)
+	p := Check(context.Background(), h, steps, &Pending{}, add)
 	all := "1: cmd make install|1: file /etc/a|web: nginx: file /etc/nginx.conf|web: file /etc/app.conf|web: cmd reload|3: file /etc/c"
 	if got := strings.Join(at, "|"); got != all {
 		t.Errorf("the plan: got %s", got)
@@ -1054,6 +1057,34 @@ func TestStepsOfProgress(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := strings.Join(at, "|"); got != "web: nginx: file /etc/nginx.conf|web: file /etc/app.conf|web: cmd reload" {
+		t.Errorf("apply: got %s", got)
+	}
+}
+
+// Output: progress says the handler that a host is at, and the step of
+// the handler. An error of a step of a handler names the handler.
+func TestHandlerInProgress(t *testing.T) {
+	stages, steps, _ := resolveStages(t, "stages:\n  - name: web\n    steps:\n      - recipe: !include nginx.yaml\n", map[string]string{
+		"nginx.yaml": "steps:\n  - file: {path: /etc/nginx.conf, content: \"n\\n\"}\n    on_change: reload\nhandlers:\n  reload:\n    - cmd: {command: reload}\n    - cmd: {command: check}\n"})
+	h := modtest.New()
+	h.Commands["check"] = modtest.Result{Code: 1}
+	var at []string
+	add := func(s *Step) { at = append(at, s.Prefix()+s.Title) }
+	pending, err := ReadPending(context.Background(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Check(context.Background(), h, steps, pending, add)
+	const all = "web: nginx: file /etc/nginx.conf|web: nginx: handler reload|web: nginx: handler reload: cmd reload|web: nginx: handler reload: cmd check"
+	if got := strings.Join(at, "|"); got != all {
+		t.Errorf("the plan: got %s", got)
+	}
+	at = nil
+	_, err = p.Apply(context.Background(), h, stages[0], add, func(*Step, *module.Change) {})
+	if err == nil || err.Error() != "web: nginx: handler reload: cmd check: exit status 1" {
+		t.Errorf("apply: got %v", err)
+	}
+	if got := strings.Join(at, "|"); got != all {
 		t.Errorf("apply: got %s", got)
 	}
 }

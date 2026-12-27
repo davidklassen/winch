@@ -25,7 +25,7 @@ func TestEveryTime(t *testing.T) {
 	h := modtest.New()
 	s := newTestStep(t, map[string]any{"command": "systemctl reload app"})
 	plan, c := modtest.Plan(t, h, s)
-	if plan != "!\nruns every time" || !c.Every || !c.Runs || s.Reads() || s.Path().Real != "" {
+	if plan != "!" || !c.Every || !c.Runs || s.Reads() || s.Path().Real != "" {
 		t.Errorf("got %q, %+v", plan, c)
 	}
 	if len(h.Ran) != 0 {
@@ -171,9 +171,9 @@ func TestWholeCommand(t *testing.T) {
 		named bool
 		want  string
 	}{
-		{two, false, "!\nruns every time\nuser: deploy\ndir: /srv\ntrue\nrm -rf /srv/(secret)"},
-		{map[string]any{"command": "make install"}, false, "!\nruns every time"},
-		{map[string]any{"command": "make install"}, true, "!\nruns every time\nmake install"},
+		{two, false, "!\nuser: deploy\ndir: /srv\ntrue\nrm -rf /srv/(secret)"},
+		{map[string]any{"command": "make install"}, false, "!"},
+		{map[string]any{"command": "make install"}, true, "!\nmake install"},
 		{map[string]any{"command": "make install", "creates": "/usr/bin/app"}, true, "!\nmake install"},
 	}
 	for _, tt := range tests {

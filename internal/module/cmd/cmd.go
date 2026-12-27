@@ -142,9 +142,6 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		code, output, err := h.Run(ctx, s.command)
 		return module.CommandError("", code, output, s.explain(err))
 	}}
-	if c.Every {
-		c.Under = append(c.Under, "runs every time")
-	}
 	if s.user.Shown != "" {
 		c.Under = append(c.Under, "user: "+s.user.Shown)
 	}
