@@ -36,7 +36,7 @@ func TestUndeclaredField(t *testing.T) {
 		"Value": {func(f module.Fields) { f.Value("owner") }, "owner"},
 		"Path":  {func(f module.Fields) { f.Path("dir") }, "dir"},
 		"Bool":  {func(f module.Fields) { f.Bool("abSent") }, "abSent"},
-		"Has":   {func(f module.Fields) { f.Has("line") }, "line"},
+		"Has":   {func(f module.Fields) { f.Has("mode") }, "mode"},
 		"Get":   {func(f module.Fields) { f.Get("content") }, "content"},
 	} {
 		reads = tt.reads

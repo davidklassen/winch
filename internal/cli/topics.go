@@ -446,7 +446,7 @@ your hosts.
   db1.shop.com
     postgres
       ! cmd make install
-      ? line /etc/postgresql/17/main/pg_hba.conf
+      ? file /etc/postgresql/17/main/pg_hba.conf
           known after cmd make install
       ! cmd pg_ctlcluster 17 main reload
           runs every time
@@ -484,8 +484,8 @@ A cmd step with creates or unless runs once, when it is needed, and
 can change a file that a later step looks at. When such a command
 will run, the plan cannot say what the later step will do, and shows
 it with ? and "known after" the command. apply works it out when it
-gets there. This affects line steps, file steps without content, and
-cmd steps with creates or unless.
+gets there. This affects file steps without content and cmd steps
+with creates or unless.
 
 A cmd step with unless also shows ? after any earlier step that has a
 change, because winch cannot run the unless command against a change
@@ -503,8 +503,7 @@ the errors after the plan, so one run shows you all of them:
 winch plan then exits with 1. winch apply does not start while a host
 has an error.
 
-It is an error when two steps on one host manage the same file. Only
-line steps can share a file (winch doc line).
+It is an error when two steps on one host manage the same file.
 
 In scripts
 
@@ -519,7 +518,7 @@ sending the helper, or a step. When the step runs a command, the last
 line of its output follows. At a terminal, each busy host has one
 status line under the output:
 
-  ⠼ db1.shop.com: postgres: line /etc/postgresql/17/main/pg_hba.conf (0:02)
+  ⠼ db1.shop.com: postgres: file /etc/postgresql/17/main/pg_hba.conf (0:02)
 
 In a pipe or a file, a host that is at one step for 30 seconds prints
 a line, and again every 30 seconds:

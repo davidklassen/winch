@@ -128,7 +128,7 @@ func TestPlanApply(t *testing.T) {
 		dir := project(t, `hosts: {pa: }
 vars: {port: 8080}
 steps:
-  - line: {path: /etc/app-extra.conf, match: '^workers=', line: workers=4}
+  - file: {path: /etc/app-extra.conf, content: "workers=4\n# end\n"}
     name: set the workers
   - recipe: !include recipes/app.yaml
     vars: {user: admin}
@@ -315,7 +315,7 @@ steps:
     name: before
   - cmd: {command: "date >>/var/log/k-runs"}
     name: note the run
-  - line: {path: /etc/k1, match: "^k", line: k}
+  - file: {path: /etc/k1, mode: "0644"}
   - file: {path: /etc/k2, owner: root}
   - cmd: {command: "true", creates: /etc/k1}
   - cmd: {command: "true", unless: "test -e /etc/k1"}
@@ -332,7 +332,7 @@ hosts: {pa: }
 steps:
   - cmd: {command: "true", creates: /etc/k-none}
     name: build
-  - line: {path: /etc/k1, match: "^k", line: k}
+  - file: {path: /etc/k1, mode: "0644"}
   - file: {path: /etc/k2, owner: root}
   - cmd: {command: "true", creates: /etc/k1}
   - cmd: {command: "true", unless: "test -e /etc/k1"}
@@ -342,7 +342,7 @@ steps:
 		check(t, code, stdout, stderr, 2, `pa
   ! build
       true
-  ? line /etc/k1
+  ? file /etc/k1
       known after build
   ? file /etc/k2
       known after build
@@ -404,17 +404,17 @@ steps:
 
 		// Plan: the plan finds every error of a host, and a host with an
 		// error has no block.
-		write(t, dir, "tools.yaml", "steps:\n  - line: {path: /etc/none, match: '^a', line: a}\n  - file: {path: /etc, content: a}\n  - file: {path: /etc/c1, content: a}\n")
+		write(t, dir, "tools.yaml", "steps:\n  - file: {path: /etc/none, mode: \"0600\"}\n  - file: {path: /etc, content: a}\n  - file: {path: /etc/c1, content: a}\n")
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
 		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n",
-			"pa: tools: line /etc/none: /etc/none does not exist\npa: tools: file /etc: /etc is a directory, not a file\n"+
+			"pa: tools: file /etc/none: /etc/none does not exist\npa: tools: file /etc: /etc is a directory, not a file\n"+
 				"pa: tools: file /etc/c1: the file step at winch.yaml:5:5 manages /etc/c1 too\n\n"+didNotStart)
 	})
 
 	// Modules: validate runs with the new file in place. When it fails,
 	// winch puts the old file back.
 	t.Run("validate", func(t *testing.T) {
-		host("echo old >/etc/v.conf; chown admin:adm /etc/v.conf; chmod 640 /etc/v.conf; echo 'a=1' >/etc/v-line.conf")
+		host("echo old >/etc/v.conf; chown admin:adm /etc/v.conf; chmod 640 /etc/v.conf")
 		dir := project(t, `hosts: {pa: }
 vars: {check: "echo checked $(cat /etc/v.conf); grep -q old /etc/v.conf"}
 steps:
@@ -462,33 +462,16 @@ steps:
 		if got := host("ls -d /etc/v-none 2>/dev/null || echo none"); got != "none\n" {
 			t.Errorf("the directory: %q", got)
 		}
-
-		write(t, dir, "winch.yaml", `name: it
-ssh_config: ssh_config
-hosts: {pa: }
-steps:
-  - line: {path: /etc/v-line.conf, match: "^a=", line: a=2, validate: "grep -q a=1 /etc/v-line.conf"}
-`)
-		code, _, stderr = winch(t, dir, "", "apply", "--yes")
-		if want := "pa: line /etc/v-line.conf: validate: exit status 1\npa: failed, no changes\n"; code != 1 || stderr != want {
-			t.Errorf("got exit %d, stderr %q", code, stderr)
-		}
-		if got := host("cat /etc/v-line.conf"); got != "a=1\n" {
-			t.Errorf("the old file is not back: %q", got)
-		}
 	})
 
-	// Modules: file, line, and cmd, with each field.
+	// Modules: file and cmd, with each field.
 	t.Run("modules", func(t *testing.T) {
-		host("printf '#Port 22\\nX11 yes\\nX11 no\\nlast' >/etc/m-sshd; chown admin:adm /etc/m-sshd; chmod 600 /etc/m-sshd; install -d -o admin /tmp/m-dir; touch /etc/m-old; ln -s /etc/m-old /etc/m-link")
+		host("install -d -o admin /tmp/m-dir; touch /etc/m-old; ln -s /etc/m-old /etc/m-link")
 		dir := project(t, `hosts: {pa: }
 steps:
   - file: {path: /etc/m//./one/, source: files/one.bin, owner: 1000, group: adm, mode: "640"}
   - file: {path: /etc/m-old, absent: true}
   - file: {path: /etc/m-gone, absent: true}
-  - line: {path: /etc/m-sshd, match: '^#?Port ', line: Port 2222}
-  - line: {path: /etc/m-sshd, match: '^X11 ', absent: true}
-  - line: {path: /etc/m-sshd, match: '^AllowUsers ', line: AllowUsers admin}
   - cmd: {command: "{ id -un; pwd; echo $HOME $USER $LOGNAME; } >m-ran", user: admin, dir: /tmp/m-dir, creates: /tmp/m-dir/m-ran}
   - cmd: {command: "touch /tmp/m-dir/m-unless", user: admin, dir: /tmp/m-dir, unless: "test $(id -un) = admin && test -e m-unless"}
 `, "")
@@ -505,20 +488,6 @@ steps:
       +last
       \ No newline at end of file
   - file /etc/m-old
-  ~ line /etc/m-sshd
-      @@ -1 +1 @@
-      -#Port 22
-      +Port 2222
-  ~ line /etc/m-sshd
-      @@ -2,2 +1,0 @@
-      -X11 yes
-      -X11 no
-  ~ line /etc/m-sshd
-      @@ -2 +2,2 @@
-      -last
-      \ No newline at end of file
-      +last
-      +AllowUsers admin
   ! cmd { id -un; pwd; echo $HOME $USER $LOGNAME; } >m-ran
       user: admin
       dir: /tmp/m-dir
@@ -529,16 +498,13 @@ steps:
 
 pa: + file /etc/m//./one/
 pa: - file /etc/m-old
-pa: ~ line /etc/m-sshd
-pa: ~ line /etc/m-sshd
-pa: ~ line /etc/m-sshd
 pa: ! cmd { id -un; pwd; echo $HOME $USER $LOGNAME; } >m-ran
 pa: ! cmd touch /tmp/m-dir/m-unless
 
 1 host: 1 changed, 0 unchanged
 `, "")
-		got := host("cat /etc/m/one; echo; cat /etc/m-sshd /tmp/m-dir/m-ran; stat -c '%U %G %a' /etc/m/one /etc/m-sshd /tmp/m-dir/m-ran /tmp/m-dir/m-unless; ls /etc/m-old /etc/m-link 2>&1 | cat")
-		want := "{{ not a template }}\r\nlast\nPort 2222\nlast\nAllowUsers admin\nadmin\n/tmp/m-dir\n/home/admin admin admin\nadmin adm 640\nadmin adm 600\nadmin admin 644\nadmin admin 644\nls: cannot access '/etc/m-old': No such file or directory\n/etc/m-link\n"
+		got := host("cat /etc/m/one; echo; cat /tmp/m-dir/m-ran; stat -c '%U %G %a' /etc/m/one /tmp/m-dir/m-ran /tmp/m-dir/m-unless; ls /etc/m-old /etc/m-link 2>&1 | cat")
+		want := "{{ not a template }}\r\nlast\nadmin\n/tmp/m-dir\n/home/admin admin admin\nadmin adm 640\nadmin admin 644\nadmin admin 644\nls: cannot access '/etc/m-old': No such file or directory\n/etc/m-link\n"
 		if got != want {
 			t.Errorf("the host has\n%q\nwant\n%q", got, want)
 		}
@@ -602,7 +568,6 @@ steps:
   - file: {path: /etc/f-same.conf, content: "same\n", mode: "0600", group: adm, validate: touch /tmp/f-validated}
   - file: {path: /srv/f-sg/a/b/new.conf, content: "x\n"}
   - file: {path: /etc/hosts/x, absent: true}
-  - line: {path: /etc/f-none, match: "^a", absent: true}
   - cmd: {command: touch /tmp/f-created, creates: /etc/hosts/x}
 `, "")
 		code, stdout, stderr := winch(t, dir, "", "apply", "--yes")
@@ -741,11 +706,11 @@ steps:
 `)
 		write(t, dir, "recipes/site.yaml", `vars: {dir: w-one}
 steps:
-  - line: {path: !tpl "/etc/{{ vars.dir }}/none", match: "^a", line: a}
+  - file: {path: !tpl "/etc/{{ vars.dir }}/none", mode: "0600"}
 `)
 		code, stdout, stderr = winch(t, dir, "", "plan")
-		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", `pa: site: Shop site: line /etc/w-one/none: /etc/w-one/none does not exist
-pa: site: line /etc/w-two/none: /etc/w-two/none does not exist
+		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", `pa: site: Shop site: file /etc/w-one/none: /etc/w-one/none does not exist
+pa: site: file /etc/w-two/none: /etc/w-two/none does not exist
 
 `)
 		// An unless that only exits with 1 shows nothing.
@@ -829,7 +794,6 @@ echo keep >/srv/l-target/old`)
 			{`file: {path: /srv/l-app/conf/hostname, content: "x\n", validate: "true"}`, "file /srv/l-app/conf/hostname: read /srv/l-app/conf/hostname: " + refused},
 			{`file: {path: /srv/l-app/conf/hostname, mode: "0600", owner: admin}`, "file /srv/l-app/conf/hostname: read /srv/l-app/conf/hostname: " + refused},
 			{`file: {path: /srv/l-app/conf/hostname, absent: true}`, "file /srv/l-app/conf/hostname: read /srv/l-app/conf/hostname: " + refused},
-			{`line: {path: /srv/l-app/conf/hostname, match: "^x", absent: true}`, "line /srv/l-app/conf/hostname: read /srv/l-app/conf/hostname: " + refused},
 			{`cmd: {command: "true", creates: /srv/l-app/conf/hostname}`, "cmd true: read /srv/l-app/conf/hostname: " + refused},
 			{`file: {path: /srv/l-group/conf/hostname, absent: true}`, "file /srv/l-group/conf/hostname: read /srv/l-group/conf/hostname: " + refused},
 			// The dir of a command, and of its unless.
@@ -839,7 +803,6 @@ echo keep >/srv/l-target/old`)
 			{`file: {path: /srv/l-app/last, content: "x\n"}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			{`file: {path: /srv/l-app/last, mode: "0600"}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			{`file: {path: /srv/l-app/last, absent: true}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
-			{`line: {path: /srv/l-app/last, match: "^a", line: a}`, "line /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			// A link that points nowhere, as a parent, fails in the plan.
 			{`file: {path: /srv/l-root/dangling/new, content: "x\n"}`, "file /srv/l-root/dangling/new: read /srv/l-root/dangling/new: a symbolic link in the path points to a path that does not exist"},
 		} {

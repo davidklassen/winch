@@ -50,7 +50,6 @@ func TestDocTopics(t *testing.T) {
 			"apply did not start: 2 hosts failed in the plan", "--hosts", "not started", "interrupted, nothing changed", "names the stage",
 			"still running (60s): CC main.o"}},
 		{"file", []string{"content", "template", "source", "owner", "group", "mode", "validate", "absent", "0644", "Symbolic links"}},
-		{"line", []string{"match", "line", "absent", "validate", "RE2"}},
 		{"cmd", []string{"command", "creates", "unless", "user", "dir", "timeout", "every apply", "sh -e", "10m"}},
 		{"project", []string{"!include", "name", "stages", "winch doc stages"}},
 		{"stages", []string{"parallelism", "A name cannot be a number", "--stages web", "its number", "before any host starts the next",

@@ -10,8 +10,8 @@ import (
 	"github.com/davidklassen/winch/internal/eval"
 )
 
-// Hidden shows in place of a removed line that can hold a secret.
-const Hidden = "(line hidden: may hold a secret)"
+// hidden shows in place of a removed line that can hold a secret.
+const hidden = "(line hidden: may hold a secret)"
 
 const noNewline = `\ No newline at end of file`
 
@@ -126,10 +126,10 @@ func binary(content []byte) bool {
 	return !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0
 }
 
-// Diff returns the lines that the plan shows for a change of the content
+// planDiff returns the lines that the plan shows for a change of the content
 // of a file from old to content. rec is the record of the file, or nil.
 // A line that comes from the host passes hide.
-func Diff(old []byte, content []eval.Piece, rec *Record, hide func(string) string) []string {
+func planDiff(old []byte, content []eval.Piece, rec *record, hide func(string) string) []string {
 	a := slices.Collect(strings.Lines(string(old)))
 	newLines := lines(content)
 	b := make([]string, len(newLines))
@@ -154,7 +154,7 @@ func Diff(old []byte, content []eval.Piece, rec *Record, hide func(string) strin
 				return l.shown()
 			}
 		}
-		return Hidden
+		return hidden
 	}
 
 	ops := diff(a, b)

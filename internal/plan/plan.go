@@ -67,35 +67,30 @@ type Plan struct {
 	planned map[*Step]bool // the steps that have a line
 }
 
-// planHost is the host as the plan sees it: the real host, with the files
-// as the earlier steps of the plan leave them, and the directories that
-// they create for a file. It writes nothing.
+// planHost is the host as the plan sees it: the real host, with what the
+// earlier steps of the plan leave at their paths, and the directories
+// that they create for a file. It writes nothing.
 type planHost struct {
 	module.Host
-	files map[string]*module.Written
+	// kinds is the kind of what a step leaves at its path, "" for
+	// nothing.
+	kinds map[string]string
 }
 
 func (h *planHost) Stat(ctx context.Context, path string) (helper.Info, error) {
-	if f, ok := h.files[path]; ok {
-		return f.Info, nil
+	if kind, ok := h.kinds[path]; ok {
+		return helper.Info{Kind: kind}, nil
 	}
 	info, err := h.Host.Stat(ctx, path)
 	if err != nil || info.Kind != "" {
 		return info, err
 	}
-	for p, f := range h.files {
-		if f.Kind != "" && strings.HasPrefix(p, path+"/") {
+	for p, kind := range h.kinds {
+		if kind != "" && strings.HasPrefix(p, path+"/") {
 			return helper.Info{Kind: "directory"}, nil
 		}
 	}
 	return info, nil
-}
-
-func (h *planHost) Read(ctx context.Context, path string) ([]byte, error) {
-	if f, ok := h.files[path]; ok {
-		return f.Content, nil
-	}
-	return h.Host.Read(ctx, path)
 }
 
 var errWrite = errors.New("the plan writes nothing on a host")
@@ -108,12 +103,13 @@ func (h *planHost) Remove(context.Context, string) error { return errWrite }
 // nothing on the host. It calls at with each step before it checks it.
 func Check(ctx context.Context, h module.Host, steps []*Step, at func(*Step)) *Plan {
 	p := &Plan{steps: steps, planned: map[*Step]bool{}}
-	view := &planHost{Host: h, files: map[string]*module.Written{}}
+	view := &planHost{Host: h, kinds: map[string]string{}}
+	// The first step of each path.
+	first := map[string]*Step{}
 	// The last step that runs a program whose effect the plan cannot see,
 	// and the last step that has a change.
 	after, changed := "", ""
-steps:
-	for i, s := range steps {
+	for _, s := range steps {
 		fail := func(err error) {
 			p.Errs = append(p.Errs, prefixed(s.Stage, s.Recipes, s.Title, err))
 		}
@@ -123,14 +119,13 @@ steps:
 			p.planned[s] = true
 		}
 		at(s)
-		for _, o := range steps[:i] {
-			if s.Path() == "" || o.Path() != s.Path() {
+		path := s.Path()
+		if path.Real != "" {
+			if o, ok := first[path.Real]; ok {
+				fail(fmt.Errorf("the %s step at %s manages %s too", o.Module, o.Pos, path.Shown))
 				continue
 			}
-			if why := s.Conflict(o.Step); why != "" {
-				fail(fmt.Errorf("the %s step at %s %s", o.Module, o.Pos, why))
-				continue steps
-			}
+			first[path.Real] = s
 		}
 		if s.Reads() && after != "" {
 			add(Line{Mark: '?', Under: []string{"known after " + after}})
@@ -150,8 +145,8 @@ steps:
 			continue
 		}
 		add(Line{Mark: c.Mark, Under: c.Under, Diff: c.Diff, Every: c.Every})
-		if c.After != nil {
-			view.files[s.Path()] = c.After
+		if path.Real != "" {
+			view.kinds[path.Real] = c.After
 		}
 		if c.Runs && !c.Every {
 			after = s.Title

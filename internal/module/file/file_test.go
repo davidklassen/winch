@@ -46,7 +46,7 @@ func TestContent(t *testing.T) {
 		t.Errorf("the second check: got %q", got)
 	}
 	// Modules: winch cleans a path.
-	if got := newTestStep(t, kv).Path(); got != "/etc/app/motd" {
+	if got := newTestStep(t, kv).Path().Real; got != "/etc/app/motd" {
 		t.Errorf("the path is %s", got)
 	}
 
@@ -132,7 +132,7 @@ func TestOtherKind(t *testing.T) {
 		"link":      "/etc/x is a symbolic link, not a file",
 		"other":     "/etc/x is not a file",
 	} {
-		h.Files["/etc/x"] = &module.Written{Kind: kind}
+		h.Files["/etc/x"] = &modtest.File{Kind: kind}
 		for _, kv := range []map[string]any{
 			{"path": "/etc/x", "content": "a"},
 			{"path": "/etc/x", "mode": "0600"},
@@ -182,7 +182,7 @@ func TestSecretContent(t *testing.T) {
 	}
 	// The file changed on the host: its lines can hold any secret.
 	h.Files["/etc/app.env"].Content = []byte("workers = 9\nKEY=other\n")
-	want = "~\n@@ -1,2 +1,2 @@\n-" + Hidden + "\n-KEY=(secret)\n+workers = 4\n+KEY=(secret) (secret value changed)"
+	want = "~\n@@ -1,2 +1,2 @@\n-" + hidden + "\n-KEY=(secret)\n+workers = 4\n+KEY=(secret) (secret value changed)"
 	if got := apply(t, h, kv); got != want {
 		t.Errorf("a file that someone changed: got %q, want %q", got, want)
 	}
@@ -279,22 +279,23 @@ func TestStepErrors(t *testing.T) {
 	}
 }
 
-// Plan: two steps that manage one path cannot both be in a plan, and a
-// later step sees the file that the change leaves.
-func TestConflictAndAfter(t *testing.T) {
+// Plan: a later step sees what the change leaves at the path.
+func TestAfter(t *testing.T) {
 	a := newTestStep(t, map[string]any{"path": "/etc/motd", "content": "a\n", "mode": "0600"})
 	b := newTestStep(t, map[string]any{"path": "/etc/motd", "absent": true})
-	if got := a.Conflict(b); got != "manages /etc/motd too" {
-		t.Errorf("got %q", got)
-	}
 	h := modtest.New()
-	_, c := modtest.Plan(t, h, a)
-	if c.After == nil || c.After.Kind != "file" || string(c.After.Content) != "a\n" || c.After.Mode != "0600" || c.After.Owner != "root" {
-		t.Errorf("after the change: %+v", c.After)
+	if _, c := modtest.Plan(t, h, a); c.After != "file" {
+		t.Errorf("after the change: %q", c.After)
 	}
 	h.Put("/etc/motd", "a\n")
-	if _, c := modtest.Plan(t, h, b); c.After == nil || c.After.Kind != "" {
-		t.Errorf("after the removal: %+v", c.After)
+	for _, kv := range []map[string]any{{"content": "a\n", "mode": "0600"}, {"mode": "0600"}} {
+		kv["path"] = "/etc/motd"
+		if _, c := modtest.Plan(t, h, newTestStep(t, kv)); c.After != "file" {
+			t.Errorf("after a change of the mode with %v: %q", kv, c.After)
+		}
+	}
+	if _, c := modtest.Plan(t, h, b); c.After != "" {
+		t.Errorf("after the removal: %q", c.After)
 	}
 	if h.Writes != 0 {
 		t.Error("a check wrote to the host")
@@ -382,7 +383,7 @@ func TestPlanShowsWhatApplyDoes(t *testing.T) {
 func TestEmptySecret(t *testing.T) {
 	h := modtest.New()
 	h.Put("/etc/app.env", "a=1\ntoken=tk-12345\n")
-	if got := apply(t, h, map[string]any{"path": "/etc/app.env", "content": "a=1\n<>"}); got != "~\n@@ -2 +1,0 @@\n-"+Hidden {
+	if got := apply(t, h, map[string]any{"path": "/etc/app.env", "content": "a=1\n<>"}); got != "~\n@@ -2 +1,0 @@\n-"+hidden {
 		t.Errorf("a secret part without text at the end: got %q", got)
 	}
 	if _, ok := h.Files[recordPath(h, "/etc/app.env")]; !ok {
@@ -400,7 +401,7 @@ func TestEmptyRecord(t *testing.T) {
 	h := modtest.New()
 	h.Put("/etc/app/env", "KEY=old\n")
 	h.Put(recordPath(h, "/etc/app/env"), "")
-	if got := apply(t, h, map[string]any{"path": "/etc/app/env", "content": "KEY=none\n"}); got != "~\n@@ -1 +1 @@\n-"+Hidden+"\n+KEY=none" {
+	if got := apply(t, h, map[string]any{"path": "/etc/app/env", "content": "KEY=none\n"}); got != "~\n@@ -1 +1 @@\n-"+hidden+"\n+KEY=none" {
 		t.Errorf("content: got %q", got)
 	}
 	if got := apply(t, h, map[string]any{"path": "/etc/app/env", "content": "KEY=new\n"}); got != "~\n@@ -1 +1 @@\n-KEY=none\n+KEY=new" {

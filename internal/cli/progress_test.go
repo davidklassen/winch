@@ -53,14 +53,14 @@ func TestStillRunning(t *testing.T) {
 	step(2*time.Second, "db1.shop.com: postgres: pkg postgresql: still running (60s): Unpacking postgresql-17 (17.2-1) ...\n"+
 		"app1.shop.com: sending the helper: still running (30s)\n")
 	// A new step starts the time again, and has no line of a command yet.
-	p.at("db1.shop.com", "postgres: line /etc/pg_hba.conf")
+	p.at("db1.shop.com", "postgres: file /etc/pg_hba.conf")
 	p.at("app1.shop.com", "")
 	step(29*time.Second, "")
-	step(time.Second, "db1.shop.com: postgres: line /etc/pg_hba.conf: still running (30s)\n")
+	step(time.Second, "db1.shop.com: postgres: file /etc/pg_hba.conf: still running (30s)\n")
 	// The next step has the same title. Its time starts again.
-	p.at("db1.shop.com", "postgres: line /etc/pg_hba.conf")
+	p.at("db1.shop.com", "postgres: file /etc/pg_hba.conf")
 	step(29*time.Second, "")
-	step(time.Second, "db1.shop.com: postgres: line /etc/pg_hba.conf: still running (30s)\n")
+	step(time.Second, "db1.shop.com: postgres: file /etc/pg_hba.conf: still running (30s)\n")
 	p.at("db1.shop.com", "")
 	step(time.Hour, "")
 	// A line of a result prints as it is.

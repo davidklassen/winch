@@ -15,8 +15,13 @@ import (
 	"github.com/davidklassen/winch/internal/module"
 )
 
+type File struct {
+	helper.Info
+	Content []byte
+}
+
 type Host struct {
-	Files map[string]*module.Written
+	Files map[string]*File
 	// Commands gives the exit code and the output of a script. A script
 	// that it does not have exits with 0.
 	Commands map[string]Result
@@ -41,14 +46,14 @@ type Result struct {
 
 func New() *Host {
 	return &Host{
-		Files: map[string]*module.Written{}, Commands: map[string]Result{},
+		Files: map[string]*File{}, Commands: map[string]Result{},
 		Dirs: []string{"/etc", "/home", "/opt", "/srv", "/tmp", "/usr", "/usr/bin", "/usr/local", "/usr/local/bin", "/var", "/var/lib"},
 	}
 }
 
 // Put puts a file of root with mode 0644 on the host.
 func (h *Host) Put(path, content string) {
-	h.Files[path] = &module.Written{
+	h.Files[path] = &File{
 		Kind: "file", Owner: "root", Group: "root", Mode: "0644",
 		Content: []byte(content),
 	}
@@ -112,12 +117,12 @@ func (h *Host) Write(_ context.Context, f helper.File) (int, string, error) {
 		h.Log = append(h.Log, "write "+f.Path)
 	}
 	old, had := h.Files[f.Path]
-	w := &module.Written{Kind: "file", Owner: f.Owner, Group: f.Group, Mode: f.Mode, Content: f.Content}
+	w := &File{Kind: "file", Owner: f.Owner, Group: f.Group, Mode: f.Mode, Content: f.Content}
 	if f.Attrs {
 		if !had {
 			return 0, "", errors.New("no such file or directory")
 		}
-		w = &module.Written{Info: old.Info, Content: old.Content}
+		w = &File{Info: old.Info, Content: old.Content}
 		if f.Owner != "" {
 			w.Owner = f.Owner
 		}
