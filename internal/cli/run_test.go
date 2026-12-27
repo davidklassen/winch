@@ -24,7 +24,7 @@ import (
 func planned(t *testing.T, name string, steps ...string) *hostRun {
 	t.Helper()
 	r := &hostRun{host: &project.Host{Name: name}}
-	recipes := []*plan.Recipe{{Name: "app"}}
+	blocks := []*plan.Block{{Name: "app"}}
 	for _, s := range steps {
 		var st module.Step
 		var err error
@@ -45,14 +45,14 @@ func planned(t *testing.T, name string, steps ...string) *hostRun {
 		if s == "!" {
 			title = "cmd reload"
 		}
-		r.steps = append(r.steps, &plan.Step{Stage: &project.Stage{}, Recipes: recipes, Title: title, Step: st})
+		r.steps = append(r.steps, &plan.Step{Stage: &project.Stage{}, Blocks: blocks, Title: title, Step: st})
 	}
 	h := modtest.New()
 	h.Put("/etc/same", "a\n")
 	// The owner of a file is text from the host.
 	h.Put("/etc/owned", "a\n")
 	h.Files["/etc/owned"].Owner = "app\x07\nx"
-	r.plan = plan.Check(t.Context(), h, r.steps, func(*plan.Step) {})
+	r.plan = plan.Check(t.Context(), h, r.steps, &plan.Pending{}, func(*plan.Step) {})
 	return r
 }
 
@@ -251,16 +251,13 @@ func TestAsk(t *testing.T) {
 	}
 }
 
-// Steps, Stages: winch loads a healthcheck and on_change, and plan and
-// apply cannot run them yet.
+// Stages: winch loads a healthcheck, and plan and apply cannot run it yet.
 func TestPlanNotImplemented(t *testing.T) {
 	helpers := func() (map[string]remote.Helper, error) {
 		return map[string]remote.Helper{"amd64": {}, "arm64": {}}, nil
 	}
 	tests := []struct{ yaml, want string }{
 		{"stages:\n  - {name: web, steps: [], healthcheck: {command: \"true\"}}\n", "winch.yaml:4:28: healthcheck: not implemented\n"},
-		{"steps:\n  - cmd: {command: a}\n    on_change: reload\n  - recipe:\n      steps:\n        - cmd: {command: b}\n          on_change: restart\n      handlers: {restart: [{cmd: {command: c}}]}\nhandlers: {reload: [{cmd: {command: c}}]}\n",
-			"winch.yaml:5:16: on_change: not implemented\nwinch.yaml:9:22: on_change: not implemented\n"},
 	}
 	for _, tt := range tests {
 		inProject(t, map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\n" + tt.yaml})
@@ -284,17 +281,17 @@ func planOf(t *testing.T, h *modtest.Host) (string, []string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	stdout, stderr := &stream{Writer: &out}, &stream{Writer: &errOut}
-	p, hosts, code := checkProject(t.Context(), "plan", options{}, stderr)
+	p, hosts, stages, code := checkProject(t.Context(), "plan", options{}, stderr)
 	if code != exitOK {
 		t.Fatalf("load: exit %d: %s", code, errOut.String())
 	}
 	r := &hostRun{host: hosts[0]}
 	var errs []error
-	r.steps, errs = plan.Resolve(p.Values(map[string]map[string]any{"h1": {}}).Host(r.host), r.host, p.Stages[0])
+	r.steps, errs = plan.Resolve(p.Values(map[string]map[string]any{"h1": {}}).Host(r.host), r.host, p, stages, &plan.Pending{})
 	if len(errs) > 0 {
 		t.Fatalf("resolve: %v", errs)
 	}
-	r.plan = plan.Check(t.Context(), h, r.steps, func(*plan.Step) {})
+	r.plan = plan.Check(t.Context(), h, r.steps, &plan.Pending{}, func(*plan.Step) {})
 	printPlan(stdout, stderr, []*hostRun{r})
 	if errOut.Len() > 0 {
 		t.Fatalf("stderr: %s", errOut.String())

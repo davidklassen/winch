@@ -201,27 +201,68 @@ on_change. Its when and vars cannot read the defaults of the recipe.
 
 const docHandlers = `handlers
 
+Use a handler for work that must follow a change, such as a reload
+after a new config. A handler runs once at the end, however many steps
+changed.
+
   steps:
     - file: {path: /etc/nginx/sites-available/app, template: app.conf}
       on_change: reload
   handlers:
     reload:
-      - service: {name: nginx, reloaded: true}
+      - cmd: {command: systemctl reload nginx}
 
-A handler is a name and a list of steps. on_change names a handler of
-the step's recipe, or of the project.
+on_change names a handler. winch looks for it in the step's recipe
+first, then in the project. A cmd step without creates or unless runs
+on every apply, and so does its handler.
 
-A handler runs once, when at least one step that names it changed
-something. A handler of a recipe runs at the end of that use of the
-recipe. A handler of the project runs at the end of the stage, which is
-the end of the run when the project has no stages. Handlers run in the
-order they are written.
+A recipe's handler runs when the recipe is done. A project's handler
+runs at the end of the stage, even when a step inside a recipe
+triggered it. Without stages, that is the end of the run.
 
-When a run stops before a handler runs, winch keeps it on the host and
-runs it at the start of its stage in the next run. The plan shows it.
+Handlers run in the order they are written, whichever step changed
+first. When one must come before another, such as daemon-reload before
+restart, write it first.
+
+A handler step cannot use a recipe or have on_change. To do two things
+in a row, put both steps in one handler.
 
 A recipe step has no on_change. Put on_change on the steps inside the
 recipe.
+
+The plan shows a handler that will run, with its steps. apply prints
+one line when the handler has run:
+
+  web1.shop.com: nginx: ! handler reload
+
+When a run stops
+
+When a run stops after a step changed something and before its handler
+ran, winch remembers the handler on the host. The next apply runs it,
+and the plan shows it even when nothing else changes.
+
+The handler runs as the project has it at that time, so you can fix a
+handler that failed. It runs after the steps, so a step that repairs
+the host comes first.
+
+With --stages, a pending handler runs only when its stage is in the
+run. For a stage that the run leaves out, the plan shows a note, which
+is not a change:
+
+  handler reload waits for stage web, which this run leaves out
+
+After a stop, a handler can run once more than needed. Write handlers
+that are safe to run twice.
+
+When the project no longer has the handler, its recipe, or its stage,
+a pending handler cannot run. The plan says why, and apply removes the
+handler from the host:
+
+  ! handler reload will not run: it is no longer in the project
+  ! handler reload will not run: stage web is no longer in the project
+  ! handler reload will not run: recipe nginx no longer runs on this host
+
+To run the work anyway, run its command with winch exec.
 `
 
 const docRecipes = `recipes
@@ -238,7 +279,7 @@ recipe is usually a file of its own. For example, an nginx site:
       on_change: reload
   handlers:
     reload:
-      - service: {name: nginx, reloaded: true}
+      - cmd: {command: systemctl reload nginx}
 
 A step uses it with recipe:
 
@@ -249,7 +290,8 @@ A step uses it with recipe:
       vars: {site: blog.shop.com, port: 8080}
 
 Unlike an Ansible role, a recipe runs each time you use it, even twice
-on one host. Each use runs its own handlers.
+on one host. Each use runs its own handlers, at the end of that use
+(winch doc handlers).
 `
 
 const docValues = `values
@@ -468,8 +510,36 @@ The mark in front of a step says what apply would do:
   +  create
   ~  change
   -  remove
-  !  run a command
+  !  run a command or a handler
   ?  not known yet; see below
+
+Handlers
+
+When a step that will change has on_change, the plan shows its handler
+at the place where it will run, with the steps of the handler under it:
+
+  ~ file /etc/nginx/nginx.conf
+      ...
+  ! handler reload
+      ! cmd systemctl reload nginx
+
+A handler that an earlier run left pending shows the same way, even
+when no step changes. Its host counts as a host to change. When such a
+handler cannot run, the plan says why, first in the block of the host
+(winch doc handlers):
+
+  ! handler reload will not run: it is no longer in the project
+  ! handler reload will not run: stage web is no longer in the project
+  ! handler reload will not run: recipe nginx no longer runs on this host
+
+A host with no other line in its plan counts as unchanged.
+
+With --stages, the plan shows a note for a pending handler of a stage
+that the run leaves out:
+
+  handler reload waits for stage web, which this run leaves out
+
+The note is not a change.
 
 Commands
 
@@ -490,6 +560,11 @@ with creates or unless.
 A cmd step with unless also shows ? after any earlier step that has a
 change, because winch cannot run the unless command against a change
 that is not made yet.
+
+A step without ? is compared with the host as it is now. After a
+command that will run, the change that the plan shows for a later step,
+and the handlers that it says will run, can be wrong. apply checks each
+step again and runs the handlers of the steps that change.
 
 Errors
 
@@ -545,7 +620,7 @@ the hosts.
 
   Apply these changes? [y/N] y
   web1.shop.com: nginx: + file /etc/nginx/conf.d/tune.conf
-  web1.shop.com: nginx: ! cmd nginx -s reload
+  web1.shop.com: nginx: ! handler reload
 
   3 hosts: 1 changed, 2 unchanged
 
@@ -585,7 +660,13 @@ printed follows:
 A host can change between the plan and your answer. So winch checks
 each step again right before it runs it, and does what the host needs
 at that moment. When a step needs no change any more, winch prints
-"already in place".
+"already in place", and does not run its handler.
+
+A handler prints one line when it has run. When a run stops before a
+handler ran, the next run runs it (winch doc handlers). For a pending
+handler that cannot run, apply prints:
+
+  web1.shop.com: pending handler reload removed
 
 When a step fails
 
@@ -606,7 +687,8 @@ At the end, winch lists the hosts that did not finish:
   app2.shop.com: interrupted after 3 changes
 
 winch does not undo the changes it made before a failure. Fix the
-problem and run winch apply again. It skips the steps that are done.
+problem and run winch apply again. It skips the steps that are done,
+and runs the handlers that are pending.
 
 Ctrl-C stops all hosts and the commands that are running on them. A
 host that waits for its turn or for the next stage does not start. It

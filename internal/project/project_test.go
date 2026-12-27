@@ -328,11 +328,21 @@ func TestLoadErrors(t *testing.T) {
 
 		// Handlers
 		{"no handler", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    on_change: relaod\nhandlers:\n  reload:\n    - probe: {path: /b}\n"},
-			nil, []string{"winch.yaml:8:16: on_change relaod names no handler; did you mean reload?"}},
+			nil, []string{"winch.yaml:8:16: no handler relaod; did you mean reload?"}},
 		{"recipe handler", map[string]string{
 			"winch.yaml": hosts + "steps:\n  - recipe: !include r.yaml\n  - probe: {path: /a}\n    on_change: reload\n",
 			"r.yaml":     "steps:\n  - probe: {path: /a}\n    on_change: reload\nhandlers:\n  reload: [{probe: {path: /b}}]\n"},
-			nil, []string{"winch.yaml:9:16: on_change reload names no handler"}},
+			nil, []string{"winch.yaml:9:16: no handler reload"}},
+		{"on_change with a tag", map[string]string{"winch.yaml": hosts + "vars: {h: reload}\nsteps:\n  - probe: {path: /a}\n    on_change: !expr vars.h\n" +
+			"  - probe: {path: /b}\n    on_change: !tpl \"{{ vars.h }}\"\nhandlers:\n  reload:\n    - probe: {path: /c}\n"},
+			nil, []string{"winch.yaml:9:16: on_change must be the name of a handler, not an !expr",
+				"winch.yaml:11:16: on_change must be the name of a handler, not a !tpl"}},
+		{"handlers", map[string]string{"winch.yaml": hosts + "steps: []\nhandlers:\n  Re-load:\n    - probe: {path: /a}\n  empty: []\n" +
+			"  deploy:\n    - recipe: {steps: []}\n    - probe: {path: /b}\n      on_change: deploy\n"},
+			nil, []string{"winch.yaml:8:3: handler Re-load: a handler name can only contain lowercase letters, digits, and _, and cannot start with a digit",
+				"winch.yaml:10:10: handler empty needs at least one step",
+				"winch.yaml:12:7: a step of a handler cannot use a recipe",
+				"winch.yaml:14:7: a step of a handler cannot have on_change"}},
 
 		// Secrets
 		{"recipients", map[string]string{"winch.yaml": "name: a\nrecipients: age1abc\n"},
@@ -707,21 +717,29 @@ func TestAbsolutePath(t *testing.T) {
 	}
 }
 
-// Handlers: any step can have on_change, also a step of a handler.
-func TestHandlerOnChange(t *testing.T) {
+// Handlers: a step of a recipe names a handler of its own recipe, or else
+// of the project.
+func TestOnChangeInRecipe(t *testing.T) {
 	p := mustLoad(t, map[string]string{"winch.yaml": `name: a
 steps:
-  - probe: {path: x}
-    on_change: a
+  - recipe:
+      steps:
+        - probe: {path: x}
+          on_change: a
+        - probe: {path: x}
+          on_change: c
+      handlers:
+        a:
+          - probe: {path: y}
 handlers:
   a:
-    - probe: {path: y}
-      on_change: b
-  b:
+    - probe: {path: z}
+  c:
     - probe: {path: z}
 `})
-	if got := p.Handlers[0].Steps[0].OnChange; got != p.Handlers[1] {
-		t.Errorf("on_change %v", got)
+	r := p.Stages[0].Steps[0].Recipe
+	if r.Steps[0].OnChange != r.Handlers[0] || r.Steps[1].OnChange != p.Handlers[1] {
+		t.Errorf("on_change of the steps of the recipe: %v %v", r.Steps[0].OnChange, r.Steps[1].OnChange)
 	}
 }
 

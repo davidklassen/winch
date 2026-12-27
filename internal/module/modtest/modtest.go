@@ -35,6 +35,9 @@ type Host struct {
 	WriteErr error    // when set, every Write of a file of a step fails with it
 	// Hook, when set, is called before a command runs.
 	Hook func(script string)
+	// Fail, when set, is called before and after each write, remove, and
+	// run, with the path or the script. Its error fails the call.
+	Fail func(op string, done bool) error
 }
 
 type Result struct {
@@ -102,7 +105,29 @@ func (h *Host) Read(_ context.Context, path string) ([]byte, error) {
 	return f.Content, nil
 }
 
-func (h *Host) Write(_ context.Context, f helper.File) (int, string, error) {
+// fail calls do between the two calls of Fail.
+func (h *Host) fail(op string, do func() error) error {
+	if h.Fail == nil {
+		return do()
+	}
+	if err := h.Fail(op, false); err != nil {
+		return err
+	}
+	if err := do(); err != nil {
+		return err
+	}
+	return h.Fail(op, true)
+}
+
+func (h *Host) Write(_ context.Context, f helper.File) (code int, output string, err error) {
+	err = h.fail("write "+f.Path, func() error {
+		code, output, err = h.write(f)
+		return err
+	})
+	return code, output, err
+}
+
+func (h *Host) write(f helper.File) (int, string, error) {
 	// The records are written also when the write of a file fails.
 	if h.WriteErr != nil && !strings.HasPrefix(f.Path, h.StateDir()) {
 		return 0, "", h.WriteErr
@@ -152,21 +177,27 @@ func (h *Host) Write(_ context.Context, f helper.File) (int, string, error) {
 }
 
 func (h *Host) Remove(_ context.Context, path string) error {
-	if _, ok := h.Files[path]; !ok {
-		return errors.New("no such file or directory")
-	}
-	delete(h.Files, path)
-	h.Log = append(h.Log, "remove "+path)
-	return nil
+	return h.fail("remove "+path, func() error {
+		if _, ok := h.Files[path]; !ok {
+			return errors.New("no such file or directory")
+		}
+		delete(h.Files, path)
+		h.Log = append(h.Log, "remove "+path)
+		return nil
+	})
 }
 
-func (h *Host) Run(_ context.Context, c helper.Command) (int, string, error) {
-	if h.Hook != nil {
-		h.Hook(c.Script)
-	}
-	h.Ran = append(h.Ran, c)
-	r := h.Commands[c.Script]
-	return r.Code, r.Output, r.Err
+func (h *Host) Run(_ context.Context, c helper.Command) (code int, output string, err error) {
+	err = h.fail("run "+c.Script, func() error {
+		if h.Hook != nil {
+			h.Hook(c.Script)
+		}
+		h.Ran = append(h.Ran, c)
+		r := h.Commands[c.Script]
+		code, output = r.Code, r.Output
+		return r.Err
+	})
+	return code, output, err
 }
 
 func (h *Host) RunStderr(_ context.Context, c helper.Command) (int, string, error) {

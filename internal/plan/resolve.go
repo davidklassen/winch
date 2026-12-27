@@ -11,30 +11,118 @@ import (
 	"github.com/davidklassen/winch/internal/value"
 )
 
-// Resolve returns the steps of a stage that run on a host, in order. It
-// runs the expressions of the steps, so the facts of the hosts must be
-// read.
-func Resolve(s *project.Scope, h *project.Host, stage *project.Stage) ([]*Step, []error) {
-	r := &resolver{host: h, stage: stage}
-	r.list(s, stage.Steps, nil)
-	return r.steps, r.errs
+// Resolve returns the steps of the stages that run on a host, in order,
+// with the place of each handler that can run: one that a step names, or
+// that is pending. It runs the expressions of the steps, so the facts of
+// the hosts must be read. It finds the pending handlers that cannot run.
+func Resolve(s *project.Scope, h *project.Host, p *project.Project, stages []*project.Stage, pending *Pending) ([]*Step, []error) {
+	r := &resolver{host: h, pending: pending}
+	var steps []*Step
+	for _, st := range stages {
+		r.stage = st
+		r.project = r.handlers(p.Handlers, nil)
+		steps = append(steps, r.list(s, st.Steps, nil, r.project)...)
+		steps = append(steps, r.places(s, p.Handlers, nil, r.project)...)
+	}
+	for _, rec := range pending.records {
+		// The names of a record are text from the host.
+		name := "handler " + pending.host.Hide(rec.Handler)
+		titled := func(st *project.Stage) bool { return st.Title == rec.Stage }
+		if slices.ContainsFunc(p.Stages, titled) && !slices.ContainsFunc(stages, titled) {
+			pending.waits = append(pending.waits, name+" waits for stage "+pending.host.Hide(rec.Stage)+", which this run leaves out")
+		} else if why := r.gone(rec, p.Stages); why != "" {
+			pending.gone = append(pending.gone, gone{Record: rec, name: name, why: why})
+		}
+	}
+	return steps, r.errs
 }
 
 type resolver struct {
-	host  *project.Host
-	stage *project.Stage
-	steps []*Step
-	errs  []error
+	host    *project.Host
+	stage   *project.Stage
+	pending *Pending
+	errs    []error
+	project map[*project.Handler]*Handler // the handlers of the project in the stage
+	uses    []Record                      // the uses of recipes on the host
+	known   []*Handler                    // the handlers of these uses and of the stages
 }
 
-func (r *resolver) list(s *project.Scope, steps []*project.Step, recipes []*Recipe) {
+// gone tells why the handler of a record cannot run: its stage or its
+// recipe is gone, or else the handler. It returns "" for a handler that
+// can run.
+func (r *resolver) gone(rec Record, all []*project.Stage) string {
+	titled := func(st *project.Stage) bool { return st.Title == rec.Stage }
+	if !slices.ContainsFunc(all, titled) {
+		// A record of a project without stages has no stage to name.
+		if rec.Stage == "" {
+			return "it is no longer in the project"
+		}
+		return "stage " + r.pending.host.Hide(rec.Stage) + " is no longer in the project"
+	}
+	if slices.ContainsFunc(r.known, func(hd *Handler) bool { return hd.record.equal(rec) }) {
+		return ""
+	}
+	for i, name := range rec.Recipes {
+		use := Record{Stage: rec.Stage, Recipes: rec.Recipes[:i+1]}
+		if !slices.ContainsFunc(r.uses, use.equal) {
+			return "recipe " + r.pending.host.Hide(name) + " no longer runs on this host"
+		}
+	}
+	return "it is no longer in the project"
+}
+
+func names(blocks []*Block) []string {
+	var out []string
+	for _, b := range blocks {
+		out = append(out, b.Name)
+	}
+	return out
+}
+
+// handlers returns the handlers of a use of a recipe, or of the project
+// in the stage.
+func (r *resolver) handlers(list []*project.Handler, blocks []*Block) map[*project.Handler]*Handler {
+	hs := map[*project.Handler]*Handler{}
+	for _, ph := range list {
+		hd := &Handler{record: Record{Stage: r.stage.Title, Recipes: names(blocks), Handler: ph.Name},
+			block: &Block{Name: "handler " + ph.Name, Handler: true}}
+		hs[ph] = hd
+		r.known = append(r.known, hd)
+	}
+	return hs
+}
+
+// places returns, for the end of a recipe or a stage, the place of each
+// of its handlers that can run, in the order they are declared.
+func (r *resolver) places(s *project.Scope, list []*project.Handler, blocks []*Block, hs map[*project.Handler]*Handler) []*Step {
+	var out []*Step
+	for _, ph := range list {
+		hd := hs[ph]
+		if r.pending.has(hd.record) {
+			r.pending.due = append(r.pending.due, hd)
+		} else if !hd.named {
+			continue
+		}
+		hd.Steps = r.list(s, ph.Steps, append(slices.Clip(blocks), hd.block), nil)
+		for _, st := range hd.Steps {
+			st.in = hd
+		}
+		out = append(out, &Step{Stage: r.stage, Blocks: blocks, Title: hd.block.Name, Handler: hd})
+	}
+	return out
+}
+
+// list returns the steps of a list that run on the host. hs are the
+// handlers that the steps can name besides those of the project.
+func (r *resolver) list(s *project.Scope, steps []*project.Step, blocks []*Block, hs map[*project.Handler]*Handler) []*Step {
+	var out []*Step
 	for _, st := range steps {
 		if !st.On(r.host) {
 			continue
 		}
 		fail := func(title string, errs ...error) {
 			for _, err := range errs {
-				r.errs = append(r.errs, prefixed(r.stage, recipes, title, err))
+				r.errs = append(r.errs, prefixed(r.stage, blocks, title, err))
 			}
 		}
 		// The title of a step that fails before its fields have values.
@@ -71,7 +159,11 @@ func (r *resolver) list(s *project.Scope, steps []*project.Step, recipes []*Reci
 				}
 				name += ": " + given
 			}
-			r.list(s.Use(st), st.Recipe.Steps, append(slices.Clip(recipes), &Recipe{Name: name}))
+			inner := append(slices.Clip(blocks), &Block{Name: name})
+			use, own := s.Use(st), r.handlers(st.Recipe.Handlers, inner)
+			r.uses = append(r.uses, Record{Stage: r.stage.Title, Recipes: names(inner)})
+			out = append(out, r.list(use, st.Recipe.Steps, inner, own)...)
+			out = append(out, r.places(use, st.Recipe.Handlers, inner, own)...)
 			continue
 		}
 		items := []*eval.Value{nil}
@@ -92,10 +184,17 @@ func (r *resolver) list(s *project.Scope, steps []*project.Step, recipes []*Reci
 				fail(title, errs...)
 				continue
 			}
-			step.Stage, step.Recipes = r.stage, recipes
-			r.steps = append(r.steps, step)
+			step.Stage, step.Blocks = r.stage, blocks
+			if st.OnChange != nil {
+				if step.OnChange = hs[st.OnChange]; step.OnChange == nil {
+					step.OnChange = r.project[st.OnChange]
+				}
+				step.OnChange.named = true
+			}
+			out = append(out, step)
 		}
 	}
+	return out
 }
 
 // recipeName returns the name of the file of the recipe, without its

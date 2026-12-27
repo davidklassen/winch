@@ -38,6 +38,7 @@ type hostRun struct {
 	conn     conn // nil when winch could not connect
 	facts    helper.Facts
 	steps    []*plan.Step
+	pending  *plan.Pending
 	plan     *plan.Plan
 	planErrs []error
 	// err is the error that ended the run on the host. The plan shows it
@@ -188,7 +189,14 @@ func printPlan(stdout, stderr *stream, runs []*hostRun) {
 		r.plan.Text(func(indent, name string) {
 			b.WriteString(indent + stdout.paint(bold, one(name)) + "\n")
 		}, func(indent string, l plan.Line) {
+			if l.Mark == 0 {
+				b.WriteString(indent + one(l.Step.Title) + "\n")
+				return
+			}
 			b.WriteString(indent + stdout.paint(markColors[l.Mark], string(l.Mark)) + " " + one(l.Step.Title) + "\n")
+			if l.Every {
+				b.WriteString(indent + "    runs every time\n")
+			}
 			for _, u := range l.Under {
 				b.WriteString(indent + "    " + one(u) + "\n")
 			}
@@ -326,7 +334,7 @@ func connect(ctx context.Context, name string, p *project.Project, hosts, select
 
 // makePlans makes the plan of each host of runs. all are the hosts whose
 // facts the expressions can read.
-func makePlans(ctx context.Context, p *project.Project, all, runs []*hostRun, pr *progress) {
+func makePlans(ctx context.Context, p *project.Project, stages []*project.Stage, all, runs []*hostRun, pr *progress) {
 	// The expressions run for one host after the other: the hosts share
 	// the values of the project.
 	facts := map[string]map[string]any{}
@@ -343,17 +351,26 @@ func makePlans(ctx context.Context, p *project.Project, all, runs []*hostRun, pr
 	}
 	// The hosts whose facts were read get a plan, also when Resolve
 	// then gives them errors.
+	var wg sync.WaitGroup
+	for _, r := range runs {
+		if r.failed() != "" {
+			continue
+		}
+		wg.Go(func() {
+			var err error
+			if r.pending, err = plan.ReadPending(ctx, r.conn); err != nil {
+				r.fail(ctx, err)
+			}
+		})
+	}
+	wg.Wait()
 	ready := slices.DeleteFunc(slices.Clone(runs), func(r *hostRun) bool { return r.failed() != "" })
 	for _, r := range ready {
-		for _, st := range p.Stages {
-			steps, errs := plan.Resolve(vs.Host(r.host), r.host, st)
-			r.steps, r.planErrs = append(r.steps, steps...), append(r.planErrs, errs...)
-		}
+		r.steps, r.planErrs = plan.Resolve(vs.Host(r.host), r.host, p, stages, r.pending)
 	}
-	var wg sync.WaitGroup
 	for _, r := range ready {
 		wg.Go(func() {
-			r.plan = plan.Check(ctx, r.conn, r.steps, func(s *plan.Step) { pr.at(r.host.Name, s.Prefix()+s.Title) })
+			r.plan = plan.Check(ctx, r.conn, r.steps, r.pending, func(s *plan.Step) { pr.at(r.host.Name, s.Prefix()+s.Title) })
 			pr.at(r.host.Name, "")
 			r.planErrs = append(r.planErrs, r.plan.Errs...)
 			// Without the connection, every step has the same error.
@@ -448,8 +465,12 @@ func applyHost(ctx context.Context, st *project.Stage, r *hostRun, pr *progress)
 }
 
 // applyLine returns the line of apply for a step of a host: its change,
-// or already in place when c is nil.
+// or already in place when c is nil. The line of a record that apply
+// removed has no stage.
 func applyLine(stdout *stream, host string, s *plan.Step, c *module.Change) string {
+	if s.Stage == nil {
+		return host + ": " + clean(s.Title) + "\n"
+	}
 	line := host + ": " + clean(s.Prefix())
 	if c == nil {
 		return line + clean(s.Title) + ": already in place\n"
@@ -457,7 +478,7 @@ func applyLine(stdout *stream, host string, s *plan.Step, c *module.Change) stri
 	return line + stdout.paint(markColors[c.Mark], string(c.Mark)) + " " + clean(s.Title) + "\n"
 }
 
-func runPlan(ctx context.Context, name string, p *project.Project, selected []*project.Host, o options, stdin io.Reader, stdout, stderr *stream, helpers map[string]remote.Helper) int {
+func runPlan(ctx context.Context, name string, p *project.Project, selected []*project.Host, stages []*project.Stage, o options, stdin io.Reader, stdout, stderr *stream, helpers map[string]remote.Helper) int {
 	// The facts of every host, when an expression reads the facts of hosts.
 	hosts := selected
 	if p.PeerFacts {
@@ -467,12 +488,12 @@ func runPlan(ctx context.Context, name string, p *project.Project, selected []*p
 	pr.start()
 	defer pr.stop()
 	all := connect(ctx, name, p, hosts, selected, o, helpers, pr)
-	return planHosts(ctx, name, p, all, selected, o, stdin, pr)
+	return planHosts(ctx, name, p, all, selected, stages, o, stdin, pr)
 }
 
 // planHosts makes and prints the plans of the selected hosts, and
 // applies them for winch apply. all are the hosts after the connect.
-func planHosts(ctx context.Context, name string, p *project.Project, all []*hostRun, selected []*project.Host, o options, stdin io.Reader, pr *progress) int {
+func planHosts(ctx context.Context, name string, p *project.Project, all []*hostRun, selected []*project.Host, stages []*project.Stage, o options, stdin io.Reader, pr *progress) int {
 	stdout, stderr := pr.stdout, pr.stderr
 	var runs []*hostRun
 	for _, r := range all {
@@ -488,7 +509,7 @@ func planHosts(ctx context.Context, name string, p *project.Project, all []*host
 		}
 	}()
 
-	makePlans(ctx, p, all, runs, pr)
+	makePlans(ctx, p, stages, all, runs, pr)
 	if ctx.Err() != nil {
 		if name == "apply" {
 			stderr.errorf("interrupted, nothing changed")
@@ -505,7 +526,7 @@ func planHosts(ctx context.Context, name string, p *project.Project, all []*host
 			failed++
 			continue
 		}
-		lines = lines || len(r.plan.Lines) > 0
+		lines = lines || r.plan.Work()
 		changes = changes || r.plan.Changes()
 	}
 	switch {
@@ -523,7 +544,7 @@ func planHosts(ctx context.Context, name string, p *project.Project, all []*host
 		return code
 	}
 
-	applyStages(ctx, p.Stages, runs, pr)
+	applyStages(ctx, stages, runs, pr)
 	printApplied(stdout, stderr, runs)
 	if slices.ContainsFunc(runs, func(r *hostRun) bool { return r.failed() != "" }) {
 		return exitFailed

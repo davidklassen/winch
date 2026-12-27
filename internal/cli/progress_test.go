@@ -294,7 +294,7 @@ stages:
 `, "nginx.yaml": "steps:\n  - file: {path: /etc/nginx.conf, content: \"listen 8080;\\n\"}\n"})
 	var out, errOut bytes.Buffer
 	stdout, stderr := &stream{Writer: &out, color: true}, &stream{Writer: &errOut, color: true}
-	p, hosts, code := checkProject(t.Context(), "apply", options{}, stderr)
+	p, hosts, stages, code := checkProject(t.Context(), "apply", options{}, stderr)
 	if code != exitOK {
 		t.Fatalf("load: exit %d: %s", code, errOut.String())
 	}
@@ -306,7 +306,7 @@ stages:
 	web1.Commands["deploy"] = modtest.Result{Code: 1, Output: "no\nline two\n"}
 	web2.Commands["echo "+canary] = modtest.Result{Code: 1}
 	all := []*hostRun{{host: hosts[0], conn: web1}, {host: hosts[1], conn: web2}}
-	planHosts(t.Context(), "apply", p, all, hosts, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
+	planHosts(t.Context(), "apply", p, all, hosts, stages, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
 	const b, g, r, y, c, x = "\x1b[1m", "\x1b[32m", "\x1b[31m", "\x1b[33m", "\x1b[36m", "\x1b[m"
 	wantPlan := b + "web1" + x + `
   ` + b + "web" + x + `
@@ -351,7 +351,7 @@ func colorRun(t *testing.T, color bool) (string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
 	stdout, stderr := &stream{Writer: &out, color: color}, &stream{Writer: &errOut, color: color}
-	p, hosts, code := checkProject(t.Context(), "apply", options{}, stderr)
+	p, hosts, stages, code := checkProject(t.Context(), "apply", options{}, stderr)
 	if code != exitOK {
 		t.Fatalf("load: exit %d: %s", code, errOut.String())
 	}
@@ -359,7 +359,7 @@ func colorRun(t *testing.T, color bool) (string, string) {
 	web1.Put("/etc/nginx.conf", "listen 80;\n")
 	web1.Commands["deploy"] = modtest.Result{Code: 1, Output: "no\n"}
 	all := []*hostRun{{host: hosts[0], conn: web1}}
-	planHosts(t.Context(), "apply", p, all, hosts, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
+	planHosts(t.Context(), "apply", p, all, hosts, stages, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
 	return out.String(), errOut.String()
 }
 

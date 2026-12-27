@@ -141,6 +141,7 @@ type loader struct {
 	allHosts  bool            // an expression uses hosts
 	recipe    *Recipe         // the recipe whose scope the values being read are in
 	handlers  []*Handler      // the handlers of the recipe being read
+	inHandler bool            // the steps being read are the steps of a handler
 	item      bool            // the values being read can read item
 	unread    []error         // the values that nothing reads
 }
@@ -641,18 +642,22 @@ func (l *loader) handlerList(v *value.Value) []*Handler {
 	}
 	var hs []*Handler
 	for _, e := range v.Map {
-		hs = append(hs, &Handler{Name: e.Key, Pos: e.KeyPos})
-	}
-	old := l.handlers
-	l.handlers = hs
-	for i, e := range v.Map {
+		if CheckName(e.Key) != nil {
+			l.errorf(e.KeyPos, "handler %s: a handler name can only contain lowercase letters, digits, and _, and cannot start with a digit", e.Key)
+		}
+		h := &Handler{Name: e.Key, Pos: e.KeyPos}
+		hs = append(hs, h)
 		if e.Value.Kind != value.List {
 			l.errorf(e.Value.Pos, "handler %s must be a list of steps, not %s", e.Key, e.Value.Describe())
 			continue
 		}
-		hs[i].Steps = l.steps(e.Value)
+		if len(e.Value.List) == 0 {
+			l.errorf(e.Value.Pos, "handler %s needs at least one step", e.Key)
+		}
+		l.inHandler = true
+		h.Steps = l.steps(e.Value)
+		l.inHandler = false
 	}
-	l.handlers = old
 	return hs
 }
 
@@ -746,6 +751,18 @@ func (l *loader) step(v *value.Value) *Step {
 		l.compile(w, s)
 	}
 
+	if l.inHandler {
+		for _, e := range v.Map {
+			switch e.Key {
+			case "recipe":
+				l.errorf(e.KeyPos, "a step of a handler cannot use a recipe")
+				return nil
+			case "on_change":
+				l.errorf(e.KeyPos, "a step of a handler cannot have on_change")
+				return nil
+			}
+		}
+	}
 	if kindEntry.Key == "recipe" {
 		for _, e := range v.Map {
 			if e.Key == "loop" || e.Key == "on_change" {
@@ -827,25 +844,24 @@ func (l *loader) stepHosts(s *Step, v *value.Value) {
 }
 
 func (l *loader) onChange(s *Step, v *value.Value) {
-	l.p.Unbuilt = append(l.p.Unbuilt, value.Errorf(v.Pos, "on_change: not implemented"))
-	name := l.text(v, "on_change")
 	if v.Kind != value.String {
+		l.errorf(v.Pos, "on_change must be the name of a handler, not %s", v.Describe())
 		return
 	}
 	var names []string
 	for _, hs := range [][]*Handler{l.handlers, l.p.Handlers} {
 		for _, h := range hs {
-			if h.Name == name {
+			if h.Name == v.Str {
 				s.OnChange = h
 				return
 			}
 			names = append(names, h.Name)
 		}
 	}
-	if sug := value.Suggest(name, names); sug != "" {
-		l.errorf(v.Pos, "on_change %s names no handler; did you mean %s?", name, sug)
+	if sug := value.Suggest(v.Str, names); sug != "" {
+		l.errorf(v.Pos, "no handler %s; did you mean %s?", v.Str, sug)
 	} else {
-		l.errorf(v.Pos, "on_change %s names no handler", name)
+		l.errorf(v.Pos, "no handler %s", v.Str)
 	}
 }
 

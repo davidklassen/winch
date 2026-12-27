@@ -75,8 +75,6 @@ project, and each host gets all of stdin.
 A failed command prints web1.shop.com: exit status 3 on stderr.`},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key",
 		help: "Check the project for errors. It does not connect to the hosts and\ndoes not need the age key."},
-	{name: "fmt", text: "format the project files",
-		more: "it rewrites the project files in place: it fixes the indent, puts the keys of\neach step in order, and keeps comments"},
 	{name: "secret", args: secretArgs, text: "manage the project's secrets"},
 	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show documentation for a topic or a module"},
 	{name: "version", text: "show the version"},
@@ -160,7 +158,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		_, code := loadProject(ctx, cmd.name, o, stderr)
 		return code
 	case "plan", "apply", "exec":
-		p, hosts, code := checkProject(ctx, cmd.name, o, stderr)
+		p, hosts, stages, code := checkProject(ctx, cmd.name, o, stderr)
 		if code != exitOK {
 			return code
 		}
@@ -182,7 +180,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		if len(p.Unbuilt) > 0 {
 			return exitUsage
 		}
-		return runPlan(ctx, cmd.name, p, hosts, o, stdin, stdout, stderr, helpers)
+		return runPlan(ctx, cmd.name, p, hosts, stages, o, stdin, stdout, stderr, helpers)
 	}
 	stderr.errorf("winch %s: not implemented", cmd.name)
 	return exitFailed
@@ -214,16 +212,17 @@ func loadProject(ctx context.Context, name string, o options, stderr *stream) (*
 }
 
 // checkProject loads the project and checks the names that select its
-// hosts and stages. It returns the hosts that the command selects.
-func checkProject(ctx context.Context, name string, o options, stderr *stream) (*project.Project, []*project.Host, int) {
+// hosts and stages. It returns the hosts and the stages that the command
+// selects.
+func checkProject(ctx context.Context, name string, o options, stderr *stream) (*project.Project, []*project.Host, []*project.Stage, int) {
 	p, code := loadProject(ctx, name, o, stderr)
 	if code != exitOK {
-		return nil, nil, code
+		return nil, nil, nil, code
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		stderr.errorf("winch %s: %v", name, err)
-		return nil, nil, exitFailed
+		return nil, nil, nil, exitFailed
 	}
 	path, shown := project.AgeKey(os.Getenv("WINCH_AGE_KEY"), home)
 	if err := p.ReadSecrets(ctx, path, shown, nil); err != nil {
@@ -232,11 +231,11 @@ func checkProject(ctx context.Context, name string, o options, stderr *stream) (
 		} else {
 			stderr.errorf("winch %s: %v", name, err)
 		}
-		return nil, nil, exitFailed
+		return nil, nil, nil, exitFailed
 	}
 	if len(p.Hosts) == 0 {
 		stderr.errorf("winch %s: the project has no hosts", name)
-		return nil, nil, exitUsage
+		return nil, nil, nil, exitUsage
 	}
 	hosts := p.Hosts
 	if o.hosts != nil {
@@ -246,16 +245,17 @@ func checkProject(ctx context.Context, name string, o options, stderr *stream) (
 				flag = "hosts"
 			}
 			stderr.errorf("winch %s: %s %v", name, flag, err)
-			return nil, nil, exitUsage
+			return nil, nil, nil, exitUsage
 		}
 	}
+	stages := p.Stages
 	if o.stages != nil {
-		if p.Stages, err = p.SelectStages(o.stages); err != nil {
+		if stages, err = p.SelectStages(o.stages); err != nil {
 			stderr.errorf("winch %s: --stages %v", name, err)
-			return nil, nil, exitUsage
+			return nil, nil, nil, exitUsage
 		}
 	}
-	return p, hosts, exitOK
+	return p, hosts, stages, exitOK
 }
 
 func isHelp(arg string) bool {
