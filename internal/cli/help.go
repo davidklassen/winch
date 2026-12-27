@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,36 +14,23 @@ func mainHelp() string {
 	for _, c := range commands {
 		fmt.Fprintf(&b, "  %-10s %s\n", c.name, c.text)
 	}
-	b.WriteString("\nflags:\n")
-	for _, f := range flags {
-		fmt.Fprintf(&b, "  %-25s  %s\n", strings.TrimSpace(f.name+" "+f.arg), strings.Join(f.cmds, ", "))
-	}
-	fmt.Fprintf(&b, "  %-25s  all\n", "-h, --help")
-	b.WriteString("\nrun winch <command> --help to see the flags of a command\n")
-	b.WriteString("run winch doc for the documentation\n")
+	b.WriteString("\nRun winch <command> --help for the flags of a command, and winch doc\nfor the documentation.\n")
 	return b.String()
 }
 
 func secretHelp(secret command) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "usage: winch secret %s\n\n%s\n\ncommands:\n", secret.args, secret.text)
+	fmt.Fprintf(&b, "usage: winch secret %s\n\n%s\n\ncommands:\n", secret.args, secret.help)
 	for _, c := range secretCommands {
 		fmt.Fprintf(&b, "  %-10s %s\n", strings.TrimPrefix(c.name, "secret "), c.text)
 	}
-	b.WriteString("\nrun winch secret <command> --help to see the arguments of a command\n")
+	b.WriteString("\nRun winch secret <command> --help for the arguments and examples of a\ncommand.\n")
 	return b.String()
 }
 
 func commandHelp(cmd command) string {
 	var b strings.Builder
-	switch {
-	case cmd.help != "":
-		fmt.Fprintf(&b, "%s\n\n%s\n", cmd.usage(), cmd.help)
-	case cmd.more != "":
-		fmt.Fprintf(&b, "%s\n\n%s\n%s\n", cmd.usage(), cmd.text, cmd.more)
-	default:
-		fmt.Fprintf(&b, "%s\n\n%s\n", cmd.usage(), cmd.text)
-	}
+	fmt.Fprintf(&b, "%s\n\n%s\n", cmd.usage(), cmp.Or(cmd.help, cmd.text))
 	header := "\nflags:\n"
 	for _, f := range flags {
 		if !slices.Contains(f.cmds, cmd.name) {

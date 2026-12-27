@@ -41,9 +41,9 @@ func (vs *Values) Unread(host string, err error) {
 	vs.unread[host] = err
 }
 
-// unreadFacts fails for an expression that reads facts that cannot be
-// read: those of h, or those of any host when a host of hosts can reach
-// the expression. A host reaches it through hosts, a value, or item.
+// unreadFacts returns an error when an expression reads facts that winch
+// could not read: the facts of h, or the facts of any host when the
+// expression can get another host from hosts, a variable, or item.
 func (vs *Values) unreadFacts(uses *eval.Uses, h *Host, pos value.Pos) error {
 	if !uses.Facts {
 		return nil
@@ -62,7 +62,7 @@ func (vs *Values) unreadFacts(uses *eval.Uses, h *Host, pos value.Pos) error {
 	return nil
 }
 
-// Host returns the scope of the values of a host, outside any recipe.
+// Host returns the scope of h outside any recipe.
 func (vs *Values) Host(h *Host) *Scope {
 	s, ok := vs.scopes[h]
 	if !ok {
@@ -110,7 +110,9 @@ func last(entries []value.Entry, name string) *value.Value {
 	return nil
 }
 
-// lookup finds the value of a variable: the place closest to the use wins.
+// lookup finds the value of a variable. The first of these wins: --set,
+// the vars of the recipe step, the host, its groups, the project, the
+// defaults of the recipe.
 func (s *Scope) lookup(name string) (binding, bool) {
 	if v := last(s.vs.p.sets, name); v != nil {
 		return binding{v, s.root()}, true
@@ -351,7 +353,8 @@ func (s *Scope) Loop(step *Step) ([]eval.Value, error) {
 func (s *Scope) Content(step *Step, field string, item *eval.Value) (eval.Value, error) {
 	v := step.Fields[field]
 	path, shown := step.Files[field], v.Str
-	// An error of a file whose path reads a secret would show the path.
+	// fail returns an error of the file. When the path comes from a secret,
+	// the error would show the path, so fail replaces it.
 	fail := func(err error) (eval.Value, error) { return eval.Value{}, err }
 	if v.Tagged() {
 		// The path is known only now.
@@ -403,7 +406,7 @@ func (s *Scope) Content(step *Step, field string, item *eval.Value) (eval.Value,
 	return r, nil
 }
 
-// fileError gives an error of a template file the position in the file.
+// fileError adds the line and column in the template file to err.
 func (s *Scope) fileError(path, text string, err error) error {
 	e, ok := errors.AsType[*eval.Error](err)
 	if !ok {

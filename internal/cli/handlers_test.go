@@ -28,12 +28,12 @@ handlers:
 
 // Handlers: on_change names a handler of the step's own recipe, or else
 // of the project. A handler runs once, however many steps triggered it.
-// Recipes: each use runs its own handlers. Order on a host: a handler of
-// a recipe runs at the end of that use, a handler of the project at the
-// end of the stage, also when a step inside a recipe triggered it, in
-// the order they are declared. Handlers: the plan shows the steps of a
-// handler under its line, and a command of a handler has no runs every
-// time line. Apply prints one line for a handler that ran.
+// The plan shows the steps of a handler under its line, and a command
+// of a handler has no "runs every time" line. Apply prints one line for
+// a handler that ran. Recipes: each use runs its own handlers. Order on
+// a host: handlers run in the order they are declared. A handler of a
+// recipe runs at the end of that use, and a handler of the project at
+// the end of the stage, even when a step inside a recipe triggered it.
 func TestHandlers(t *testing.T) {
 	inProject(t, map[string]string{"site.yaml": siteRecipe, "winch.yaml": `name: shop
 hosts: {web1: }
@@ -191,12 +191,13 @@ handlers:
 `
 
 // Order on a host: before a step changes anything, winch records the
-// handlers it triggers. A failed step stops the host, and the record
-// stays. The resume: a pending handler runs at its place, after the steps
-// of its recipe, as the project defines it now, and the plan shows it.
-// Handlers: a host whose only lines are handlers that will run counts
-// as to change, and an error in a handler names it. Connection: the record is in the state of the project, in a
-// file that only root can read.
+// handlers it triggers. A handler that fails stops the host, and its
+// record stays. On the next run, the pending handler runs after the
+// steps of its recipe, as the project defines it now, and the plan
+// shows it. Handlers: a host whose only lines are handlers that will
+// run counts as to change, and an error in a handler names the handler.
+// Connection: the record is a file in the state of the project.
+// Security: only root can read it.
 func TestPendingHandler(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": nginxProject, "nginx.yaml": nginxRecipe})
 	web1 := memHost{Host: modtest.New()}
@@ -391,11 +392,12 @@ handlers:
     - cmd: {command: restart}
 `
 
-// Order on a host: when the project no longer has the handler, the use of
-// its recipe, or its stage, the plan says what is gone, first in the
-// block of the host. Apply removes the record and prints a line. A
-// project that gets its first stages is the case of a stage that is
-// gone. Commands: with --stages, a pending handler goes with its stage.
+// Order on a host: when the project no longer has the handler, the use
+// of its recipe, or its stage, the plan says what is gone, at the top of
+// the host's block. Apply removes the record and prints a line. A
+// record from before the project had stages counts as a record of a
+// stage that is gone. With --stages, a pending handler of a stage that
+// the run leaves out stays pending.
 func TestPendingHandlerGone(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": goneProject, "nginx.yaml": resumeRecipe})
 	web1 := memHost{Host: modtest.New()}
@@ -455,7 +457,7 @@ web1: base: ! handler restart
 		t.Errorf("without --stages: got %d\n%s\n%s", code, stdout, stderr)
 	}
 
-	// A host whose only lines are such handlers is unchanged.
+	// A host whose only lines are handlers that cannot run is unchanged.
 	const old = `{"version":1,"handlers":[{"stage":"web","recipes":["nginx"],"handler":"old\u001b[2J"}]}`
 	web1.Put(pendingPath, old)
 	code, stdout, stderr = memRun(t.Context(), t, "plan", options{exitCode: true}, hosts)
@@ -499,9 +501,10 @@ func TestPendingHandlerWaitsForStage(t *testing.T) {
 	}
 }
 
-// Failures: a host whose only line is a pending handler that cannot run
-// has no line planned in a stage. When an earlier host fails, it does
-// not fail with not started, and its record stays.
+// Failures: only a host with a line planned in a stage that it did not
+// start fails with "not started". The line of a pending handler that
+// cannot run is in no stage, so web2 does not fail when web1 does, and
+// its record stays.
 func TestGoneHandlerOnHostThatDoesNotStart(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": `name: shop
 hosts: {web1: , web2: }
@@ -524,8 +527,9 @@ stages:
 	}
 }
 
-// Order on a host: a use of a recipe that when skips on the host, or
-// whose hosts leaves the host out, no longer runs on this host.
+// Order on a host: a use of a recipe whose "when" is false on the host,
+// or whose "hosts" leaves the host out, no longer runs on this host, so
+// its pending handler cannot run.
 func TestPendingHandlerOfSkippedRecipe(t *testing.T) {
 	web1 := memHost{Host: modtest.New()}
 	hosts := map[string]memHost{"web1": web1, "web2": {Host: modtest.New()}}
@@ -582,7 +586,7 @@ func TestPendingRecordFile(t *testing.T) {
 			t.Errorf("winch %s, a newer record: got %d\n%s\n%s", cmd, code, stdout, stderr)
 		}
 	}
-	// A newer record can have another form.
+	// A newer record can have a different format.
 	web1.Put(pendingPath, `{"version":2,"handlers":{"reload":{}}}`)
 	if code, _, stderr := memRun(t.Context(), t, "plan", options{}, hosts); code != exitFailed || !strings.Contains(stderr, "upgrade winch") {
 		t.Errorf("a newer record in another form: got %d\n%s", code, stderr)
@@ -597,7 +601,7 @@ func TestPendingRecordFile(t *testing.T) {
 	}
 }
 
-// Plan: a step of a handler shows known after, as any other step does.
+// Plan: a step of a handler shows "known after", like any other step.
 func TestKnownAfterInHandler(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": `name: shop
 hosts: {web1: }
@@ -698,8 +702,8 @@ h1: + file /etc/app.env
 }
 
 // Order on a host: a handler of the project runs at the end of each
-// stage that triggers it. Plan: its file step at both places is one
-// step, not two steps that manage the same path.
+// stage that triggers it. Its file step at both places is one step, so
+// the Plan error for two steps that manage the same path does not apply.
 func TestHandlerWithFileInTwoStages(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": `name: shop
 hosts: {web1: }

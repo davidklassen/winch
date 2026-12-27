@@ -15,6 +15,7 @@ import (
 
 var Module = &module.Module{
 	Name: "cmd",
+	Text: "run a shell command",
 	Doc: `Runs a shell command on the host.
 
   - cmd: {command: "createdb app", unless: "psql -lqt | cut -d'|' -f1 | grep -qw app", user: postgres}
@@ -77,7 +78,7 @@ func newStep(f module.Fields) (module.Step, error) {
 	s := &step{creates: f.Path("creates"), unless: f.Text("unless"), user: f.Value("user"), dir: f.Path("dir"), limit: f.Value("timeout").Shown}
 	s.command = helper.Command{Script: f.Text("command"), Limit: module.Limit(f.Text("timeout")), User: s.user.Real, Dir: s.dir.Real}
 	if s.command.Limit <= 0 {
-		return nil, errors.New("timeout must be more than 0")
+		return nil, fmt.Errorf("timeout must be more than 0, not %s", s.limit)
 	}
 	lines := strings.Split(strings.TrimRight(f.Value("command").Shown, "\n"), "\n")
 	if f.Named() || len(lines) > 1 {
@@ -94,18 +95,18 @@ func (s *step) Reads() bool {
 
 func (s *step) Runs() bool { return s.unless != "" }
 
-// starts tells whether err is of a command that could not start because
+// starts reports whether err means that a command could not start because
 // its user or its directory does not exist.
 func starts(err error) bool {
 	return errors.Is(err, helper.ErrNoUser) || errors.Is(err, helper.ErrNoDir)
 }
 
-// explain returns the error of a command with the values of the step as
-// the output shows them.
+// explain adds the values of the step to the error of a command, with
+// their secrets hidden.
 func (s *step) explain(err error) error {
 	switch {
 	case errors.Is(err, helper.ErrNoUser):
-		return fmt.Errorf("no user %s on the host", s.user.Shown)
+		return fmt.Errorf("user %s does not exist on the host", s.user.Shown)
 	case errors.Is(err, helper.ErrNoDir):
 		return fmt.Errorf("the directory %s does not exist", s.dir.Shown)
 	case errors.Is(err, helper.ErrNotDir):
@@ -128,8 +129,9 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		unless := s.command
 		unless.Script = s.unless
 		code, stderr, err := h.RunStderr(ctx, unless)
-		// An earlier step can create the user or the directory, so the
-		// command will run.
+		// An unless that cannot start because its user or directory is
+		// missing is not an error. An earlier step can create them, so the
+		// plan shows that the command will run.
 		if err != nil && !starts(err) {
 			return nil, module.CommandError("unless", code, stderr, s.explain(err))
 		}

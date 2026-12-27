@@ -21,7 +21,6 @@ import (
 // the plan.
 const didNotStart = "apply did not start: 1 host failed in the plan\n"
 
-// write writes a file of a project.
 func write(t *testing.T, dir, name, text string) {
 	t.Helper()
 	path := filepath.Join(dir, name)
@@ -267,9 +266,9 @@ steps:
 		}
 	})
 
-	// Plan: runs every time, and known after for the steps that read the
-	// host. Such a host counts as unchanged only when all its lines are
-	// runs every time.
+	// Plan: a command without creates or unless shows runs every time, and a
+	// step that reads the host shows known after. Output: a host whose only
+	// lines are runs every time counts as unchanged.
 	t.Run("runs every time and known after", func(t *testing.T) {
 		dir := project(t, `hosts: {pa: }
 steps:
@@ -325,7 +324,7 @@ steps:
 		code, stdout, stderr = winch(t, dir, "", "plan", "--exit-code")
 		check(t, code, stdout, stderr, 0, every, "")
 
-		// A cmd with creates that will run does.
+		// A cmd with creates that will run causes known after.
 		write(t, dir, "winch.yaml", `name: it
 ssh_config: ssh_config
 hosts: {pa: }
@@ -388,8 +387,8 @@ steps:
 			t.Errorf("the files: %q", got)
 		}
 
-		// Output: longer output starts with a line that says so, and then
-		// at the start of a line.
+		// Output: output over 64 KiB is cut to its last 64 KiB. A first line
+		// says so, and the cut falls at the start of a line.
 		write(t, dir, "tools.yaml", "steps:\n  - cmd: {command: \"seq 100001 120000; exit 1\"}\n    name: build\n")
 		code, _, stderr = winch(t, dir, "", "apply", "--yes")
 		const start = "pa: tools: build: exit status 1: (output cut to the last 64 KiB)\n  "
@@ -526,13 +525,13 @@ steps:
 		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "pa: file /etc/m-link: /etc/m-link is a symbolic link, not a file\n\n")
 		host("rm /etc/m-link")
 		code, _, stderr = winch(t, dir, "", "apply", "--yes")
-		if want := "pa: file /etc/m/one: no user nobody-here on the host\npa: failed after 1 change\n"; code != 1 || stderr != want {
+		if want := "pa: file /etc/m/one: user nobody-here does not exist on the host\npa: failed after 1 change\n"; code != 1 || stderr != want {
 			t.Errorf("got exit %d, stderr %q", code, stderr)
 		}
 		for _, tt := range []struct{ hosts, want string }{
-			{"3", "pa: cmd true: no user nobody-here on the host\npa: failed, no changes\n"},
+			{"3", "pa: cmd true: user nobody-here does not exist on the host\npa: failed, no changes\n"},
 			{"4", "pa: cmd true: the directory /etc/m-none does not exist\npa: failed, no changes\n"},
-			{"5", "pa: slow: the command ran longer than its limit of 1s\npa: failed, no changes\n"},
+			{"5", "pa: slow: the command timed out after 1s\npa: failed, no changes\n"},
 		} {
 			lines := strings.SplitAfter(`name: it
 ssh_config: ssh_config
@@ -592,18 +591,18 @@ pa: ! cmd touch /tmp/f-created
 
 1 host: 1 changed, 0 unchanged
 `, "")
-		// A step without content changes only what it gives: the mode
-		// stays, also the setuid bit, which a change of the owner clears.
+		// A step without content changes only the fields it sets. The mode
+		// stays, even the setuid bit, which chown clears.
 		if got := host("stat -c '%U %G %a' /usr/local/bin/f-tool"); got != "admin root 4755\n" {
 			t.Errorf("the file without content: %q", got)
 		}
-		// Only the group and the mode differ: winch changes them in place.
-		// The second name still names the file, and validate does not run.
+		// Only the group and the mode differ, so winch changes them in place.
+		// The hard link still points to the file, and validate does not run.
 		if got := host("stat -c '%G %a %h' /etc/f-same.conf /etc/f-same.link; ls /tmp/f-validated 2>/dev/null || echo no validate"); got != "adm 600 2\nadm 600 2\nno validate\n" {
 			t.Errorf("the file with the same content: %q", got)
 		}
-		// New directories belong to root and have the mode 0755, also
-		// below a directory with the setgid bit.
+		// New directories belong to root and have the mode 0755, even below
+		// a setgid directory.
 		if got := host("stat -c '%U %G %a' /srv/f-sg/a /srv/f-sg/a/b /srv/f-sg/a/b/new.conf"); got != "root root 755\nroot root 755\nroot root 644\n" {
 			t.Errorf("the new directories: %q", got)
 		}
@@ -758,7 +757,7 @@ steps:
 `)
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
 		check(t, code, stdout, stderr, 1, "pa\n  ! as a user that does not exist\n      user: u-ghost\n      touch /tmp/u-ghost\n\n1 host: 1 to change, 0 unchanged\n\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
-			"pa: as a user that does not exist: no user u-ghost on the host\npa: failed, no changes\n")
+			"pa: as a user that does not exist: user u-ghost does not exist on the host\npa: failed, no changes\n")
 		// At apply, a dir that still does not exist fails the step.
 		write(t, dir, "winch.yaml", `name: it
 ssh_config: ssh_config
@@ -803,7 +802,7 @@ echo keep >/srv/l-target/old`)
 			{`file: {path: /srv/l-app/last, content: "x\n"}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			{`file: {path: /srv/l-app/last, mode: "0600"}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			{`file: {path: /srv/l-app/last, absent: true}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
-			// A link that points nowhere, as a parent, fails in the plan.
+			// A dangling link in the middle of the path fails in the plan.
 			{`file: {path: /srv/l-root/dangling/new, content: "x\n"}`, "file /srv/l-root/dangling/new: read /srv/l-root/dangling/new: a symbolic link in the path points to a path that does not exist"},
 		} {
 			code, stdout, stderr := steps("  - " + tt.step + "\n")
@@ -849,7 +848,7 @@ echo keep >/srv/l-target/old`)
 		}
 	})
 
-	// Output: in text from a host, a control character shows as ?, also in
+	// Output: in text from a host, a control character shows as ?, even in
 	// the title of a step.
 	t.Run("text from the host in a title", func(t *testing.T) {
 		host(`cp /etc/os-release /etc/os-release.keep; sed -i '/^VERSION_CODENAME=/d' /etc/os-release; printf 'VERSION_CODENAME=tr\033[2Jix\n' >>/etc/os-release`)
@@ -945,7 +944,7 @@ steps:
 		}
 	})
 
-	// Failures: someone ends the helper while a command of a step runs.
+	// Someone ends the helper while a command of a step runs.
 	t.Run("the helper is ended", func(t *testing.T) {
 		dir := project(t, `hosts: {pa: }
 steps:
@@ -960,13 +959,14 @@ steps:
 		}
 		host("until test -e /tmp/e-started; do sleep 0.1; done; kill $(cut -d' ' -f1 /var/lib/winch/lock)")
 		cmd.Wait() //nolint:errcheck // the exit code is read below
-		if code := cmd.ProcessState.ExitCode(); code != 1 || stderr.String() != "pa: wait: the run on the host was ended\npa: failed, no changes\n" {
+		if code := cmd.ProcessState.ExitCode(); code != 1 || stderr.String() != "pa: wait: stopped, because someone killed winch's helper on the host\npa: failed, no changes\n" {
 			t.Errorf("got exit %d, stderr %q", code, stderr.String())
 		}
 	})
 }
 
-// secret encrypts a value for the identity, as it stands in a project.
+// secret returns text encrypted for the identity, in the form of a
+// !secret value in a project file.
 func secret(t *testing.T, id *age.HybridIdentity, text string) string {
 	t.Helper()
 	var b bytes.Buffer
@@ -1079,9 +1079,9 @@ sec: + file /etc/app.env
 	code, stdout, stderr = apply(second, "  - file: {path: !expr '\"/etc/\" + lower(vars.key)', mode: \"0600\"}\n")
 	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "sec: file (secret): (secret) does not exist\n\n"+didNotStart)
 
-	// A module prints a value with its secret parts as (secret), also
-	// when winch cleans the value: the filter does not find the clean
-	// form of the path.
+	// A module prints a value with its secret parts as (secret), even after
+	// winch cleans the path. The filter cannot do this job: the clean path
+	// no longer holds the value of the secret.
 	code, stdout, stderr = apply("CANARY-dir/", "  - file: {path: !tpl \"/etc/{{ vars.key }}\", mode: \"0600\"}\n"+
 		"  - cmd: {command: \"true\", unless: \"true\", dir: !tpl \"/etc/{{ vars.key }}\"}\n    name: in a directory\n"+
 		"  - cmd: {command: \"true\", creates: !tpl \"/etc/hostname/{{ vars.key }}\", user: !expr upper(vars.key)}\n    name: as a user\n")
@@ -1092,11 +1092,11 @@ sec: + file /etc/app.env
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
 	code, _, stderr = apply("CANARY-dir/", "  - cmd: {command: \"true\", user: !expr upper(vars.key)}\n    name: as a user\n")
-	if want := "sec: as a user: no user (secret) on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
+	if want := "sec: as a user: user (secret) does not exist on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
 	code, _, stderr = apply("CANARY-dir/", "  - file: {path: /etc/app-owned, content: a, owner: !expr upper(vars.key), group: !tpl \"g{{ upper(vars.key) }}\"}\n")
-	if want := "sec: file /etc/app-owned: no user (secret) on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
+	if want := "sec: file /etc/app-owned: user (secret) does not exist on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
 
@@ -1124,15 +1124,15 @@ sec: ~ file /etc/app-root
 sec: ~ file /etc/app-plain
 `+"\n1 host: 0 changed, 0 unchanged, 1 failed\n", "sec: fail: exit status 1: the user is root\nsec: failed after 2 changes\n")
 
-	// The filter runs only on text from the host. A value that is written
-	// in plain shows as it is, also when a secret has the same text. The
-	// output of the command shows the secret as (secret).
+	// The filter runs only on text from the host. A value that is written in
+	// plain shows as it is, even when a secret has the same text. The output
+	// of the command shows the secret as (secret).
 	const when = "    when: !expr 'vars.key != \"\"'\n"
 	code, _, stderr = apply("hunter2", "  - cmd: {command: \"echo hunter2; exit 1\"}\n"+when)
 	if want := "sec: cmd echo hunter2; exit 1: exit status 1: (secret)\nsec: failed, no changes\n"; code != 1 || stderr != want {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
-	// An old line of a file passes the filter when it is a line of a diff.
+	// The filter also runs on the old lines of a file that a diff shows.
 	vm.MustRun(t, "printf 'user=app\\npass=hunter2\\n' >/etc/app-old")
 	code, stdout, stderr = apply("hunter2", "  - file: {path: /etc/app-old, content: \"user=app\\n\"}\n"+when)
 	check(t, code, stdout, stderr, 0, `sec
@@ -1177,8 +1177,8 @@ sec: ~ file /etc/app-old
 		t.Errorf("the file and the records: %q", got)
 	}
 
-	// Secrets in output: what winch knows about the secrets of a value
-	// does not change the value that goes to the host.
+	// What winch knows about the secrets of a value does not change the
+	// value that goes to the host.
 	const picks = `vars:
   use_db: false
   dsn: !tpl "postgres://app:{{ vars.key }}@db/app"
@@ -1207,8 +1207,8 @@ sec: ~ file /etc/app-old
 		t.Errorf("the files: %q", got)
 	}
 
-	// Removed lines: apply with a plan without a line writes nothing on
-	// the host, also no record for a file that holds a secret and is ok.
+	// Apply: when the plan has no line, apply ends and writes nothing on the
+	// host, not even the record of a file that holds a secret and is ok.
 	const env = "vars:\nsteps:\n  - file: {path: /etc/app-ok.env, content: !tpl \"API_KEY={{ vars.key }}\\n\"}\n"
 	vm.MustRun(t, "rm -f "+records+"/*; printf 'API_KEY="+first+"\\n' >/etc/app-ok.env")
 	code, stdout, stderr = run("it", first, env, "apply")
@@ -1217,8 +1217,8 @@ sec: ~ file /etc/app-old
 		t.Errorf("after apply, the host has %s records", got)
 	}
 
-	// Access: the state of a project is not beside the other files of
-	// winch, so a project can have their names.
+	// Connection: the state of a project is in /var/lib/winch/projects, so a
+	// project can have the name of another file of winch, such as lock.
 	for _, name := range []string{"lock", "bin"} {
 		vm.MustRun(t, "rm /etc/app-ok.env")
 		if code, _, stderr := run(name, first, env, "apply", "--yes"); code != 0 || stderr != "" {
@@ -1462,10 +1462,10 @@ stages:
 	}
 }
 
-// Order on a host, Connection: winch records a pending handler in the
-// state of the project on the host, in a file that only root can read. A
-// run that is killed before the handler ran leaves the record, and the
-// next run runs the handler.
+// Order on a host, Connection, Security: winch records a pending handler
+// in the state of the project on the host, in a file that only root can
+// read. A run that is killed before the handler ran leaves the record, and
+// the next run runs the handler.
 func TestHandlers(t *testing.T) {
 	t.Parallel()
 	vm := lab.StartVM(t, "hd")

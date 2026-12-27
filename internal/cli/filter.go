@@ -9,26 +9,24 @@ import (
 	"github.com/davidklassen/winch/internal/eval"
 )
 
-// filter writes text from a host to w and replaces each value of a secret
-// with (secret). It writes text at once, except for a line with an end
-// that can be the start of a secret: it holds that line back until the
-// next write or flush. So a write that splits a secret, even at a line end
-// inside it, shows no part of it, and w never has a part of a line that
-// may change.
+// filter writes text from a host to w with each secret value replaced
+// by (secret). It passes text through at once, except when the text ends
+// in what may be the start of a secret. Then it holds back the line with
+// that start until the next Write or flush. A secret that is split
+// across writes is still hidden, even when the split is at a newline
+// inside it, and w never gets part of a line that can still change.
 type filter struct {
 	w     io.Writer
 	texts []string // the values of the secrets
 	held  string
 }
 
-// secretTexts returns the values of the secrets as the filter looks for
-// them.
 func secretTexts(secrets []eval.Secret) []string {
 	var texts []string
 	for _, s := range secrets {
-		// The line ends at the end of a secret are not part of it: a
-		// command can print the secret without them, and the output keeps
-		// them.
+		// Trailing newlines are not part of the value to look for: a
+		// command can print the secret without them. When it prints them,
+		// they stay in the output.
 		if t := strings.TrimRight(s.Reveal(), "\r\n"); t != "" {
 			texts = append(texts, t)
 		}
@@ -36,9 +34,9 @@ func secretTexts(secrets []eval.Secret) []string {
 	return texts
 }
 
-// hide returns text from a host with each value of a secret replaced.
-// Text that winch then changes, such as with an indent, passes hide
-// first: a value of several lines is not found after the change.
+// hide returns text with each secret value replaced by (secret). Call
+// it before winch changes the text, for example with an indent: a secret
+// that spans lines no longer matches after the change.
 func hide(texts []string, s string) string {
 	var b strings.Builder
 	_ = (&filter{w: &b, texts: texts}).write(s, false)
@@ -57,14 +55,12 @@ func (f *filter) flush() {
 	_ = f.write(f.held, false)
 }
 
-// write writes s with each value of a secret replaced. When hold is true,
-// it holds back the last line of s when its end can be the start of a
-// longer value.
+// write writes s with each secret value replaced. With hold, it holds
+// back the last line of s if s ends in what may be the start of a value.
 func (f *filter) write(s string, hold bool) error {
 	f.held = ""
 	// starts returns the end of the longest value that starts at i, or i.
-	// partial tells that the text ends inside a value that can start
-	// there.
+	// partial reports whether s ends inside a value that may start at i.
 	starts := func(i int) (end int, partial bool) {
 		end = i
 		for _, t := range f.texts {
@@ -113,7 +109,7 @@ type stream struct {
 	color bool
 }
 
-// The colors are the numbers that a terminal knows them by.
+// The colors are SGR codes.
 const (
 	bold   = 1
 	dim    = 2

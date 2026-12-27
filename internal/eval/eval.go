@@ -17,8 +17,6 @@ import (
 	"github.com/expr-lang/expr/vm"
 
 	template "github.com/davidklassen/expr-template"
-
-	"github.com/davidklassen/winch/internal/value"
 )
 
 // Error is an error at an offset in runes in the text of an expression
@@ -87,21 +85,21 @@ var options = []expr.Option{
 	expr.Function("quote", func(args ...any) (any, error) {
 		s, ok := args[0].(string)
 		if !ok {
-			return nil, fmt.Errorf("quote needs text, not %s", describe(args[0]))
+			return nil, &Error{Msg: fmt.Sprintf("quote needs text, not %s", describe(args[0]))}
 		}
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
 	}),
 	expr.Function("pgquote", func(args ...any) (any, error) {
 		s, ok := args[0].(string)
 		if !ok {
-			return nil, fmt.Errorf("pgquote needs text, not %s", describe(args[0]))
+			return nil, &Error{Msg: fmt.Sprintf("pgquote needs text, not %s", describe(args[0]))}
 		}
 		return "E'" + strings.NewReplacer("'", "''", `\`, `\\`).Replace(s) + "'", nil
 	}),
 	expr.Function("mysqlquote", func(args ...any) (any, error) {
 		s, ok := args[0].(string)
 		if !ok {
-			return nil, fmt.Errorf("mysqlquote needs text, not %s", describe(args[0]))
+			return nil, &Error{Msg: fmt.Sprintf("mysqlquote needs text, not %s", describe(args[0]))}
 		}
 		return "'" + strings.NewReplacer("'", "''", `\`, `\\`).Replace(s) + "'", nil
 	}),
@@ -116,11 +114,10 @@ var options = []expr.Option{
 	}),
 }
 
-// mapArg returns the map argument of keys, values, or toPairs.
 func mapArg(name string, v any) (map[string]any, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		return nil, fmt.Errorf("%s needs a map, not %s", name, describe(v))
+		return nil, &Error{Msg: fmt.Sprintf("%s needs a map, not %s", name, describe(v))}
 	}
 	return m, nil
 }
@@ -128,7 +125,6 @@ func mapArg(name string, v any) (map[string]any, error) {
 // Expr is a compiled !expr.
 type Expr struct {
 	prog *vm.Program
-	src  string
 	Uses
 }
 
@@ -154,9 +150,9 @@ type Read struct {
 func Compile(src string) (*Expr, []error) {
 	prog, err := expr.Compile(src, options...)
 	if err != nil {
-		return nil, []error{exprError(err, src, 0, false)}
+		return nil, []error{exprError(err, 0)}
 	}
-	e := &Expr{prog: prog, src: src}
+	e := &Expr{prog: prog}
 	a := &analysis{uses: &e.Uses}
 	a.walk(prog.Node(), nil)
 	return e, a.errs
@@ -164,9 +160,9 @@ func Compile(src string) (*Expr, []error) {
 
 const SecretError = "the expression reads a secret, so its error is not shown"
 
-// hide returns the error of an evaluation. The error of an expression or a
-// template that reads a secret can hold the secret, or tell which branch
-// ran, so its text is not shown.
+// hide returns err as an *Error. When the expression or template reads
+// a secret, the message can contain the secret or reveal which branch
+// ran, so hide replaces it with SecretError.
 func hide(err error, secret bool) error {
 	e, ok := errors.AsType[*Error](err)
 	if !ok {
@@ -178,51 +174,19 @@ func hide(err error, secret bool) error {
 	return e
 }
 
-// runError is the text of an error of the library that has no plain
-// words.
-const runError = "the expression cannot run with these values"
-
-// exprError turns an error of expr into an Error. src is the text that
-// holds the expression at the offset off. An error of the type check or
-// of the run gets plain words and the line of the expression. Any other
-// error of the compiler is a syntax error and keeps the text of the
-// library.
-func exprError(err error, src string, off int, run bool) *Error {
-	msg := err.Error()
-	if fe, ok := errors.AsType[*file.Error](err); ok {
-		off, msg = off+fe.From, fe.Message
+// exprError converts an error of expr into an *Error. off is the offset
+// of the expression in its text. The message is expr's, with its position
+// and its lines of the expression. An error that one of winch's functions
+// returned keeps its own message.
+func exprError(err error, off int) *Error {
+	fe, ok := errors.AsType[*file.Error](err)
+	if !ok {
+		return &Error{Off: off, Msg: err.Error()}
 	}
-	return plainError(msg, src, off, run)
-}
-
-func plainError(msg, src string, off int, run bool) *Error {
-	text, ok := plain(msg)
-	switch {
-	case own.MatchString(msg):
-		return &Error{Off: off, Msg: msg}
-	case ok:
-	case run:
-		text = runError
-	default:
-		return &Error{Off: off, Msg: unknownName(msg)}
+	if own, ok := errors.AsType[*Error](fe.Prev); ok {
+		return &Error{Off: off + fe.From, Msg: own.Msg}
 	}
-	return &Error{Off: off, Msg: text + snippet(src, off)}
-}
-
-// names are the names that expressions see. hosts is before host, so that
-// hots suggests hosts.
-var names = []string{"vars", "hosts", "host", "item"}
-
-// unknownName adds the names to expr's error for an unknown name.
-func unknownName(msg string) string {
-	name, ok := strings.CutPrefix(msg, "unknown name ")
-	if !ok || strings.Contains(name, " ") {
-		return msg
-	}
-	if s := value.Suggest(name, names); s != "" {
-		return msg + "; did you mean " + s + "?"
-	}
-	return msg + "; the names are vars, host, hosts, and item"
+	return &Error{Off: off + fe.From, Msg: fe.Error()}
 }
 
 // Template is a compiled !tpl or template file.
@@ -235,10 +199,10 @@ type Template struct {
 // ParseTemplate compiles a template and checks what it reads. The offset of
 // an error counts from the start of text.
 func ParseTemplate(text string) (*Template, []error) {
-	t, err := template.New("", options...).Parse(text)
+	t, err := template.New("template", options...).Parse(text)
 	if err != nil {
 		if te, ok := errors.AsType[*template.Error](err); ok {
-			return nil, []error{plainError(te.Message, text, offset(text, te.Line, te.Column), false)}
+			return nil, []error{&Error{Off: offset(text, te.Line, te.Column), Msg: te.Error()}}
 		}
 		return nil, []error{err}
 	}
@@ -309,7 +273,6 @@ func (u *Uses) env(e Env) (map[string]any, map[string]*Label, error) {
 	return env, labels, nil
 }
 
-// Eval runs the expression.
 func (x *Expr) Eval(e Env) (Value, error) {
 	env, labels, err := x.env(e)
 	if err != nil {
@@ -318,7 +281,7 @@ func (x *Expr) Eval(e Env) (Value, error) {
 	l := (&labeler{names: labels}).label(x.prog.Node())
 	v, err := expr.Run(x.prog, env)
 	if err != nil {
-		err = exprError(err, x.src, 0, true)
+		err = exprError(err, 0)
 	} else {
 		v, err = normalize(v)
 	}
@@ -328,7 +291,6 @@ func (x *Expr) Eval(e Env) (Value, error) {
 	return Value{v: v, L: l}, nil
 }
 
-// Exec runs the template and returns its text.
 func (t *Template) Exec(e Env) (Value, error) {
 	env, labels, err := t.env(e)
 	if err != nil {
@@ -376,14 +338,14 @@ func (t *Template) exec(out *[]Piece, nodes []template.Node, env map[string]any,
 			l := (&labeler{names: labels}).label(n.Expr.Program.Node())
 			v, err := expr.Run(n.Expr.Program, env)
 			if err != nil {
-				return exprError(err, t.text, n.Expr.Location().From, true)
+				return exprError(err, n.Expr.Location().From)
 			}
 			sprint(out, v, l)
 		case *template.IfNode:
 			l := (&labeler{names: labels}).label(n.Cond.Program.Node())
 			v, err := expr.Run(n.Cond.Program, env)
 			if err != nil {
-				return exprError(err, t.text, n.Cond.Location().From, true)
+				return exprError(err, n.Cond.Location().From)
 			}
 			cond, ok := v.(bool)
 			if !ok {
@@ -452,8 +414,6 @@ func (t *Template) block(out *[]Piece, nodes []template.Node, env map[string]any
 	return nil
 }
 
-// appendBody appends the pieces of a body. When secret, they become
-// one secret piece.
 func appendBody(out *[]Piece, body []Piece, secret bool) {
 	if secret {
 		body = []Piece{{Text: join(body), Secret: true}}
@@ -474,7 +434,7 @@ func (t *Template) loop(out *[]Piece, n *template.ForNode, env map[string]any, l
 	l := (&labeler{names: labels}).label(n.Collection.Program.Node())
 	v, err := expr.Run(n.Collection.Program, env)
 	if err != nil {
-		return exprError(err, t.text, at, true)
+		return exprError(err, at)
 	}
 	var body []Piece
 	loopEnv, loopLabels := maps.Clone(env), maps.Clone(labels)
@@ -534,7 +494,8 @@ func describe(v any) string {
 	return fmt.Sprintf("%v", v)
 }
 
-// Describe names a value for a message.
+// Describe names a value for a message. A value with a secret part is
+// "a secret value".
 func Describe(v Value) string {
 	if v.L.HasSecret() {
 		return "a secret value"
@@ -604,7 +565,6 @@ func normalize(v any) (any, error) {
 	return nil, errors.New("the result is not text, a number, true or false, null, a list, or a map")
 }
 
-// Text returns the text of the template.
 func (t *Template) Text() string {
 	return t.text
 }

@@ -27,9 +27,10 @@ func run() error {
 	if err := helper.Sweep(self, time.Now()); err != nil {
 		return err
 	}
-	// The umask of the login user does not reach the commands.
+	// Commands run with umask 022, whatever the umask of the login user.
 	syscall.Umask(0o22)
-	// SIGTERM ends the requests, so that Serve stops the command.
+	// On SIGTERM the input of Serve is closed, so that Serve stops
+	// the running command.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 	defer stop()
 	r, w := io.Pipe()

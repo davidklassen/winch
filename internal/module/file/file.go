@@ -18,6 +18,7 @@ import (
 
 var Module = &module.Module{
 	Name: "file",
+	Text: "manage a file: its content, owner, group, and mode",
 	Doc: `Manages a file on the host: its content, owner, group, and mode.
 
   - file: {path: /etc/nginx/nginx.conf, template: nginx.conf, validate: nginx -t}
@@ -57,10 +58,10 @@ The plan shows a secret in the content as (secret) (winch doc secrets).
 		{Name: "content", Type: module.Text, Shown: "text", Doc: "the content of the file"},
 		{Name: "template", Type: module.Template, Shown: "a path in the project", Doc: "a template file; its result is the content"},
 		{Name: "source", Type: module.File, Shown: "a path in the project", Doc: "a file that is copied as it is"},
-		{Name: "owner", Type: module.ID, Shown: "a user name or ID", Doc: "Default: root, when the step gives the content."},
-		{Name: "group", Type: module.ID, Shown: "a group name or ID", Doc: "Default: root, when the step gives the content."},
-		{Name: "mode", Type: module.Mode, Shown: `a mode in quotes, such as "0644"`, Doc: `Default: "0644", when the step gives the content.`},
-		{Name: "validate", Type: module.Command, Shown: "a command", Doc: "checks the new file; see above"},
+		{Name: "owner", Type: module.ID, Shown: "a user name or ID", Doc: "the owner of the file. Default: root, when the step gives the content."},
+		{Name: "group", Type: module.ID, Shown: "a group name or ID", Doc: "the group of the file. Default: root, when the step gives the content."},
+		{Name: "mode", Type: module.Mode, Shown: `3 or 4 octal digits in quotes, such as "0644"`, Doc: `the mode of the file. Default: "0644", when the step gives the content.`},
+		{Name: "validate", Type: module.Command, Shown: "a command", Doc: "a command that checks the new file; when it fails, winch puts the old file back"},
 		{Name: "absent", Type: module.Bool, Shown: "true or false", Doc: "true removes the file"},
 	},
 	Check: check,
@@ -72,9 +73,9 @@ var sources = []string{"content", "template", "source"}
 // settings are the fields that say what the step does with the file.
 var settings = append(slices.Clone(sources), "owner", "group", "mode", "validate", "absent")
 
-// rules returns what is wrong with the set of fields that a step gives.
-// absent tells whether absent is true, and plain whether it is false and
-// no expression: such a step gives nothing with it.
+// rules returns the error for a set of fields that a step cannot have.
+// absent is true when the absent field is true, and plain when it is a
+// literal false; a literal false counts as not set.
 func rules(has func(string) bool, absent, plain bool) error {
 	var given, content []string
 	for _, name := range settings {
@@ -87,6 +88,8 @@ func rules(has func(string) bool, absent, plain bool) error {
 		}
 	}
 	switch {
+	case len(given) == 0 && !has("path"):
+		return nil
 	case len(given) == 0:
 		return errors.New("the step has only a path; set content, template, source, owner, group, mode, or absent: true")
 	case len(content) > 1:
@@ -165,8 +168,8 @@ func attrs(info helper.Info, owner, group, mode module.Value) []string {
 	return out
 }
 
-// same tells whether the owner or group that a step gives is the one with
-// the name and the number. The host reads text of digits as a number.
+// same reports whether given, the owner or group of a step, is the user or
+// group with this name and ID. The host reads a string of digits as an ID.
 func same(given, name string, id int) bool {
 	if n, err := strconv.Atoi(given); err == nil {
 		return n == id
@@ -206,7 +209,6 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		owner, group, mode = or(owner, "root"), or(group, "root"), or(mode, "0644")
 	}
 	shown := shownFile{path: s.path.Shown, owner: owner.Shown, group: group.Shown}
-	// setAttrs changes the owner, the group, and the mode in place.
 	setAttrs := func(ctx context.Context, h module.Host) error {
 		return writeFile(ctx, h, helper.File{Path: s.path.Real, Attrs: true, Owner: owner.Real, Group: group.Real, Mode: mode.Real}, shown)
 	}
@@ -252,7 +254,8 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 		if dir != "" {
 			c.Under = append(c.Under, "new directory: "+dir)
 		}
-		// A new file shows the owner, group, and mode that the step gives.
+		// A new file shows only the owner, group, and mode that the step
+		// sets, not the defaults.
 		if s.owner.Real != "" {
 			c.Under = append(c.Under, "owner: "+s.owner.Shown)
 		}

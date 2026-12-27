@@ -22,11 +22,11 @@ type flag struct {
 var flags = []flag{
 	{name: "--hosts", arg: "<names>", text: "only these hosts, by group or host name, such as web,db1",
 		cmds: []string{"plan", "apply"}},
-	{name: "--stages", arg: "<names>", text: "only these stages, by name",
+	{name: "--stages", arg: "<names>", text: "only these stages, by name, such as web,db",
 		more: "The stages run in the order of the project. winch leaves the other\nstages out of the plan and changes nothing in them.",
 		cmds: []string{"plan", "apply"}},
-	{name: "--set", arg: "vars.<name>=<value>", text: "set a value for this run",
-		more: "The value is read as YAML, so 8080 is a number and \"8080\" is text. winch\ndoes not hide it in output.",
+	{name: "--set", arg: "vars.<name>=<value>", text: "set a variable for this run",
+		more: "The value is read as YAML: --set vars.port=8080 is a number. For\ntext that looks like a number, put the argument in single quotes:\n--set 'vars.version=\"8.0\"'. A value given with --set is not a\nsecret, and winch shows it in output.",
 		cmds: []string{"plan", "apply", "validate"}, repeat: true},
 	{name: "--user", arg: "<name>", text: "log in as this user on all hosts",
 		more: "for a new host that has only root: --user root",
@@ -52,7 +52,7 @@ type setting struct {
 	value string
 }
 
-// parseFlags checks the flags in args and returns the other arguments.
+// parseFlags parses the flags in args and returns the positional arguments.
 func parseFlags(cmd command, args []string) (options, []string, error) {
 	o := options{timeout: 10 * time.Minute}
 	var pos []string
@@ -127,12 +127,11 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 	return o, pos, nil
 }
 
-// names splits a list of names such as web,db1.
 func parseSetting(v string) (setting, error) {
 	name, value, ok := strings.Cut(v, "=")
 	name, isVar := strings.CutPrefix(name, "vars.")
 	if !ok || !isVar || name == "" {
-		return setting{}, fmt.Errorf("%s is not of the form vars.<name>=<value>", v)
+		return setting{}, fmt.Errorf("must be vars.<name>=<value>, not %s", v)
 	}
 	if err := project.CheckName(name); err != nil {
 		return setting{}, fmt.Errorf("%s: %w", v, err)
@@ -142,8 +141,11 @@ func parseSetting(v string) (setting, error) {
 
 func parseTimeout(v string) (time.Duration, error) {
 	d, err := time.ParseDuration(v)
-	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("%s is not a duration above zero, such as 90s or 10m", v)
+	if err != nil {
+		return 0, fmt.Errorf("must be a duration, such as 90s or 10m, not %s", v)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("must be more than 0, not %s", v)
 	}
 	return d, nil
 }

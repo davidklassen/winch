@@ -26,7 +26,7 @@ const Dir = "/var/lib/winch"
 // Request is one message from winch. Stdin and EOF belong to the command
 // that the last Run started.
 type Request struct {
-	Lock   string // take the host for the run with this name
+	Lock   string // lock the host for the run with this name
 	Facts  bool
 	Run    *Command
 	Stdin  []byte
@@ -37,8 +37,8 @@ type Request struct {
 	Remove string // the path of the file to remove
 }
 
-// Command is a script for sh -e. Without User it runs as root, and without
-// Dir in /.
+// Command is a script that sh -e runs. It runs as root unless User is set,
+// and in / unless Dir is set.
 type Command struct {
 	Script string
 	Limit  time.Duration
@@ -61,11 +61,11 @@ type Reply struct {
 	Done           bool
 	Code           int
 	Err            string
-	// Known is the number of the error, when the caller knows it by more
-	// than its text.
+	// Known is the index of the error in known, or 0 for an error that has
+	// only its text.
 	Known int
-	// Validate tells that Err is of the Validate command of a file, and
-	// not of the write.
+	// Validate is true when Err comes from the Validate command of a
+	// file, not from the write.
 	Validate bool
 	Facts    Facts
 	Info     Info
@@ -85,15 +85,16 @@ type Facts struct {
 	}
 }
 
-// Grace is how long a command that got SIGTERM has before SIGKILL, and
-// how long winch waits for the output of a process that a command left.
+// Grace is how long a command has between SIGTERM and SIGKILL, and how long the
+// helper waits for the output of a process that a command left behind.
 const Grace = 10 * time.Second
 
-// Serve answers the requests on r until r ends. Then it stops the command
-// that still runs, and gives up the lock in dir. grace is Grace, or a
-// shorter time in a test.
+// Serve answers the requests on r until r ends. Then it stops a command
+// that is still running and releases the lock in dir. grace is Grace, or
+// a shorter time in a test.
 func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
-	// The host stays taken until the command has stopped.
+	// The deferred calls run in reverse order, so the lock is released only
+	// after the command has stopped.
 	var held *os.File
 	defer func() {
 		if held != nil {
@@ -157,8 +158,8 @@ func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
 				break
 			}
 			// The last reply of the command finishes the write. The old
-			// file comes back when the command fails, and also when the
-			// connection ends while it runs.
+			// file is restored when the command fails, or when the
+			// connection ends while the command runs.
 			sendReply := func(r Reply) {
 				if r.Done {
 					r.Validate = r.Err != ""
@@ -200,7 +201,7 @@ func lock(dir, name string) (*os.File, error) {
 		holder, _ := io.ReadAll(f)
 		f.Close()
 		pid, run, _ := strings.Cut(string(holder), " ")
-		return nil, fmt.Errorf("%s is running on this host; if it is gone, run sudo kill %s on the host", run, pid)
+		return nil, fmt.Errorf("another winch is running on this host: %s; if that run has ended, run sudo kill %s on the host", run, pid)
 	}
 	if err = f.Truncate(0); err == nil {
 		_, err = fmt.Fprintf(f, "%d %s", os.Getpid(), name)
@@ -212,10 +213,11 @@ func lock(dir, name string) (*os.File, error) {
 	return f, nil
 }
 
-// startIn starts the command in the open directory, or in cmd.Dir when
-// dir is nil. A command can only inherit an open directory: a path would
-// be walked again, and a user of the host could have put a link in it.
-// The helper starts one command at a time.
+// startIn starts cmd in the open directory dir, or in cmd.Dir when dir is
+// nil. The helper changes its own working directory for the start,
+// because os/exec would resolve a path again, and a user of the host
+// could have put a symbolic link in it by then. This is safe because the
+// helper starts one command at a time.
 func startIn(cmd *exec.Cmd, dir *os.File) error {
 	if dir == nil {
 		return cmd.Start()
@@ -240,8 +242,8 @@ func (w *writer) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// start returns where the stdin of the command goes. When the command
-// ends, it sends the last reply.
+// start starts the command and returns the channel that takes its stdin.
+// When the command ends, start sends the reply with Done.
 func start(ctx context.Context, c Command, grace time.Duration, send func(Reply), running *sync.WaitGroup) (chan<- Request, error) {
 	user, home := "root", "/root"
 	var cred *syscall.Credential
@@ -280,8 +282,8 @@ func start(ctx context.Context, c Command, grace time.Duration, send func(Reply)
 	serving := ctx
 	ctx, cancel := context.WithTimeout(ctx, c.Limit)
 	cmd := exec.CommandContext(ctx, "sh", "-e", "/dev/fd/3")
-	// The limit, and the end of the connection, stop sh while it runs. After
-	// sh has ended, the processes that it left go on.
+	// The limit and the end of the connection stop sh only while it runs.
+	// Processes that sh left behind keep running after it has exited.
 	var stopped time.Time
 	cmd.Cancel = func() error {
 		stopped = time.Now()
@@ -309,8 +311,9 @@ func start(ctx context.Context, c Command, grace time.Duration, send func(Reply)
 		scriptW.Close()
 		return nil, fmt.Errorf("start the command: %w", cause(err))
 	}
-	// A command that does not read its stdin blocks the write, and must not
-	// block the requests: the end of the requests stops the command.
+	// A command that does not read its stdin blocks the write. The write has
+	// its own goroutine so that Serve still reads the requests: the end of
+	// the requests is what stops the command.
 	input := make(chan Request, Window)
 	ended := make(chan struct{})
 	var writing sync.WaitGroup
@@ -358,7 +361,8 @@ func start(ctx context.Context, c Command, grace time.Duration, send func(Reply)
 			r.Code = exit.ExitCode()
 		case exited:
 			r.fail(fmt.Errorf("the command was killed by signal %d", exit.Sys().(syscall.WaitStatus).Signal()))
-		// sh has ended, and a process that it left holds the output.
+		// ErrWaitDelay means that sh has exited and a process that it left
+		// behind still holds the output. That is not an error.
 		case err != nil && !errors.Is(err, exec.ErrWaitDelay):
 			r.fail(err)
 		}

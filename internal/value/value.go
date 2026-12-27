@@ -25,7 +25,7 @@ func (p Pos) String() string {
 }
 
 // Join returns path as an absolute path. A relative path is relative to
-// the folder of the file.
+// the directory of the file.
 func (p Pos) Join(path string) string {
 	if filepath.IsAbs(path) {
 		return path
@@ -70,7 +70,6 @@ type Value struct {
 	Map     []Entry
 }
 
-// Entry is a key of a map and its value.
 type Entry struct {
 	Key    string
 	KeyPos Pos
@@ -87,8 +86,8 @@ func (v *Value) Get(key string) *Value {
 	return nil
 }
 
-// Tagged tells whether the value is an !expr, a !tpl, or a !secret, whose
-// type is known only when it is evaluated.
+// Tagged reports whether the value is an !expr, a !tpl, or a !secret. The
+// type of such a value is known only when it is evaluated.
 func (v *Value) Tagged() bool {
 	return v.Kind == Expr || v.Kind == Tpl || v.Kind == Secret
 }
@@ -118,7 +117,6 @@ func (e *Error) Error() string {
 	return e.Pos.String() + ": " + e.Msg
 }
 
-// Errorf returns an Error at pos.
 func Errorf(pos Pos, format string, args ...any) *Error {
 	return &Error{Pos: pos, Msg: fmt.Sprintf(format, args...)}
 }

@@ -6,7 +6,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// fread is FREAD of sys/fcntl.h: the input of a terminal.
+// fread is FREAD from sys/fcntl.h. It makes TIOCFLUSH discard the input queue.
 const fread = 1
 
 // discardInput discards what was typed at the terminal f and not read

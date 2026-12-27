@@ -1,3 +1,8 @@
-usage: winch doc [<topic> | <module>[.<key>]]
+usage: winch doc [<topic> | <module>[.<field>]]
 
-show documentation for a topic or a module
+Show the documentation of a topic, of a module, or of one field of a
+module. Without an argument, list the topics and the modules.
+
+  winch doc handlers
+  winch doc file
+  winch doc file.mode

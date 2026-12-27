@@ -78,7 +78,7 @@ func TestUnless(t *testing.T) {
 		t.Errorf("unless exits 0: got %q", plan)
 	}
 	h.Commands["psql -c check"] = modtest.Result{Err: helper.ErrLimit, Output: "out\n", Stderr: "waiting\n"}
-	if _, err := s.Check(t.Context(), h); err == nil || err.Error() != "unless: the command ran longer than its limit of 90s: waiting" {
+	if _, err := s.Check(t.Context(), h); err == nil || err.Error() != "unless: the command timed out after 90s: waiting" {
 		t.Errorf("unless is stopped: got %v", err)
 	}
 	h.Commands["psql -c check"] = modtest.Result{Err: helper.ErrNotDir}
@@ -93,7 +93,7 @@ func TestUnless(t *testing.T) {
 func TestUnlessCannotStart(t *testing.T) {
 	for cause, want := range map[error]string{
 		helper.ErrNoDir:  "the directory /srv/app does not exist",
-		helper.ErrNoUser: "no user app on the host",
+		helper.ErrNoUser: "user app does not exist on the host",
 	} {
 		h := modtest.New()
 		h.Commands["test -f done"] = modtest.Result{Err: cause}
@@ -141,18 +141,18 @@ func TestFails(t *testing.T) {
 		t.Errorf("no output: got %v", err)
 	}
 	h.Commands["nginx -t"] = modtest.Result{Err: helper.ErrLimit, Output: "x\n"}
-	if err := c.Apply(t.Context(), h); err == nil || err.Error() != "the command ran longer than its limit of 10m: x" {
+	if err := c.Apply(t.Context(), h); err == nil || err.Error() != "the command timed out after 10m: x" {
 		t.Errorf("stopped: got %v", err)
 	}
 }
 
-// Modules: the errors of the fields of a step.
+// YAML: a timeout of zero is an error.
 func TestStepErrors(t *testing.T) {
 	tests := []struct {
 		kv   map[string]any
 		want string
 	}{
-		{map[string]any{"command": "a", "timeout": "0s"}, "timeout must be more than 0"},
+		{map[string]any{"command": "a", "timeout": "0s"}, "timeout must be more than 0, not 0s"},
 	}
 	for _, tt := range tests {
 		_, err := Module.NewStep(modtest.Fields(tt.kv), false)

@@ -15,7 +15,8 @@ import (
 	"github.com/davidklassen/winch/internal/remote"
 )
 
-// inProject runs the test in a new folder with the files.
+// inProject writes the files to a new temporary directory and runs the
+// rest of the test in it.
 func inProject(t *testing.T, files map[string]string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -59,8 +60,8 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// Commands: exit code 3 with every load error, each with its file,
-// line, and column.
+// Commands: a load error exits with code 3. YAML: every load error shows
+// its file, line, and column.
 func TestValidateErrors(t *testing.T) {
 	inProject(t, map[string]string{
 		"winch.yaml": "name: a\nhosts: {h1: }\nvars: {x: 1, ngnix: 2}\nsteps: !include site.yaml\n",
@@ -76,13 +77,12 @@ func TestValidateErrors(t *testing.T) {
 	})
 	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - pkg: {name: nginx}\n"})
 	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: pkg: not implemented"}})
-	// Modules: line is no module of winch.
 	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - line: {path: /etc/c, match: a, line: a}\n"})
 	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: unknown key line; did you mean link?"}})
 }
 
-// Modules: winch checks at load each rule of a field that the plain
-// values of a step can break.
+// Modules: winch reports at load each rule of a field that a literal
+// value in a step breaks.
 func TestValidateFields(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": `name: a
 hosts: {h1: }
@@ -93,26 +93,29 @@ steps:
   - cmd: {command: "", creates: x, dir: y}
   - cmd: {command: "true", unless: ""}
   - cmd: {command: "true", creates: /x, unless: "true"}
+  - cmd: {command: true}
 `})
-	checkErrors(t, 3, []errCase{{[]string{"validate"}, `winch.yaml:4:18: path must be a path that starts with /, not the text "etc/a"
+	checkErrors(t, 3, []errCase{{[]string{"validate"}, `winch.yaml:4:18: path must be an absolute path, not the text "etc/a"
 winch.yaml:4:44: owner must be a name, or a number from 0 to 4294967294, not the number 4294967295
 winch.yaml:4:63: group must be a name, or a number from 0 to 4294967294, not the text "-1"
-winch.yaml:4:79: validate must be a command, not the text ""
+winch.yaml:4:79: validate is empty
 winch.yaml:6:11: absent: true cannot be used with mode
-winch.yaml:7:20: command must be a command, not the text ""
-winch.yaml:7:33: creates must be a path that starts with /, not the text "x"
-winch.yaml:7:41: dir must be a path that starts with /, not the text "y"
-winch.yaml:8:36: unless must be a command, not the text ""
-winch.yaml:9:10: set creates or unless, not both`}})
+winch.yaml:7:20: command is empty
+winch.yaml:7:33: creates must be an absolute path, not the text "x"
+winch.yaml:7:41: dir must be an absolute path, not the text "y"
+winch.yaml:8:36: unless is empty
+winch.yaml:9:10: set creates or unless, not both
+winch.yaml:10:20: command must be text, not true`}})
 }
 
 func TestValidateNoProject(t *testing.T) {
 	inProject(t, nil)
 	checkErrors(t, 3, []errCase{
-		{[]string{"validate"}, "winch validate: open winch.yaml: no such file or directory"},
+		{[]string{"validate"}, "winch validate: no winch.yaml in the current directory"},
 	})
 }
 
+// Project: a project needs a name.
 func TestValidateNoName(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": "hosts: {}\n"})
 	checkErrors(t, 3, []errCase{
@@ -149,7 +152,7 @@ func TestSelectErrors(t *testing.T) {
 	})
 }
 
-// A module of the spec that is not built yet has no reference.
+// winch doc has no reference for a module that is not implemented yet.
 func TestDocModuleNotImplemented(t *testing.T) {
 	checkErrors(t, 1, []errCase{
 		{[]string{"doc", "pkg"}, "winch doc: pkg: not implemented"},
@@ -166,7 +169,7 @@ var probe = &module.Module{
 	},
 }
 
-// Modules: winch doc <module>[.<key>] shows the reference of a module.
+// Commands: winch doc <module>[.<field>] shows the reference of a module.
 func TestDocModule(t *testing.T) {
 	tests := []struct {
 		topic string
@@ -175,8 +178,8 @@ func TestDocModule(t *testing.T) {
 	}{
 		{"probe", "probe\n\nprobe checks a path.\n\nfields:\n  path   text, required\n         the path to check\n  count  a whole number\n         how many times\n", 0},
 		{"probe.count", "probe.count: a whole number\n\nhow many times\n", 0},
-		{"probe.cout", "winch doc: probe has no key cout; did you mean count?\n", 3},
-		{"probe.x", "winch doc: probe has no key x; run winch doc probe to see the keys\n", 3},
+		{"probe.cout", "winch doc: probe has no field cout; did you mean count?\n", 3},
+		{"probe.x", "winch doc: probe has no field x; run winch doc probe to see the fields\n", 3},
 	}
 	for _, tt := range tests {
 		var out, errOut strings.Builder

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -20,8 +21,8 @@ const (
 	exitFailed
 	exitChange
 	exitUsage
-	// exec on one host passes the exit code of the command, so an error
-	// has the exit code that ssh uses for its own errors.
+	// exec on one host exits with the exit code of the command, so an
+	// error of winch itself uses 255, as ssh does.
 	exitExec = 255
 )
 
@@ -29,24 +30,19 @@ type command struct {
 	name string
 	args string
 	text string
-	help string // what --help shows in place of text and more
+	help string // what --help shows in place of text
 	tail string // the last line of --help
-	more string // the block of the command in winch doc commands
 }
-
-const pathHelp = `<path> is the path of a value in winch.yaml, such as vars.db_password;
-write a key that has a dot in brackets: hosts["db1.shop.com"].vars.x`
 
 const secretArgs = "init | encrypt | generate | decrypt | rekey"
 
 var commands = []command{
-	{name: "plan", args: "[flags]", text: "show what apply will change",
+	{name: "plan", args: "[flags]", text: "show what apply would change",
 		help: "Show what winch apply would change. The hosts are not changed.",
 		tail: "Run winch doc plan for how to read the plan."},
-	{name: "apply", args: "[flags]", text: "show the plan, ask to approve it, and change the hosts",
+	{name: "apply", args: "[flags]", text: "show the plan, ask you to confirm it, and change the hosts",
 		help: "Show the plan, ask you to confirm it, and change the hosts.",
-		tail: "Run winch doc apply for what apply prints and what it does on a failure.",
-		more: "apply asks before it changes anything; --yes skips the question (winch doc apply)"},
+		tail: "Run winch doc apply for what apply prints and what happens when a step fails."},
 	{name: "exec", args: "[flags] <hosts> -- <command>", text: "run a command on hosts, with no plan",
 		help: `Run a shell command on hosts, as root. Nothing is planned or recorded.
 
@@ -67,28 +63,59 @@ With several hosts, each line of output starts with the host name:
   web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
   db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
 
-winch exits with 1 when the command failed on a host.`,
-		more: `exec also works while a plan or an apply runs.
-Without a pipe or a file on stdin, the command reads nothing.
-With several hosts, the output comes host by host in the order of the
-project, and each host gets all of stdin.
-A failed command prints web1.shop.com: exit status 3 on stderr.`},
+winch exits with 1 when the command failed on a host.`},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key",
 		help: "Check the project for errors. It does not connect to the hosts and\ndoes not need the age key."},
-	{name: "secret", args: secretArgs, text: "manage the project's secrets"},
-	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show documentation for a topic or a module"},
-	{name: "version", text: "show the version"},
+	{name: "secret", args: secretArgs, text: "manage the project's secrets", help: "Manage the secrets of the project."},
+	{name: "doc", args: "[<topic> | <module>[.<field>]]", text: "show documentation for a topic or a module",
+		help: `Show the documentation of a topic, of a module, or of one field of a
+module. Without an argument, list the topics and the modules.
+
+  winch doc handlers
+  winch doc file
+  winch doc file.mode`},
+	{name: "version", text: "show the version", help: "Show the version."},
 }
 
 var secretCommands = []command{
-	{name: "secret init", text: "make your age key if you have none, and add your public key to recipients"},
+	{name: "secret init", text: "make your age key and add its public key to recipients",
+		help: `Make your age key and add your public key to recipients in
+winch.yaml. When you already have a key, winch keeps it and only adds
+the public key.`},
 	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value",
-		more: "it reads the value from stdin; at a terminal, it asks for the value twice\nwith a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
+		help: `Encrypt a value and write it into the project as a !secret.
+
+  winch secret encrypt vars.db_password
+  winch secret encrypt vars.tls_key < tls.key
+  winch secret encrypt 'hosts["db1.shop.com"].vars.db_password'
+
+<path> names the value in winch.yaml, such as vars.db_password. A key
+that has a dot goes in brackets and quotes, as in the last example.
+Without a path, winch prints the !secret line and writes nothing.
+
+winch reads the value from stdin. At a terminal, it asks for the value
+twice and does not show what you type.`},
 	{name: "secret generate", args: "[<path>]", text: "encrypt a random password without printing it",
-		more: "with a path, it writes the !secret line there; without one, it prints it\n" + pathHelp},
-	{name: "secret decrypt", args: "[<path>]", text: "decrypt the secret at a path, or a !secret line from stdin, and print it",
-		more: pathHelp},
-	{name: "secret rekey", text: "encrypt all secrets again for the keys in recipients; run it after you change recipients"},
+		help: `Make a random password, encrypt it, and write it into the project as
+a !secret. The password is not printed.
+
+  winch secret generate vars.db_password
+
+<path> names the value in winch.yaml, such as vars.db_password. A key
+that has a dot goes in brackets and quotes:
+'hosts["db1.shop.com"].vars.db_password'. Without a path, winch
+prints the !secret line and writes nothing.`},
+	{name: "secret decrypt", args: "[<path>]", text: "print a secret",
+		help: `Print the plain value of a secret.
+
+  winch secret decrypt vars.db_password
+  winch secret decrypt 'hosts["db1.shop.com"].vars.db_password'
+
+<path> names the value in winch.yaml. Without a path, winch reads a
+!secret line from stdin and decrypts it.`},
+	{name: "secret rekey", text: "encrypt all secrets again for the keys in recipients",
+		help: `Encrypt all secrets of the project again, for the public keys that
+are in recipients now. Run it after you add or remove a public key.`},
 }
 
 // Run runs winch with args, the command line without the program name.
@@ -168,7 +195,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 			return exitFailed
 		}
 		if len(helpers) == 0 {
-			stderr.errorf("winch %s: a winch built with go install cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh", cmd.name)
+			stderr.errorf("winch %s: this winch was built with go install and cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh", cmd.name)
 			return exitFailed
 		}
 		if cmd.name == "exec" {
@@ -186,7 +213,6 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	return exitFailed
 }
 
-// loadProject loads the project in the current folder.
 func loadProject(ctx context.Context, name string, o options, stderr *stream) (*project.Project, int) {
 	var sets []value.Entry
 	for _, s := range o.set {
@@ -199,9 +225,13 @@ func loadProject(ctx context.Context, name string, o options, stderr *stream) (*
 	}
 	p, errs := project.Load(ctx, ".", sets, modules, name != "exec")
 	for _, err := range errs {
-		if _, ok := errors.AsType[*value.Error](err); ok {
+		_, located := errors.AsType[*value.Error](err)
+		switch {
+		case located:
 			stderr.errorf("%v", err)
-		} else {
+		case errors.Is(err, fs.ErrNotExist):
+			stderr.errorf("winch %s: no winch.yaml in the current directory", name)
+		default:
 			stderr.errorf("winch %s: %v", name, err)
 		}
 	}
@@ -211,9 +241,8 @@ func loadProject(ctx context.Context, name string, o options, stderr *stream) (*
 	return p, exitOK
 }
 
-// checkProject loads the project and checks the names that select its
-// hosts and stages. It returns the hosts and the stages that the command
-// selects.
+// checkProject loads the project and decrypts its secrets. It returns
+// the hosts and the stages that the command line selects.
 func checkProject(ctx context.Context, name string, o options, stderr *stream) (*project.Project, []*project.Host, []*project.Stage, int) {
 	p, code := loadProject(ctx, name, o, stderr)
 	if code != exitOK {
@@ -283,7 +312,7 @@ func findCommand(cmds []command, args []string, prefix string) (command, []strin
 	return command{}, nil, fmt.Errorf("unknown command %s; run %s --help to see the commands", name, prefix)
 }
 
-// flagBeforeCommand is the error for a flag in the place of a command.
+// flagBeforeCommand returns the error for a flag that comes before the command.
 func flagBeforeCommand(args []string, prefix string) error {
 	name := args[0]
 	f, ok := findFlag(name)
@@ -310,7 +339,7 @@ func flagBeforeCommand(args []string, prefix string) error {
 		strings.TrimSpace("winch "+rest[0]+" "+name+" "+v))
 }
 
-// options is a checked command line.
+// options is the parsed command line.
 type options struct {
 	hosts    []string
 	stages   []string
@@ -328,8 +357,8 @@ func (c command) usage() string {
 	return strings.TrimSpace("usage: winch " + c.name + " " + c.args)
 }
 
-// parse checks the flags and arguments of cmd. hasDash tells whether exec
-// had a --, and cmdline is what followed it.
+// parse parses the flags and arguments of cmd. hasDash reports whether
+// the command line of exec had a --, and cmdline is what followed it.
 func parse(cmd command, args []string, hasDash bool, cmdline []string) (options, error) {
 	usage := cmd.usage()
 	o, pos, err := parseFlags(cmd, args)

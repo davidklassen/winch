@@ -23,7 +23,7 @@ import (
 // Project is winch.yaml with the files it includes.
 type Project struct {
 	Name       string
-	Dir        string // the absolute path of the folder of winch.yaml
+	Dir        string // the absolute path of the directory of winch.yaml
 	SSHConfig  string // an absolute path, or ""
 	Recipients []string
 	Hosts      []*Host
@@ -32,7 +32,9 @@ type Project struct {
 	Stages     []*Stage
 	Handlers   []*Handler
 	Secrets    []*value.Value
-	PeerFacts  bool // one expression reads facts, and one uses hosts
+	// PeerFacts is true when one expression reads facts and one uses
+	// hosts. The run then reads the facts of every host.
+	PeerFacts bool
 	// Unbuilt has an error for each part of the project that winch loads
 	// and cannot run yet.
 	Unbuilt []error
@@ -70,21 +72,22 @@ type Stage struct {
 	Healthcheck *Healthcheck
 }
 
-// Healthcheck is the health check of a stage.
 type Healthcheck struct {
 	Command *value.Value // text or !tpl
 	Stable  time.Duration
 	Timeout time.Duration
 }
 
-// Handler is steps that run when a step that names it changed something.
+// A Handler is a list of steps that runs after a step that names it in
+// on_change changes something.
 type Handler struct {
 	Name  string
 	Pos   value.Pos
 	Steps []*Step
 }
 
-// Recipe is a use of a recipe file.
+// A Recipe is a recipe file. The steps that include the same file share
+// one Recipe; Step.Vars holds the values of each use.
 type Recipe struct {
 	Pos      value.Pos
 	Vars     []value.Entry // the defaults
@@ -96,16 +99,19 @@ type Recipe struct {
 
 // Step is a module step or a recipe step.
 type Step struct {
-	Pos       value.Pos
-	Name      *value.Value
-	Hosts     []string // nil for all hosts
-	When      *value.Value
-	Loop      *value.Value
-	OnChange  *Handler
-	Module    *module.Module
-	Fields    map[string]*value.Value
-	Files     map[string]string         // the absolute paths of the fields of a file type
-	Templates map[string]*eval.Template // the template files
+	Pos      value.Pos
+	Name     *value.Value
+	Hosts    []string // nil for all hosts
+	When     *value.Value
+	Loop     *value.Value
+	OnChange *Handler
+	Module   *module.Module
+	Fields   map[string]*value.Value
+	// Files maps each File or Template field to its absolute path, and
+	// Templates maps each Template field to its parsed file. A field whose
+	// path is an !expr or a !tpl has no entry in either map.
+	Files     map[string]string
+	Templates map[string]*eval.Template
 	Recipe    *Recipe
 	Vars      []value.Entry // the values for this use of the recipe
 
@@ -113,7 +119,7 @@ type Step struct {
 	reads   []read // the reads of the fields, in the scope of the step
 }
 
-// On tells whether the step runs on the host.
+// On reports whether the hosts of the step include h.
 func (s *Step) On(h *Host) bool {
 	return s.hostSet == nil || s.hostSet[h.Name]
 }
@@ -122,7 +128,10 @@ func (s *Step) On(h *Host) bool {
 type read struct {
 	name string
 	pos  value.Pos
-	host bool // through the vars of a host: a name without a value is nil
+	// host is set for a read through host.vars or the vars of an element of
+	// hosts. Such a read of a name that has no value gives nil, so it is
+	// not an error.
+	host bool
 }
 
 type loader struct {
@@ -174,7 +183,8 @@ func (l *loader) errorf(pos value.Pos, format string, args ...any) {
 	l.errs = append(l.errs, value.Errorf(pos, format, args...))
 }
 
-// fields checks that v is a map with no other keys.
+// fields reports whether v is a map. It adds an error for each key that
+// is not in keys.
 func (l *loader) fields(v *value.Value, what string, keys ...string) bool {
 	if v.Kind != value.Map {
 		l.errorf(v.Pos, "%s must be a map, not %s", what, v.Describe())
@@ -214,7 +224,12 @@ func (l *loader) duration(v *value.Value, what string) (time.Duration, bool) {
 		return 0, false
 	}
 	if d < 0 {
-		l.errorf(v.Pos, "%s %s is below zero", what, v.Str)
+		// A timeout of zero is an error too.
+		rule := "0 or more"
+		if what == "timeout" {
+			rule = "more than 0"
+		}
+		l.errorf(v.Pos, "%s must be %s, not %s", what, rule, v.Str)
 		return 0, false
 	}
 	return d, true
@@ -431,9 +446,24 @@ func (l *loader) varList(v *value.Value) []value.Entry {
 
 // name checks the name of a host, a group, or a stage.
 func (l *loader) name(pos value.Pos, what, name string) {
-	if strings.ContainsFunc(name, func(r rune) bool { return r == ',' || unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf) }) {
-		l.errorf(pos, "%s %q: a name cannot contain a comma, white space, a control character, or a Unicode format character", what, name)
+	for _, r := range name {
+		if r == ',' || unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf) {
+			l.errorf(pos, "%s %q has %s; a %s name cannot contain spaces, commas, or control characters", what, name, charName(r), what)
+			return
+		}
 	}
+}
+
+// charName names a character for a message, so that a space or a
+// control character can be seen.
+func charName(r rune) string {
+	switch r {
+	case ' ':
+		return "a space"
+	case ',':
+		return "a comma"
+	}
+	return strconv.Quote(string(r))
 }
 
 func (l *loader) projectName(pos value.Pos, name string) {
@@ -443,14 +473,13 @@ func (l *loader) projectName(pos value.Pos, name string) {
 	}
 	for _, r := range name {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-", r) {
-			l.errorf(pos, `name %s has %c; a name can only contain letters, digits, ".", "_", and "-", and cannot start with "."`,
-				name, r)
+			l.errorf(pos, `name %q has %s; a project name can only contain letters, digits, ".", "_", and "-"`,
+				name, charName(r))
 			return
 		}
 	}
 }
 
-// CheckName checks the rule for a variable name.
 func CheckName(name string) error {
 	ok := name != "" && (name[0] < '0' || name[0] > '9')
 	for _, r := range name {
@@ -464,7 +493,7 @@ func CheckName(name string) error {
 	return nil
 }
 
-// Names splits a list of names such as web, db1.
+// Names splits a comma-separated list of names, such as "web, db1".
 func Names(text string) ([]string, error) {
 	names := strings.Split(text, ",")
 	for i := range names {
@@ -495,7 +524,7 @@ func (l *loader) compile(v *value.Value, step *Step) {
 	case value.Secret:
 		l.p.Secrets = append(l.p.Secrets, v)
 		if !ageFile(v.Str) {
-			l.errorf(v.Pos, "!secret is not an age file in base64")
+			l.errorf(v.Pos, "this !secret is not an encrypted value; make one with winch secret encrypt")
 		}
 		return
 	case value.Expr:
@@ -560,7 +589,7 @@ func exprPos(v *value.Value, off int) value.Pos {
 	return pos
 }
 
-const itemError = "only the fields of a step with loop can read item"
+const itemError = "item can be read only in the name and the module of a step with loop"
 
 func exprError(v *value.Value, err error) error {
 	if e, ok := errors.AsType[*eval.Error](err); ok {
@@ -593,7 +622,7 @@ func (l *loader) stage(v *value.Value) *Stage {
 		case x.Kind != value.Int:
 			l.errorf(x.Pos, "parallelism must be a whole number, not %s", x.Describe())
 		case x.Int < 1:
-			l.errorf(x.Pos, "parallelism %d is below 1", x.Int)
+			l.errorf(x.Pos, "parallelism must be 1 or more, not %d", x.Int)
 		default:
 			st.Parallelism = x.Int
 		}
@@ -623,7 +652,7 @@ func (l *loader) stage(v *value.Value) *Stage {
 		if t := x.Get("timeout"); t != nil {
 			timeout = t.Str
 			if hc.Timeout, timeoutOK = l.duration(t, "timeout"); timeoutOK && hc.Timeout == 0 {
-				l.errorf(t.Pos, "timeout must be more than 0")
+				l.errorf(t.Pos, "timeout must be more than 0, not %s", t.Str)
 				timeoutOK = false
 			}
 		}
@@ -716,8 +745,8 @@ func (l *loader) step(v *value.Value) *Step {
 		if s := value.Suggest(e.Key, keys); s != "" {
 			l.errorf(e.KeyPos, "unknown key %s; did you mean %s?", e.Key, s)
 		} else {
-			l.errorf(e.KeyPos, "unknown key %s; a step has a module or recipe, and name, hosts, when, loop, "+
-				"on_change, or vars; run winch doc to see the modules", e.Key)
+			l.errorf(e.KeyPos, "unknown key %s; run winch doc to see the modules, and winch doc steps to see "+
+				"the other keys of a step", e.Key)
 		}
 		return nil
 	}
@@ -908,7 +937,7 @@ func (l *loader) moduleFields(s *Step, m *module.Module, v *value.Value) {
 	s.Files = map[string]string{}
 	s.Templates = map[string]*eval.Template{}
 	if v.Kind != value.Map {
-		l.errorf(v.Pos, "%s must be a map, not %s", m.Name, v.Describe())
+		l.errorf(v.Pos, "%s must be a map of its fields, such as %s: {%s: ...}, not %s", m.Name, m.Name, m.Main, v.Describe())
 		return
 	}
 	var names []string
@@ -985,13 +1014,15 @@ func (l *loader) fieldType(s *Step, f *module.Field, v *value.Value) {
 		case value.Bool:
 			x = v.Bool
 		}
-		if !f.Type.Fits(x) {
+		switch {
+		case f.Type == module.Command && x == "":
+			l.errorf(v.Pos, "%s is empty", f.Name)
+		case !f.Type.Fits(x):
 			bad(v)
 		}
 	}
 }
 
-// templateFile reads and compiles a template file.
 func (l *loader) templateFile(s *Step, field string, v *value.Value, path string) {
 	t, ok := l.files[path]
 	if !ok && !l.fileErrs[path] {
@@ -1044,7 +1075,7 @@ func (l *loader) filePosError(path, text string, err error) error {
 	return fmt.Errorf("%s: %w", path, err)
 }
 
-// unreadIn reports a value of a recipe that the recipe does not read.
+// unreadIn adds a "nothing reads" error for e when its name is not in reads.
 func (l *loader) unreadIn(e value.Entry, reads map[string]bool) {
 	if !reads[e.Key] {
 		l.unread = append(l.unread, &value.Error{Pos: e.KeyPos, Msg: nothingReads(e.Key, "vars."+e.Key, reads)})

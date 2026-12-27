@@ -26,7 +26,7 @@ import (
 	"github.com/davidklassen/winch/internal/remote"
 )
 
-// conn is the connection to a host, as the steps work on it.
+// conn is what a run needs from the connection to a host. Tests use a fake.
 type conn interface {
 	module.Host
 	Lost() error
@@ -92,7 +92,7 @@ type tail struct {
 func (t *tail) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
 	if len(t.buf) > 2*outputLimit {
-		// One byte more than the limit: it tells whether the cut is at
+		// Keep one byte more than the limit, to see whether the cut is at
 		// the start of a line.
 		t.buf = append(t.buf[:0], t.buf[len(t.buf)-outputLimit-1:]...)
 		t.cut = true
@@ -100,9 +100,8 @@ func (t *tail) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// text returns the last 64 KiB as the output shows text from a host.
-// After a cut, the text starts at the start of a line, when a line starts
-// in the last 64 KiB.
+// text returns the last 64 KiB of the output, cleaned for printing. When the
+// output was cut, the text begins at a line start if the last 64 KiB hold one.
 func (t *tail) text() string {
 	text, mark := t.buf, ""
 	if len(text) > outputLimit {
@@ -157,16 +156,16 @@ func factsMap(f helper.Facts) map[string]any {
 	}
 }
 
-// hostLine returns a line that starts with the host. The later lines of
-// a text of several lines have an indent of two spaces. The text can hold
-// a value of the project or text from the host, so its control characters
-// show as ?.
+// hostLine returns text prefixed with the host name. When text has several
+// lines, the lines after the first are indented by two spaces. text can hold a
+// project value or output from the host, so hostLine cleans it.
 func hostLine(host, text string) string {
 	return host + ": " + strings.ReplaceAll(clean(text), "\n", "\n  ")
 }
 
 func printPlan(stdout, stderr *stream, runs []*hostRun) {
-	// A title, or a line under a step, is one line.
+	// A title or a line under a step must stay on one line, so a newline
+	// in it shows as ?.
 	one := func(s string) string {
 		return strings.ReplaceAll(clean(s), "\n", "?")
 	}
@@ -289,15 +288,14 @@ func isTerminal(f any) bool {
 	return ok && term.IsTerminal(int(file.Fd()))
 }
 
-// connect connects to the hosts at the same time, takes the selected
-// ones for the run, and reads the facts. It returns one hostRun for each
-// host, in the order of hosts.
+// connect dials all hosts in parallel, locks the selected ones, and reads the
+// facts of each. It returns one hostRun per host, in the order of hosts.
 func connect(ctx context.Context, name string, p *project.Project, hosts, selected []*project.Host, o options, helpers map[string]remote.Helper, pr *progress) []*hostRun {
 	who, _ := os.Hostname()
 	if u, err := user.Current(); err == nil {
 		who = u.Username + "@" + who
 	}
-	lock := fmt.Sprintf("winch %s of %s by %s since %s", name, p.Name, who,
+	lock := fmt.Sprintf("winch %s of %s, started by %s at %s", name, p.Name, who,
 		time.Now().UTC().Format("2006-01-02 15:04:05 UTC"))
 	state := path.Join(helper.Dir, "projects", p.Name)
 	texts := secretTexts(p.Plaintexts())
@@ -316,7 +314,8 @@ func connect(ctx context.Context, name string, p *project.Project, hosts, select
 				return
 			}
 			r.conn = &connHost{Conn: c, state: state, texts: texts, last: pr.output(h.Name)}
-			// A host outside --hosts only gives its facts.
+			// A host outside --hosts is read only for its facts, so it
+			// is not locked.
 			if slices.Contains(selected, h) {
 				err = c.Lock(ctx, lock)
 			}
@@ -335,8 +334,6 @@ func connect(ctx context.Context, name string, p *project.Project, hosts, select
 // makePlans makes the plan of each host of runs. all are the hosts whose
 // facts the expressions can read.
 func makePlans(ctx context.Context, p *project.Project, stages []*project.Stage, all, runs []*hostRun, pr *progress) {
-	// The expressions run for one host after the other: the hosts share
-	// the values of the project.
 	facts := map[string]map[string]any{}
 	for _, r := range all {
 		if r.failed() == "" {
@@ -349,8 +346,6 @@ func makePlans(ctx context.Context, p *project.Project, stages []*project.Stage,
 			vs.Unread(r.host.Name, r.err)
 		}
 	}
-	// The hosts whose facts were read get a plan, also when Resolve
-	// then gives them errors.
 	var wg sync.WaitGroup
 	for _, r := range runs {
 		if r.failed() != "" {
@@ -364,7 +359,11 @@ func makePlans(ctx context.Context, p *project.Project, stages []*project.Stage,
 		})
 	}
 	wg.Wait()
+	// ready is fixed before Resolve, so a host gets a plan even when
+	// Resolve reports errors for it.
 	ready := slices.DeleteFunc(slices.Clone(runs), func(r *hostRun) bool { return r.failed() != "" })
+	// Resolve runs for one host at a time, because the hosts share the
+	// values of the project.
 	for _, r := range ready {
 		r.steps, r.planErrs = plan.Resolve(vs.Host(r.host), r.host, p, stages, r.pending)
 	}
@@ -373,7 +372,8 @@ func makePlans(ctx context.Context, p *project.Project, stages []*project.Stage,
 			r.plan = plan.Check(ctx, r.conn, r.steps, r.pending, func(s *plan.Step) { pr.at(r.host.Name, s.Prefix()+s.Title) })
 			pr.at(r.host.Name, "")
 			r.planErrs = append(r.planErrs, r.plan.Errs...)
-			// Without the connection, every step has the same error.
+			// When the connection is lost, every step fails with the same error,
+			// so the host shows that error once.
 			if lost := r.conn.Lost(); lost != nil {
 				r.fail(ctx, lost)
 			}
@@ -382,8 +382,9 @@ func makePlans(ctx context.Context, p *project.Project, stages []*project.Stage,
 	wg.Wait()
 }
 
-// approved tells whether apply goes on after the plan: with --yes, or
-// with the answer of the person. Without both it returns exitUsage.
+// approved reports whether apply may go on after the plan: --yes was
+// given, or the user answered yes. Without --yes and without a terminal
+// to ask in, it returns exitUsage.
 func approved(ctx context.Context, o options, stdin io.Reader, stdout, stderr *stream) (bool, int) {
 	if o.yes {
 		fmt.Fprintln(stdout)
@@ -409,7 +410,8 @@ func applyStages(ctx context.Context, stages []*project.Stage, runs []*hostRun, 
 		if at < 0 && ctx.Err() == nil {
 			continue
 		}
-		// After Ctrl-C, fail makes the error interrupted.
+		// No host failed, so Ctrl-C stopped the run. When a host failed and
+		// Ctrl-C came too, fail reports interrupted.
 		err := errInterrupted
 		if at >= 0 {
 			err = fmt.Errorf("%w: %s failed in stage %s", errNotStarted, runs[at].host.Name, st.Title)
@@ -424,9 +426,10 @@ func applyStages(ctx context.Context, stages []*project.Stage, runs []*hostRun, 
 	}
 }
 
-// applyStage applies one stage on the hosts, in host order, on as many at
-// one time as the parallelism of the stage says. These first hosts always
-// start. A host after them does not start after a host failed.
+// applyStage applies one stage to the hosts in order, on at most
+// st.Parallelism hosts at a time. The first st.Parallelism hosts always
+// start. A later host does not start once a host has failed. A
+// Parallelism of 0 means all hosts.
 func applyStage(ctx context.Context, st *project.Stage, runs []*hostRun, pr *progress) {
 	first := cmp.Or(st.Parallelism, len(runs))
 	free := make(chan struct{}, first)
@@ -464,9 +467,10 @@ func applyHost(ctx context.Context, st *project.Stage, r *hostRun, pr *progress)
 	}
 }
 
-// applyLine returns the line of apply for a step of a host: its change,
-// or already in place when c is nil. The line of a record that apply
-// removed has no stage.
+// applyLine returns the line that apply prints for a step: its mark and
+// title, or "already in place" when c is nil. A step without a stage
+// stands for a record of a pending handler that apply removed; its line
+// is the title alone.
 func applyLine(stdout *stream, host string, s *plan.Step, c *module.Change) string {
 	if s.Stage == nil {
 		return host + ": " + clean(s.Title) + "\n"
@@ -479,7 +483,8 @@ func applyLine(stdout *stream, host string, s *plan.Step, c *module.Change) stri
 }
 
 func runPlan(ctx context.Context, name string, p *project.Project, selected []*project.Host, stages []*project.Stage, o options, stdin io.Reader, stdout, stderr *stream, helpers map[string]remote.Helper) int {
-	// The facts of every host, when an expression reads the facts of hosts.
+	// When an expression reads the facts of other hosts, winch connects
+	// to every host of the project, not only to the selected ones.
 	hosts := selected
 	if p.PeerFacts {
 		hosts = p.Hosts
@@ -491,8 +496,8 @@ func runPlan(ctx context.Context, name string, p *project.Project, selected []*p
 	return planHosts(ctx, name, p, all, selected, stages, o, stdin, pr)
 }
 
-// planHosts makes and prints the plans of the selected hosts, and
-// applies them for winch apply. all are the hosts after the connect.
+// planHosts makes and prints the plans of the selected hosts, and applies them
+// for winch apply. all holds every host that connect dialed.
 func planHosts(ctx context.Context, name string, p *project.Project, all []*hostRun, selected []*project.Host, stages []*project.Stage, o options, stdin io.Reader, pr *progress) int {
 	stdout, stderr := pr.stdout, pr.stderr
 	var runs []*hostRun

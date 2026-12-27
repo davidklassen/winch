@@ -10,7 +10,8 @@ import (
 	"github.com/davidklassen/winch/internal/eval"
 )
 
-// hidden shows in place of a removed line that can hold a secret.
+// hidden is the text that the plan shows in place of a removed line that
+// can hold a secret.
 const hidden = "(line hidden: may hold a secret)"
 
 const noNewline = `\ No newline at end of file`
@@ -21,7 +22,8 @@ func lines(content []eval.Piece) []line {
 	var out []line
 	var cur line
 	for _, p := range content {
-		// A secret part without text is a part of the line around it.
+		// An empty secret piece still makes the line that it is in a line
+		// with a secret.
 		if p.Text == "" && p.Secret {
 			cur = append(cur, p)
 		}
@@ -77,7 +79,7 @@ func (l line) shown() string {
 	return b.String()
 }
 
-// fits tells whether old can be this line with other values of its
+// fits reports whether old can be this line with other values of its
 // secrets: the plain parts are equal, and a secret part matches any text.
 // A line that is only a secret, or a secret and white space, fits no line.
 func (l line) fits(old string) bool {
@@ -126,9 +128,9 @@ func binary(content []byte) bool {
 	return !utf8.Valid(content) || bytes.IndexByte(content, 0) >= 0
 }
 
-// planDiff returns the lines that the plan shows for a change of the content
-// of a file from old to content. rec is the record of the file, or nil.
-// A line that comes from the host passes hide.
+// planDiff returns the diff lines that the plan shows when the content of
+// a file changes from old to content. rec is the record of the file, or
+// nil. hide filters each line that comes from the host.
 func planDiff(old []byte, content []eval.Piece, rec *record, hide func(string) string) []string {
 	a := slices.Collect(strings.Lines(string(old)))
 	newLines := lines(content)
@@ -158,9 +160,9 @@ func planDiff(old []byte, content []eval.Piece, rec *record, hide func(string) s
 	}
 
 	ops := diff(a, b)
-	// The removed lines, by the text that the plan shows for them: an
-	// added line with a secret that looks like one of them, and is not
-	// one of them, has another secret.
+	// gone maps the text that the plan shows for a removed line to the real
+	// lines behind it. An added line with a secret that shows the same text,
+	// and is none of those real lines, has a new secret value.
 	gone := map[string][]string{}
 	i := 0
 	for _, op := range ops {
@@ -207,8 +209,8 @@ func planDiff(old []byte, content []eval.Piece, rec *record, hide func(string) s
 	return out
 }
 
-// span writes the lines of one side of a hunk as git diff does. start is
-// the number of lines before the hunk.
+// span formats the line range of one side of a hunk as git diff does.
+// start is the number of lines before the hunk.
 func span(start, count int) string {
 	switch count {
 	case 0:
@@ -219,9 +221,9 @@ func span(start, count int) string {
 	return fmt.Sprintf("%d,%d", start+1, count)
 }
 
-// diff returns how a turns into b: for each step, ' ' keeps a line, '-'
-// removes a line of a, and '+' adds a line of b. It is the algorithm of
-// Myers, with the removed lines of a change before the added ones.
+// diff returns the edit script that turns a into b: ' ' keeps a line, '-'
+// removes a line of a, and '+' adds a line of b. It uses the Myers
+// algorithm and puts the removed lines of a change before the added ones.
 func diff(a, b []string) []byte {
 	pre := 0
 	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
@@ -240,8 +242,8 @@ func diff(a, b []string) []byte {
 	// trace[d] is v before round d, from diagonal -d to d: the part that
 	// the round reads.
 	var trace [][]int
-	// down tells whether the path to diagonal k at round d comes from
-	// diagonal k+1, by a line of b. at(k) is v on diagonal k.
+	// down reports whether the path to diagonal k at round d comes from
+	// diagonal k+1, by adding a line of b. at(k) is v on diagonal k.
 	down := func(at func(int) int, d, k int) bool {
 		return k == -d || (k != d && at(k-1) < at(k+1))
 	}

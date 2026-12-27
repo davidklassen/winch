@@ -35,7 +35,7 @@ h1: + file /etc/motd
 }
 
 // Secrets in output: a value of the project shows by its label, so a
-// value that is written in plain shows as it is, also when a secret has
+// value that is written in plain shows as it is, even when a secret has
 // the same text.
 func TestPlainValuePassesNoFilter(t *testing.T) {
 	withSecret(t, "hunter2", "steps:\n  - cmd: {command: echo hunter2}\n    when: !expr 'vars.pw != \"\"'\n")
@@ -94,8 +94,8 @@ const secretHandlers = `handlers:
 `
 
 // secretHost returns a host for the steps of secretSteps. rng chooses
-// which files it has, and how its commands and its writes end. Nothing on
-// the host and nothing that it prints holds the secret.
+// which files it has, and how its commands and its writes end. Some
+// paths hold the secret, but no file content and no command output does.
 func secretHost(rng *rand.Rand, pw string) memHost {
 	h := modtest.New()
 	for _, f := range [][2]string{
@@ -110,7 +110,7 @@ func secretHost(rng *rand.Rand, pw string) memHost {
 	}
 	results := []modtest.Result{
 		{}, {}, {}, {Code: 1}, {Code: 3, Output: "boom\nmore\n", Stderr: "warn\ntwice\n"}, {Err: helper.ErrLimit}, {Err: helper.ErrNoUser},
-		{Err: helper.ErrNoDir}, {Err: helper.ErrNotDir}, {Err: helper.ErrLink}, {Err: errors.New("the helper stopped")},
+		{Err: helper.ErrNoDir}, {Err: helper.ErrNotDir}, {Err: helper.ErrLink}, {Err: errors.New("winch's helper on the host was stopped; run winch again")},
 	}
 	for _, script := range []string{"check " + pw, "deploy " + pw, "init " + pw + "\nsecond line", "reload", "test " + pw,
 		"true", "echo " + pw, "echo b", "in " + pw, "plain"} {
@@ -122,8 +122,9 @@ func secretHost(rng *rand.Rand, pw string) memHost {
 
 // Secrets in output: two projects that differ only in the values of
 // their secrets print the same bytes, in the plan, in apply, and in the
-// errors of steps that fail. The hosts print no secret, so no filter
-// hides a message that is built from the real text of a value.
+// errors of steps that fail. The hosts print no secret, so the filter
+// has nothing to hide: a message that winch builds from the real value
+// of a secret shows in the output and fails the test.
 func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {
@@ -142,7 +143,8 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 			rng := rand.New(rand.NewPCG(seed, 0))
 			var b strings.Builder
 			for stage := range 1 + rng.IntN(2) {
-				// One host at a time, so that the lines of apply have one order.
+				// One host at a time, so that apply prints its lines in
+				// a fixed order.
 				b.WriteString("  - parallelism: 1\n")
 				if rng.IntN(2) == 0 {
 					fmt.Fprintf(&b, "    name: s%d\n", stage)

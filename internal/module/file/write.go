@@ -10,9 +10,8 @@ import (
 	"github.com/davidklassen/winch/internal/module"
 )
 
-// newDir returns the topmost directory above the path of a step that
-// does not exist, with its secrets hidden, or "" when the directory of
-// the path exists.
+// newDir returns the topmost missing directory above the path of a step,
+// with its secrets hidden. It returns "" when the parent directory exists.
 func newDir(ctx context.Context, h module.Host, p module.Value) (string, error) {
 	found := ""
 	dir, shown := path.Dir(p.Real), path.Dir(p.Shown)
@@ -32,14 +31,14 @@ func newDir(ctx context.Context, h module.Host, p module.Value) (string, error) 
 	return found, nil
 }
 
-// shownFile are the values of a file that a step writes, as an error
-// shows them.
+// shownFile holds the path, owner, and group of a file with their secrets
+// hidden, for error messages.
 type shownFile struct {
 	path, owner, group string
 }
 
-// writeFile writes a file. The error of a Validate command that failed has
-// the output of the command.
+// writeFile writes a file. When the Validate command fails, the error
+// includes its output.
 func writeFile(ctx context.Context, h module.Host, f helper.File, shown shownFile) error {
 	code, output, err := h.Write(ctx, f)
 	v, validate := errors.AsType[*helper.ValidateError](err)
@@ -47,19 +46,19 @@ func writeFile(ctx context.Context, h module.Host, f helper.File, shown shownFil
 	case validate:
 		return module.CommandError("validate", 0, output, module.LimitError(v.Err, ""))
 	case errors.Is(err, helper.ErrNoUser):
-		return fmt.Errorf("no user %s on the host", shown.owner)
+		return fmt.Errorf("user %s does not exist on the host", shown.owner)
 	case errors.Is(err, helper.ErrNoGroup):
-		return fmt.Errorf("no group %s on the host", shown.group)
+		return fmt.Errorf("group %s does not exist on the host", shown.group)
 	case err != nil:
 		return fmt.Errorf("write %s: %w", shown.path, err)
 	}
 	return module.CommandError("validate", code, output, nil)
 }
 
-// writeRecorded writes a file, and its record before it: when winch stops
-// between the two, the file has a record that does not match it, and the
-// plan hides its lines. rec is the record that the file has, and next the
-// one that it gets. Either can be nil.
+// writeRecorded writes the record of a file and then the file. When winch
+// stops between the two, the record does not match the file, and the plan
+// hides the removed lines of the file. rec is the record that the file has
+// now, and next is its new record. Either can be nil.
 func writeRecorded(ctx context.Context, h module.Host, f helper.File, shown shownFile, rec, next *record) error {
 	if next != nil {
 		if err := writeRecord(ctx, h, f.Path, next); err != nil {

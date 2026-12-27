@@ -33,23 +33,19 @@ func (v Value) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, v.String()
 // gives the text.
 type Secret struct{ text string }
 
-// NewSecret returns the plaintext text as a Secret.
 func NewSecret(text string) Secret { return Secret{text} }
 
-// Reveal returns the plaintext.
 func (s Secret) Reveal() string { return s.text }
 
 // String gives (secret), as GoString, Error, and Format do, so that no
 // print of a Secret shows the plaintext.
 func (s Secret) String() string { return "(secret)" }
 
-// GoString gives (secret).
 func (s Secret) GoString() string { return "(secret)" }
 
 // Error gives (secret), for a Secret that ends up in an error.
 func (s Secret) Error() string { return "(secret)" }
 
-// Format prints (secret) for every verb.
 func (s Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "(secret)") }
 
 // Label marks the secret parts of a value.
@@ -61,13 +57,12 @@ type Label struct {
 	Pieces []Piece           // the text of a string, when part of it is secret
 }
 
-// Piece is a part of a text.
+// Piece is a run of text that is either plain or secret.
 type Piece struct {
 	Text   string
 	Secret bool
 }
 
-// Format prints the text of a piece, or (secret) for a secret piece.
 func (p Piece) Format(f fmt.State, _ rune) {
 	if p.Secret {
 		_, _ = io.WriteString(f, "(secret)")
@@ -76,10 +71,10 @@ func (p Piece) Format(f fmt.State, _ rune) {
 	_, _ = io.WriteString(f, p.Text)
 }
 
-// SecretLabel marks a whole value as secret.
 func SecretLabel() *Label { return &Label{Secret: true} }
 
-// HasSecret tells whether any part of the value is secret.
+// HasSecret reports whether any part of the value is secret. A nil
+// label has no secret.
 func (l *Label) HasSecret() bool {
 	if l == nil {
 		return false
@@ -100,11 +95,11 @@ func (l *Label) HasSecret() bool {
 	return slices.ContainsFunc(l.Elems, (*Label).HasSecret)
 }
 
-// pieces returns the text of a value in parts, each plain or secret. The
-// Pieces of a label are the parts of one text. An expression such as
-// a ? b : c gives its value the labels of both b and c, so the text can
-// be another one: it is then secret as a whole. The text that the parts
-// hold is always the text of the value.
+// pieces splits the text of a value into plain and secret pieces.
+// l.Pieces was made for one text, but an expression such as a ? b : c
+// can give the label of b to the value of c. When l.Pieces does not
+// join to text, the whole text is one piece, secret if l has a secret.
+// So the returned pieces always join to text.
 func (l *Label) pieces(text string) []Piece {
 	if l != nil && l.Pieces != nil && join(l.Pieces) == text {
 		return l.Pieces
@@ -112,7 +107,8 @@ func (l *Label) pieces(text string) []Piece {
 	return []Piece{{Text: text, Secret: l.HasSecret()}}
 }
 
-// whole marks the value as secret when any part of it is.
+// whole returns a label that makes the whole value secret when any
+// part of it is, or else nil.
 func (l *Label) whole() *Label {
 	if l.HasSecret() {
 		return SecretLabel()
@@ -120,7 +116,7 @@ func (l *Label) whole() *Label {
 	return nil
 }
 
-// key returns the label of the entry key of a map.
+// key returns the label of the entry of a map with the key k.
 func (l *Label) key(k string) *Label {
 	if l == nil || l.Secret || l.Pieces != nil {
 		return l.whole()

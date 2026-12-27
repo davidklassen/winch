@@ -12,7 +12,6 @@ import (
 	"github.com/davidklassen/winch/internal/module/modtest"
 )
 
-// noHide passes text from the host as it is.
 func noHide(s string) string { return s }
 
 func plain(s string) []eval.Piece { return []eval.Piece{{Text: s}} }
@@ -116,12 +115,12 @@ func TestDiffSecrets(t *testing.T) {
 		{"the file matches its record", "workers = 2\nAPI_KEY=old-key\nmode = fast\n", recordOf(t, written),
 			pieces("workers = 4\nAPI_KEY=<new-key>\n"),
 			[]string{"@@ -1,3 +1,2 @@", "-workers = 2", "-API_KEY=(secret)", "-mode = fast", "+workers = 4", "+API_KEY=(secret) (secret value changed)"}},
-		// Rule 1 also when the new content has no secret.
+		// Rule 1 applies even when the new content has no secret.
 		{"the file matches its record, and the secret goes", "workers = 2\nAPI_KEY=old-key\nmode = fast\n", recordOf(t, written),
 			pieces("workers = 2\nmode = fast\n"),
 			[]string{"@@ -2 +1,0 @@", "-API_KEY=(secret)"}},
-		// Rule 2 and 3: someone changed the file, so its lines can hold any
-		// secret. A line shows only as a new line that it fits.
+		// Rules 2 and 3: someone changed the file, so its lines can hold any
+		// secret. A removed line shows as a new line that it fits, or is hidden.
 		{"the file differs from its record", "workers = 9\nAPI_KEY=other\nDEBUG=hunter2\n", recordOf(t, written),
 			pieces("workers = 4\nAPI_KEY=<new-key>\n"),
 			[]string{"@@ -1,3 +1,2 @@", "-" + hidden, "-API_KEY=(secret)", "-" + hidden, "+workers = 4", "+API_KEY=(secret) (secret value changed)"}},
@@ -154,7 +153,6 @@ func TestDiffSecrets(t *testing.T) {
 			[]string{"@@ -1 +1 @@", "-url=http://(secret):(secret)@h/db", "+url=http://(secret):(secret)@h/db (secret value changed)"}},
 		{"plain parts differ", "url=http://u:p@other/db\n", nil, pieces("url=http://<u>:<p>@h/db\n"),
 			[]string{"@@ -1 +1 @@", "-" + hidden, "+url=http://(secret):(secret)@h/db"}},
-		// A record that does not match, and new content without a secret.
 		{"a record, new content without a secret", "a\nb\n", recordOf(t, written), pieces("a\nc\n"),
 			[]string{"@@ -2 +2 @@", "-" + hidden, "+c"}},
 	}
@@ -214,8 +212,8 @@ func TestWriteRecord(t *testing.T) {
 	if !strings.HasPrefix(path, "/var/lib/winch/projects/test/secrets/") {
 		t.Errorf("the record is at %q", path)
 	}
-	// Its new directories are for root only too. Those of the file are
-	// not.
+	// The new directories of the record are for root only too. The new
+	// directories of the file are not.
 	if !slices.Equal(h.Private, []string{path}) {
 		t.Errorf("the writes with private directories are %q", h.Private)
 	}
@@ -235,7 +233,7 @@ func TestWriteRecord(t *testing.T) {
 	}
 	h.Files[path].Content = saved
 
-	// The record goes after the file is written without the secret.
+	// winch deletes the record after it writes the file without the secret.
 	h.Log = nil
 	if err := write(t, h, f, pieces("plain\n"), rec); err != nil {
 		t.Fatal(err)
@@ -309,10 +307,10 @@ func TestWriteValidateFails(t *testing.T) {
 	if got, _ := readRecord(t.Context(), h, "/etc/app.conf"); got == nil || !got.matches([]byte("KEY=old\n")) {
 		t.Errorf("the record after a failed validate: %+v", got)
 	}
-	// A command that did not end by itself.
+	// A command that timed out.
 	h.Commands["app -t"] = modtest.Result{Err: helper.ErrLimit, Output: "waiting\n"}
 	err = write(t, h, helper.File{Path: "/etc/app.conf", Validate: "app -t"}, pieces("KEY=1\n"), nil)
-	if err == nil || err.Error() != "validate: the command ran longer than its limit of 10m: waiting" {
+	if err == nil || err.Error() != "validate: the command timed out after 10m: waiting" {
 		t.Errorf("got %v", err)
 	}
 	// An error of the write is not an error of validate. Its message
@@ -320,8 +318,8 @@ func TestWriteValidateFails(t *testing.T) {
 	shown := shownFile{path: "/etc/(secret)", owner: "(secret)", group: "g(secret)"}
 	file := helper.File{Path: "/etc/hunter2", Owner: "hunter3", Group: "ghunter4", Validate: "app -t"}
 	for cause, want := range map[error]string{
-		helper.ErrNoUser:                "no user (secret) on the host",
-		helper.ErrNoGroup:               "no group g(secret) on the host",
+		helper.ErrNoUser:                "user (secret) does not exist on the host",
+		helper.ErrNoGroup:               "group g(secret) does not exist on the host",
 		errors.New("permission denied"): "write /etc/(secret): permission denied",
 	} {
 		h.WriteErr = cause
@@ -338,8 +336,8 @@ type hiding struct{ *modtest.Host }
 func (hiding) Hide(s string) string { return strings.ReplaceAll(s, "hunter2", "(secret)") }
 
 // Secrets in output: the filter runs on the old lines of a file when
-// they become lines of a diff, also on the lines of a record. winch
-// compares the real content. A new line shows by its label, also when a
+// they become lines of a diff, and on the lines of a record too. winch
+// compares the real content. A new line shows by its label, even when a
 // secret has the same text.
 func TestDiffFiltersOldLines(t *testing.T) {
 	hide := hiding{}.Hide

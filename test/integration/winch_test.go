@@ -24,8 +24,9 @@ import (
 	"github.com/davidklassen/winch/internal/vmtest"
 )
 
-// project writes a project in a new folder and returns the folder. Its SSH
-// config knows the VMs of the lab, and after them the hosts in sshConfig.
+// project writes a project to a new directory and returns the directory.
+// Its SSH config has the hosts in sshConfig first, and then includes the
+// config of the lab's VMs.
 func project(t *testing.T, yaml, sshConfig string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -89,7 +90,7 @@ func TestExec(t *testing.T) {
 		check(t, code, stdout, stderr, 3, "out\n", "err\n")
 	})
 
-	// Output: what exec saves has the same bytes as on the host.
+	// Output: into a pipe, the stdout of the command passes byte for byte.
 	t.Run("a binary file", func(t *testing.T) {
 		sum := vm.MustRun(t, `{ head -c 300000 /dev/urandom; printf 'a\r\n\033[31mlast'; } >/tmp/binary; sha256sum </tmp/binary`)
 		code, stdout, stderr := winch(t, dir, "", "exec", "exec", "--", "cat /tmp/binary")
@@ -105,7 +106,7 @@ func TestExec(t *testing.T) {
 			os.Getenv("WINCH_BIN"), "exec", "exec", "--", `cat; printf 'a\033[31mb\n'; printf 'c\033[0md\n' >&2`)
 		cmd.Dir = dir
 		out, err := cmd.Output()
-		// The terminal has stdout and stderr in the order they came.
+		// stdout and stderr share the terminal, so either line can come first.
 		got := strings.ReplaceAll(string(out), "\r", "")
 		if err != nil || got != "a?[31mb\nc?[0md\n" && got != "c?[0md\na?[31mb\n" {
 			t.Errorf("got %q, %v", got, err)
@@ -136,8 +137,8 @@ func TestExec(t *testing.T) {
 		vm.MustRun(t, "pkill -x sleep")
 	})
 
-	// Failures: a closed terminal stops winch as Ctrl-C does, and winch
-	// stops the command, also when the command does not read a large stdin.
+	// Order on a host: SIGHUP acts as Ctrl-C. Modules: winch then stops the
+	// command, even when the command has not read all of a large stdin.
 	t.Run("SIGHUP", func(t *testing.T) {
 		cmd, stderr := startWinch(t, dir, strings.Repeat("x", 1<<20), "exec", "exec", "--", "echo started; sleep 1234")
 		if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
@@ -190,15 +191,15 @@ func TestExec(t *testing.T) {
 	t.Run("--timeout", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "--timeout", "2s", "exec", "--",
 			`trap "echo bye; exit" TERM; setsid sleep 4321 >/dev/null 2>&1 & sleep 1234 & wait`)
-		check(t, code, stdout, stderr, 255, "bye\n", "exec: the command ran longer than its limit of 2s\n")
+		check(t, code, stdout, stderr, 255, "bye\n", "exec: the command timed out after 2s\n")
 		if got := vm.MustRun(t, "pgrep -x -a sleep; pkill -x sleep"); !strings.HasSuffix(got, " sleep 4321\n") || strings.Count(got, "\n") != 1 {
 			t.Errorf("the processes that still run: %q", got)
 		}
 	})
 
-	// Secrets in output: on one host, a stream that goes to a pipe or a
-	// file is exact. At a terminal, and on several hosts, a value of a
-	// secret shows as (secret), also when it has several lines.
+	// Secrets in output: on one host, a stream that goes to a pipe or a file
+	// passes byte for byte. At a terminal, and on several hosts, the value of
+	// a secret shows as (secret), even when it has several lines.
 	t.Run("secrets", func(t *testing.T) {
 		id, err := age.GenerateHybridIdentity()
 		if err != nil {
@@ -226,7 +227,7 @@ func TestExec(t *testing.T) {
 		run := func(name string, args ...string) (int, string, string) {
 			cmd := exec.CommandContext(t.Context(), name, args...)
 			cmd.Dir = dir
-			// The terminal of python3 would show its stdin.
+			// Under pty.spawn the terminal would echo the stdin into the output.
 			if name != "python3" {
 				cmd.Stdin = strings.NewReader(text)
 			}
@@ -296,7 +297,7 @@ func TestExec(t *testing.T) {
 }
 
 // hostsYAML has the VMs one and two, a host that refuses the connection,
-// and more names for the VM one.
+// a host that accepts it and sends nothing, and more names for the VM one.
 const hostsYAML = `hosts:
   two: {groups: [vms]}
   down: {}
@@ -362,6 +363,7 @@ Host shared
 		}
 	})
 
+	// Output: each host gets all of stdin.
 	t.Run("a group, and stdin for every host", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "in\n", "exec", "vms", "--", "cat - /etc/number; [ $(cat /etc/number) = 1 ]")
 		check(t, code, stdout, stderr, 1, "two: in\ntwo: 2\none: in\none: 1\n", "two: exit status 1\n")
@@ -376,6 +378,8 @@ Host shared
 		}
 	})
 
+	// Output: exec on a group with one host prints as on one host, with
+	// no host prefix.
 	t.Run("a group with one host", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "--user", "admin", "alone", "--", "cat /etc/number")
 		check(t, code, stdout, stderr, 0, "1\n", "")
@@ -388,7 +392,8 @@ Host shared
 		if code != 255 || stdout != "" || !ok {
 			t.Fatalf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
-		// The option answers the question that ssh asks a person.
+		// The fix makes ssh ask a person about the host key. accept-new
+		// answers for the test.
 		if out, err := exec.Command("sh", "-c", fix+" -o StrictHostKeyChecking=accept-new true").CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v: %s", fix, err, out)
 		}
@@ -396,6 +401,8 @@ Host shared
 		check(t, code, stdout, stderr, 0, "1\n", "")
 	})
 
+	// Connection: a key that needs a passphrase makes the host unreachable,
+	// and the error names the fix.
 	t.Run("a key that needs a passphrase", func(t *testing.T) {
 		one.MustRun(t, "useradd -m locked")
 		code, stdout, stderr := winch(t, dir, "", "exec", "--user", "locked", "locked", "--", "true")
@@ -411,8 +418,8 @@ Host shared
 		check(t, code, stdout, stderr, 0, "1\n", "")
 	})
 
-	// Hosts: a host name that starts with - is not an option of ssh. As an
-	// option, -V makes ssh print its version and exit with 0.
+	// A host name that starts with - is not an option of ssh. As an option,
+	// -V makes ssh print its version and exit with 0.
 	t.Run("a name like an option", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "option", "--", "true")
 		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "-V: unreachable: ") {
@@ -428,7 +435,7 @@ Host shared
 	})
 
 	// Connection: a host that accepts the connection and sends nothing is
-	// unreachable after 15 seconds.
+	// unreachable. ssh gives up after its ConnectTimeout of 15 seconds.
 	t.Run("a host that sends nothing", func(t *testing.T) {
 		start := time.Now()
 		code, stdout, stderr := winch(t, dir, "", "exec", "silent", "--", "true")
@@ -470,7 +477,7 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 		}
 		one.MustRun(t, "rm /root/.bashrc && chsh -s /usr/sbin/nologin nosudo")
 		code, stdout, stderr := winch(t, dir, "", "exec", "nosudo", "--", "true")
-		check(t, code, stdout, stderr, 255, "", "nosudo: the login did not run winch's command: This account is currently not available.\n")
+		check(t, code, stdout, stderr, 255, "", "nosudo: ssh logged in, but the host did not run winch's command; it printed: This account is currently not available.\n")
 		one.MustRun(t, "chsh -s /bin/bash nosudo")
 	})
 
@@ -529,8 +536,8 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 		}
 	})
 
-	// Connection: plan and apply connect to the hosts they select, and take
-	// each for the run.
+	// Connection: plan and apply connect to the hosts they select, and each
+	// run holds its hosts.
 	t.Run("plan and apply connect", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "plan", "--hosts", "plan")
 		check(t, code, stdout, stderr, 0, "1 host: 0 to change, 1 unchanged\n", "")
@@ -552,15 +559,15 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 			t.Fatal(err)
 		}
 		code, stdout, stderr := winch(t, dir, "", "plan")
-		held := regexp.MustCompile(`^plan: the run of a test\?\[31m is running on this host; if it is gone, run sudo kill (\d+) on the host\n\n$`).FindStringSubmatch(stderr)
+		held := regexp.MustCompile(`^plan: another winch is running on this host: the run of a test\?\[31m; if that run has ended, run sudo kill (\d+) on the host\n\n$`).FindStringSubmatch(stderr)
 		if code != 1 || stdout != "2 hosts: 0 to change, 1 unchanged, 1 failed\n" || held == nil {
 			t.Fatalf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		if got := state(peer); got != "bin\nlock\n" {
 			t.Errorf("the state of the other host: %q", got)
 		}
-		// The command of the run that holds the host stops with its helper.
-		go conn.Run(t.Context(), "sleep 1234", time.Minute, strings.NewReader(""), io.Discard, io.Discard) //nolint:errcheck // the helper ends under it
+		// Killing the helper of the other run also stops the command it runs.
+		go conn.Run(t.Context(), "sleep 1234", time.Minute, strings.NewReader(""), io.Discard, io.Discard) //nolint:errcheck // the test kills the helper while this runs
 		vm.MustRun(t, "until pgrep -x sleep; do sleep 0.1; done; kill "+held[1])
 		code, stdout, stderr = winch(t, dir, "", "plan")
 		check(t, code, stdout, stderr, 0, "2 hosts: 0 to change, 2 unchanged\n", "")
@@ -581,8 +588,8 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 		vm.MustRun(t, "mv /etc/os-release.off /etc/os-release")
 	})
 
-	// Facts: when an expression reads .facts of hosts, winch reads the
-	// facts of every host, and takes only the hosts of --hosts for the run.
+	// Facts: when an expression reads .facts of hosts, winch reads the facts
+	// of every host, but the run holds only the hosts of --hosts.
 	t.Run("the facts of hosts outside --hosts", func(t *testing.T) {
 		peer.MustRun(t, "rm -r /var/lib/winch")
 		code, stdout, stderr := winch(t, dir, "", "plan", "--hosts", "plan")

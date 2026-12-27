@@ -15,28 +15,28 @@ import (
 	"github.com/davidklassen/winch/internal/project"
 )
 
-// progress prints the lines of a run, and says what each busy host does
-// now: in status lines under the output at a terminal, and else in a line
-// for a host that is at one step for 30 seconds.
+// progress prints the lines of a run and shows what each busy host is
+// doing. At a terminal it draws status lines below the output. Otherwise
+// it prints a line for each 30 seconds that a host spends on one step.
 type progress struct {
 	mu             sync.Mutex
 	stdout, stderr *stream
 	hosts          []*project.Host
 	busy           map[string]*busyHost
 	now            func() time.Time
-	term           bool // status lines
+	term           bool // draw status lines
 	// size returns the width and the height of the terminal.
 	size  func() (int, int)
-	drawn int // the status lines on the terminal
+	drawn int // the number of status lines on the terminal
 	ticks int
 	done  chan struct{}
 	wg    sync.WaitGroup
 }
 
 type busyHost struct {
-	what  string // as the output shows it
+	what  string // what the host is doing, cleaned for printing
 	since time.Time
-	said  int // the lines of still running that the step has printed
+	said  int // how many "still running" lines the step has printed
 	// last is the last line that the command of the step printed, and
 	// rest the start of the line after it.
 	last, rest []byte
@@ -51,7 +51,8 @@ func newProgress(stdout, stderr *stream, hosts []*project.Host) *progress {
 	p.term = statusLines(isTerminal(stdout.Writer), isTerminal(stderr.Writer))
 	p.size = func() (int, int) {
 		w, h, err := term.GetSize(int(stderr.Writer.(*os.File).Fd()))
-		// A terminal can have no size, such as one that a program made.
+		// A terminal can report no size, for example a pty that
+		// a program opened.
 		if err != nil || w <= 0 || h <= 0 {
 			return 80, 24
 		}
@@ -89,8 +90,9 @@ func (p *progress) stop() {
 	p.wg.Wait()
 }
 
-// at says what a host does now. The host is not busy when what is "":
-// its status line goes at once, so that none stays when the run ends.
+// at records what a host is doing. An empty what means that the host
+// is idle: its status line is erased at once, so that none is left when
+// the run ends.
 func (p *progress) at(host, what string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -103,8 +105,8 @@ func (p *progress) at(host, what string) {
 	p.busy[host] = &busyHost{what: clean(what), since: p.now()}
 }
 
-// output returns the writer for the output of the commands of a host,
-// after the secret filter.
+// output returns the writer that gets the command output of a host
+// after the secret filter. It keeps the last line for the status line.
 func (p *progress) output(host string) io.Writer {
 	return &hostOutput{p: p, host: host}
 }
@@ -233,19 +235,20 @@ func (p *progress) draw() {
 	if b.Len() == 0 {
 		return
 	}
-	// The terminal cuts a line that is wider than winch counts, such as
-	// one with wide characters. A line that wraps would stay after erase.
-	io.WriteString(p.stderr, "\x1b[?7l"+b.String()+"\x1b[?7h") //nolint:errcheck // the terminal
+	// Autowrap is off while the status lines print, so the terminal cuts
+	// a line that is wider than winch counted, such as one with wide
+	// characters. A line that wrapped would stay on the screen after erase.
+	io.WriteString(p.stderr, "\x1b[?7l"+b.String()+"\x1b[?7h") //nolint:errcheck // a write to the terminal
 	p.drawn = strings.Count(b.String(), "\n")
 }
 
 // oneColumn makes a tab one column wide, as statusLine counts it.
 var oneColumn = strings.NewReplacer("\t", " ")
 
-// statusLine returns a status line that fits the width, in two parts:
-// the host with its step and time, and the line of the command. A line
-// that is longer loses the end of the line of the command first, and
-// then the end of the step.
+// statusLine returns a status line that fits width, in two parts: the
+// host with its step and elapsed time, and the last line that the command
+// printed. When the line is too long, the output of the command is cut
+// first, and then the step.
 func statusLine(host, what, elapsed, last string, width int) (string, string) {
 	head := host + what + elapsed
 	room := width - utf8.RuneCountInString(head)
@@ -260,8 +263,7 @@ func statusLine(host, what, elapsed, last string, width int) (string, string) {
 	return cut(head, width), ""
 }
 
-// cut returns s when it has at most n characters, and else its start
-// with … at the end, n characters in all.
+// cut shortens s to at most n characters. A shortened s ends in ….
 func cut(s string, n int) string {
 	r := []rune(s)
 	switch {

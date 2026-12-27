@@ -24,10 +24,10 @@ type analysis struct {
 	off  int // the offset of the expression in a template
 }
 
-// scope tells which names stand for a host.
+// scope records which names stand for a host.
 type scope struct {
-	hostNames []string // variables of for actions over hosts
-	hostPtr   bool     // the pointer of a predicate is a host
+	hostNames []string // loop variables of {{ for }} actions that range over hosts
+	hostPtr   bool     // # in the current predicate is a host
 }
 
 func (a *analysis) errorf(n ast.Node, msg string) {
@@ -220,8 +220,8 @@ func (a *analysis) fact(n ast.Node, names []string) {
 	}
 }
 
-// isHost tells whether n is a host: host, an element of hosts, or a variable
-// or # that iterates over hosts.
+// isHost reports whether n is a host: host, an element of hosts, or a
+// variable or # that iterates over hosts.
 func isHost(n ast.Node, s *scope) bool {
 	switch n := n.(type) {
 	case *ast.IdentifierNode:
@@ -242,7 +242,8 @@ func isHost(n ast.Node, s *scope) bool {
 	return false
 }
 
-// hostList tells whether n is a list of hosts.
+// hostList reports whether n is a list of hosts: hosts, a slice of it,
+// or a builtin such as filter that returns elements of it.
 func hostList(n ast.Node) bool {
 	switch n := n.(type) {
 	case *ast.IdentifierNode:
@@ -295,9 +296,10 @@ func children(n ast.Node) []ast.Node {
 	return slices.DeleteFunc(slices.Clone(c), func(n ast.Node) bool { return n == nil })
 }
 
-// labeler finds the label of the result of an expression from the labels of
-// the names it reads. A result that is computed from a secret is secret as a
-// whole, except where the result is a part of a value or a list of parts.
+// labeler computes the label of an expression's result from the labels of the
+// names it reads. A result that is computed from a secret is secret as a whole.
+// A result that only selects parts of a value, such as vars.cfg.user or
+// filter(vars.list, ...), keeps the labels of those parts.
 type labeler struct {
 	names map[string]*Label
 	ptr   []*Label
@@ -377,7 +379,7 @@ func (lb *labeler) label(n ast.Node) *Label {
 				l.Each = union(l.Each, lb.label(pair.Value))
 			}
 		}
-		// A key that is computed can be one of the keys that are written.
+		// A computed key can equal one of the literal keys.
 		for k := range l.Keys {
 			l.Keys[k] = union(l.Keys[k], l.Each)
 		}
@@ -497,7 +499,8 @@ func (lb *labeler) mapFunc(n *ast.CallNode) (*Label, bool) {
 	return nil, false
 }
 
-// each returns the label of a list of elements of l.
+// each returns the label of a list whose elements come from l, such as
+// a slice or a filter of it.
 func each(l *Label) *Label {
 	if l == nil || l.Secret || l.Pieces != nil {
 		return l.whole()

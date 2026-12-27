@@ -1,5 +1,5 @@
-// Package modtest has a host for the tests of modules. It keeps files in
-// memory.
+// Package modtest provides a fake host for the tests of modules. The host
+// keeps its files in memory.
 package modtest
 
 import (
@@ -22,21 +22,22 @@ type File struct {
 
 type Host struct {
 	Files map[string]*File
-	// Commands gives the exit code and the output of a script. A script
-	// that it does not have exits with 0.
+	// Commands maps a script to its exit code and output. A script that is
+	// not in the map exits with 0.
 	Commands map[string]Result
-	// Dirs are the directories of the host, with the ones that hold a
-	// file. A new host has the ones of a system.
+	// Dirs are the directories of the host. A directory that holds a file
+	// exists too. New fills Dirs with the usual directories of a system.
 	Dirs     []string
 	Ran      []helper.Command
 	Writes   int
 	Log      []string // each write and remove with its path, in order
-	Private  []string // the paths of the writes with private directories
-	WriteErr error    // when set, every Write of a file of a step fails with it
+	Private  []string // the paths of the writes that set Private
+	WriteErr error    // when set, every Write outside the state directory fails with it
 	// Hook, when set, is called before a command runs.
 	Hook func(script string)
-	// Fail, when set, is called before and after each write, remove, and
-	// run, with the path or the script. Its error fails the call.
+	// Fail, when set, is called before and after each Write, Remove, and Run.
+	// op is the operation with its path or script, such as "write /etc/motd".
+	// done is true in the second call. Its error fails the call.
 	Fail func(op string, done bool) error
 }
 
@@ -54,7 +55,7 @@ func New() *Host {
 	}
 }
 
-// Put puts a file of root with mode 0644 on the host.
+// Put adds a file that root owns, with mode 0644.
 func (h *Host) Put(path, content string) {
 	h.Files[path] = &File{
 		Kind: "file", Owner: "root", Group: "root", Mode: "0644",
@@ -71,7 +72,7 @@ func (h *Host) Text(path string) string {
 	return string(f.Content)
 }
 
-// Paths returns the paths outside the state of winch.
+// Paths returns the sorted paths of the files outside the state directory.
 func (h *Host) Paths() []string {
 	var out []string
 	for _, p := range slices.Sorted(maps.Keys(h.Files)) {
@@ -128,7 +129,8 @@ func (h *Host) Write(_ context.Context, f helper.File) (code int, output string,
 }
 
 func (h *Host) write(f helper.File) (int, string, error) {
-	// The records are written also when the write of a file fails.
+	// WriteErr fails only the files of steps. The records in the state
+	// directory are still written.
 	if h.WriteErr != nil && !strings.HasPrefix(f.Path, h.StateDir()) {
 		return 0, "", h.WriteErr
 	}
@@ -215,8 +217,8 @@ func (h *Host) StateDir() string {
 
 func (h *Host) Hide(text string) string { return text }
 
-// Fields returns the fields of a step. A text value with <...> has a
-// secret part.
+// Fields returns the fields of a step. In a text value, the part between
+// < and > is a secret.
 func Fields(kv map[string]any) map[string]eval.Value {
 	f := map[string]eval.Value{}
 	for k, v := range kv {
@@ -247,8 +249,8 @@ func Fields(kv map[string]any) map[string]eval.Value {
 	return f
 }
 
-// Plan checks a step and returns its mark with the lines under it, or
-// "ok".
+// Plan checks a step and returns its mark, the lines under it, and its
+// diff, joined by newlines. It returns "ok" when the step changes nothing.
 func Plan(t *testing.T, h module.Host, s module.Step) (string, *module.Change) {
 	t.Helper()
 	c, err := s.Check(t.Context(), h)
