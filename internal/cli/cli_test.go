@@ -55,7 +55,6 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 func TestNotImplemented(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": shop})
 	checkErrors(t, 1, []errCase{
-		{[]string{"fmt"}, "winch fmt: not implemented"},
 		{[]string{"secret", "init"}, "winch secret init: not implemented"},
 		{[]string{"secret", "encrypt"}, "winch secret encrypt: not implemented"},
 		{[]string{"secret", "encrypt", "vars.envfiles.conva.DEEPGRAM_API_KEY"}, "winch secret encrypt: not implemented"},

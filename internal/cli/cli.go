@@ -76,7 +76,31 @@ A failed command prints web1.shop.com: exit status 3 on stderr.`},
 	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key",
 		help: "Check the project for errors. It does not connect to the hosts and\ndoes not need the age key."},
 	{name: "fmt", text: "format the project files",
-		more: "it rewrites the project files in place: it fixes the indent, puts the keys of\neach step in order, and keeps comments"},
+		help: `Format winch.yaml and every file that it includes with !include. winch
+prints the name of each file that it changes.
+
+fmt changes the indent to two spaces for each level, with the items of
+a list under their key:
+
+  steps:
+    - pkg: {name: nginx}
+
+It puts the keys of each step in this order: name, the module or
+recipe, vars, hosts, when, loop, on_change. A step written in one line,
+such as - {pkg: {name: nginx}, when: ...}, keeps its key order.
+
+It keeps the rest: comments, blank lines, quotes, anchors, the text of
+each value, and line ends. A comment line above a key moves with that
+key.
+
+Before fmt writes a file, it checks that the file still has the same
+values. A second winch fmt changes no file and prints nothing.
+
+fmt needs no age key and no host. It also formats a project in which
+winch validate finds an error. When a file is not YAML, or fmt cannot
+format it and keep its values, fmt prints the error, changes no file,
+and exits with 3.`,
+		more: "it rewrites the project files in place: it fixes the indent, puts the keys of\neach step in order, and keeps comments\nrun winch fmt --help for what it changes and what it keeps"},
 	{name: "secret", args: secretArgs, text: "manage the project's secrets"},
 	{name: "doc", args: "[<topic> | <module>[.<key>]]", text: "show documentation for a topic or a module"},
 	{name: "version", text: "show the version"},
@@ -159,6 +183,8 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	case "validate":
 		_, code := loadProject(ctx, cmd.name, o, stderr)
 		return code
+	case "fmt":
+		return runFmt(ctx, stdout, stderr)
 	case "plan", "apply", "exec":
 		p, hosts, code := checkProject(ctx, cmd.name, o, stderr)
 		if code != exitOK {

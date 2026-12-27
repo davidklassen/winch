@@ -1,5 +1,26 @@
 usage: winch fmt
 
-format the project files
-it rewrites the project files in place: it fixes the indent, puts the keys of
-each step in order, and keeps comments
+Format winch.yaml and every file that it includes with !include. winch
+prints the name of each file that it changes.
+
+fmt changes the indent to two spaces for each level, with the items of
+a list under their key:
+
+  steps:
+    - pkg: {name: nginx}
+
+It puts the keys of each step in this order: name, the module or
+recipe, vars, hosts, when, loop, on_change. A step written in one line,
+such as - {pkg: {name: nginx}, when: ...}, keeps its key order.
+
+It keeps the rest: comments, blank lines, quotes, anchors, the text of
+each value, and line ends. A comment line above a key moves with that
+key.
+
+Before fmt writes a file, it checks that the file still has the same
+values. A second winch fmt changes no file and prints nothing.
+
+fmt needs no age key and no host. It also formats a project in which
+winch validate finds an error. When a file is not YAML, or fmt cannot
+format it and keep its values, fmt prints the error, changes no file,
+and exits with 3.

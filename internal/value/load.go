@@ -117,25 +117,31 @@ func (l *loader) parse(data []byte, f *source) *Value {
 		}
 	}
 	if err != nil {
-		pos := Pos{File: f.display, Path: f.path}
-		msg := err.Error()
-		if le, ok := errors.AsType[*yaml.LoadError](err); ok {
-			pos.Line, pos.Col, msg = le.Mark.Line, le.Mark.Column, le.Message
-			if pos.Line >= 1 && pos.Line <= len(f.lines) {
-				line := f.lines[pos.Line-1]
-				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-				if strings.Contains(indent, "\t") {
-					msg = "a tab indents this line; YAML indents with spaces"
-				}
-			}
-		}
-		l.errs = append(l.errs, Errorf(pos, "%s", msg))
-		return &Value{Pos: pos}
+		e := SyntaxError(err, Pos{File: f.display, Path: f.path}, f.lines)
+		l.errs = append(l.errs, e)
+		return &Value{Pos: e.Pos}
 	}
 	if len(doc.Content) == 0 {
 		return &Value{Pos: Pos{File: f.display, Path: f.path, Line: 1, Col: 1}}
 	}
 	return l.node(doc.Content[0], f)
+}
+
+// SyntaxError returns the error of the YAML parser as an error at its line
+// of the file at pos. lines holds the lines of the file.
+func SyntaxError(err error, pos Pos, lines []string) *Error {
+	msg := err.Error()
+	if le, ok := errors.AsType[*yaml.LoadError](err); ok {
+		pos.Line, pos.Col, msg = le.Mark.Line, le.Mark.Column, le.Message
+		if pos.Line >= 1 && pos.Line <= len(lines) {
+			line := lines[pos.Line-1]
+			indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+			if strings.Contains(indent, "\t") {
+				msg = "a tab indents this line; YAML indents with spaces"
+			}
+		}
+	}
+	return Errorf(pos, "%s", msg)
 }
 
 func (l *loader) node(n *yaml.Node, f *source) *Value {
