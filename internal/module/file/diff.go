@@ -128,7 +128,8 @@ func binary(content []byte) bool {
 
 // Diff returns the lines that the plan shows for a change of the content
 // of a file from old to content. rec is the record of the file, or nil.
-func Diff(old []byte, content []eval.Piece, rec *Record) []string {
+// A line that comes from the host passes hide.
+func Diff(old []byte, content []eval.Piece, rec *Record, hide func(string) string) []string {
 	a := slices.Collect(strings.Lines(string(old)))
 	newLines := lines(content)
 	b := make([]string, len(newLines))
@@ -144,9 +145,9 @@ func Diff(old []byte, content []eval.Piece, rec *Record) []string {
 	removed := func(i int) string {
 		switch {
 		case !guarded:
-			return trimEnd(a[i])
+			return hide(trimEnd(a[i]))
 		case written:
-			return rec.Lines[i]
+			return hide(rec.Lines[i])
 		}
 		for _, l := range newLines {
 			if l.fits(a[i]) {

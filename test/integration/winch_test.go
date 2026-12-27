@@ -495,7 +495,7 @@ func TestPlanConnects(t *testing.T) {
 	state := func(vm *vmtest.VM) string {
 		return vm.MustRun(t, "ls /var/lib/winch 2>/dev/null || true")
 	}
-	conn, err := remote.Dial(t.Context(), remote.Target{Name: "plan", Address: "plan", Config: lab.SSHConfig()}, helpers(t), func() {})
+	conn, err := remote.Dial(t.Context(), remote.Target{Name: "plan", Address: "plan", Config: lab.SSHConfig()}, helpers(t), func(s string) string { return s }, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -109,7 +109,7 @@ func docExitCodes() string {
 	return b.String()
 }
 
-func runDoc(topic string, mods []*module.Module, stdout io.Writer, stderr *filter) int {
+func runDoc(topic string, mods []*module.Module, stdout io.Writer, stderr *stream) int {
 	if topic == "" {
 		fmt.Fprint(stdout, "topics:\n")
 		for _, t := range topics {

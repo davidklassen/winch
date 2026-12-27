@@ -12,6 +12,9 @@ import (
 	"github.com/davidklassen/winch/internal/module/modtest"
 )
 
+// noHide passes text from the host as it is.
+func noHide(s string) string { return s }
+
 func plain(s string) []eval.Piece { return []eval.Piece{{Text: s}} }
 
 // pieces reads text where <...> is a secret part.
@@ -88,7 +91,7 @@ func TestDiff(t *testing.T) {
 		{"new content with a NUL byte", "", "a\x00", []string{"content (binary)"}},
 	}
 	for _, tt := range tests {
-		got := Diff([]byte(tt.old), plain(tt.new), nil)
+		got := Diff([]byte(tt.old), plain(tt.new), nil, noHide)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)
 		}
@@ -156,7 +159,7 @@ func TestDiffSecrets(t *testing.T) {
 			[]string{"@@ -2 +2 @@", "-" + Hidden, "+c"}},
 	}
 	for _, tt := range tests {
-		got := Diff([]byte(tt.old), tt.new, tt.rec)
+		got := Diff([]byte(tt.old), tt.new, tt.rec, noHide)
 		if !slices.Equal(got, tt.want) {
 			t.Errorf("%s:\n got %q\nwant %q", tt.name, got, tt.want)
 		}
@@ -173,7 +176,7 @@ func TestDiffHidesSecretValues(t *testing.T) {
 		next := pieces("user = web\nPASSWORD=<" + newValue + ">\n")
 		old := "user = app\nPASSWORD=" + oldValue + "\nend\n"
 		for _, rec := range []*Record{nil, record(t, written)} {
-			got := strings.Join(Diff([]byte(old), next, rec), "\n")
+			got := strings.Join(Diff([]byte(old), next, rec, noHide), "\n")
 			if strings.Contains(got, oldValue) || strings.Contains(got, newValue) {
 				t.Errorf("the diff shows a secret:\n%s", got)
 			}
@@ -270,7 +273,7 @@ func TestStopBetweenRecordAndFile(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			diff := strings.Join(Diff([]byte(file), plain("KEY=none\n"), got), "\n")
+			diff := strings.Join(Diff([]byte(file), plain("KEY=none\n"), got, noHide), "\n")
 			for _, secret := range []string{"first", "second", "third"} {
 				if strings.Contains(diff, secret) {
 					t.Errorf("%s, had a record: %v: the diff shows %s:\n%s", name, rec != nil, secret, diff)
@@ -326,5 +329,39 @@ func TestWriteValidateFails(t *testing.T) {
 		if err == nil || err.Error() != want {
 			t.Errorf("got %v, want %s", err, want)
 		}
+	}
+}
+
+// hiding is a host whose filter knows the secret hunter2.
+type hiding struct{ *modtest.Host }
+
+func (hiding) Hide(s string) string { return strings.ReplaceAll(s, "hunter2", "(secret)") }
+
+// Secrets in output: the filter runs on the old lines of a file when
+// they become lines of a diff, also on the lines of a record. winch
+// compares the real content. A new line shows by its label, also when a
+// secret has the same text.
+func TestDiffFiltersOldLines(t *testing.T) {
+	hide := hiding{}.Hide
+	got := Diff([]byte("user=app\npass=hunter2\nhunter2\n"), plain("user=app\npass=hunter2\nend\nhunter2 \n"), nil, hide)
+	if want := []string{"@@ -3 +3,2 @@", "-(secret)", "+end", "+hunter2 "}; !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	written := pieces("KEY=<k>\nold hunter2\n")
+	got = Diff([]byte("KEY=k\nold hunter2\n"), pieces("KEY=<k>\n"), record(t, written), hide)
+	if want := []string{"@@ -2 +1,0 @@", "-old (secret)"}; !slices.Equal(got, want) {
+		t.Errorf("with a record: got %q, want %q", got, want)
+	}
+
+	h := hiding{modtest.New()}
+	h.Put("/etc/app.conf", "pass=hunter2\nport 80\n")
+	kv := map[string]any{"path": "/etc/app.conf", "content": "pass=hunter2\nport 80\n"}
+	if got, _ := modtest.Plan(t, h, newTestStep(t, kv)); got != "ok" {
+		t.Errorf("the same content: got %q", got)
+	}
+	kv["content"] = "pass=hunter2\nport 8080\nhunter2\n"
+	h.Put("/etc/app.conf", "pass=hunter2 \nport 80\n")
+	if got, _ := modtest.Plan(t, h, newTestStep(t, kv)); got != "~\n@@ -1,2 +1,3 @@\n-pass=(secret) \n-port 80\n+pass=hunter2\n+port 8080\n+hunter2" {
+		t.Errorf("a change: got %q", got)
 	}
 }

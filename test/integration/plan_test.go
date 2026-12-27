@@ -1161,6 +1161,29 @@ sec: ~ file /etc/app-root
 sec: ~ file /etc/app-plain
 `+"\n1 host: 0 changed, 0 unchanged, 1 failed\n", "sec: fail: exit status 1: the user is root\nsec: failed after 2 changes\n")
 
+	// The filter runs only on text from the host. A value that is written
+	// in plain shows as it is, also when a secret has the same text. The
+	// output of the command shows the secret as (secret).
+	const when = "    when: !expr 'vars.key != \"\"'\n"
+	code, _, stderr = apply("hunter2", "  - cmd: {command: \"echo hunter2; exit 1\"}\n"+when)
+	if want := "sec: cmd echo hunter2; exit 1: exit status 1: (secret)\nsec: failed, no changes\n"; code != 1 || stderr != want {
+		t.Errorf("got exit %d, stderr %q", code, stderr)
+	}
+	// An old line of a file passes the filter when it is a line of a diff.
+	vm.MustRun(t, "printf 'user=app\\npass=hunter2\\n' >/etc/app-old")
+	code, stdout, stderr = apply("hunter2", "  - file: {path: /etc/app-old, content: \"user=app\\n\"}\n"+when)
+	check(t, code, stdout, stderr, 0, `sec
+  ~ file /etc/app-old
+      @@ -2 +1,0 @@
+      -pass=(secret)
+
+1 host: 1 to change, 0 unchanged
+
+sec: ~ file /etc/app-old
+
+1 host: 1 changed, 0 unchanged
+`, "")
+
 	// Security: the records of a project are in a directory that only
 	// root can read.
 	if got := vm.MustRun(t, "stat -c '%U %a' /var/lib/winch /var/lib/winch/projects /var/lib/winch/projects/it "+records); got != "root 700\nroot 700\nroot 700\nroot 700\n" {

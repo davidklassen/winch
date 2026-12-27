@@ -10,29 +10,26 @@ import (
 	"github.com/davidklassen/winch/internal/eval"
 )
 
-// Every line of output: the filter shows each plaintext of a secret as
+// Secrets in output: the filter shows each value of a secret as
 // (secret), even when a write splits it.
 func TestFilter(t *testing.T) {
 	var b bytes.Buffer
-	f := &filter{w: &b}
-	fmt.Fprint(f, "before abcd\n")
-	f.add([]eval.Secret{eval.NewSecret("abc"), eval.NewSecret("abcd"), eval.NewSecret("")})
+	f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret("abc"), eval.NewSecret("abcd"), eval.NewSecret("")})}
 	fmt.Fprint(f, "x ab")
 	fmt.Fprint(f, "cd y abc\nlast ab")
 	fmt.Fprint(f, "c")
 	f.flush()
-	want := "before abcd\nx (secret) y (secret)\nlast (secret)"
+	want := "x (secret) y (secret)\nlast (secret)"
 	if b.String() != want {
 		t.Errorf("got %q, want %q", b.String(), want)
 	}
 }
 
-// Every line of output: when a secret of two lines is written in two parts
+// Secrets in output: when a secret of two lines is written in two parts
 // at its line end, no part of it shows.
 func TestFilterTwoLines(t *testing.T) {
 	var b bytes.Buffer
-	f := &filter{w: &b}
-	f.add([]eval.Secret{eval.NewSecret(canary + "\n" + canary)})
+	f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret(canary + "\n" + canary)})}
 	fmt.Fprint(f, "key: "+canary+"\n")
 	// The filter holds back the whole line, so that no part of a line
 	// shows that can still change.
@@ -50,8 +47,7 @@ func TestFilterTwoLines(t *testing.T) {
 // start of a secret.
 func TestFilterPrompt(t *testing.T) {
 	var b bytes.Buffer
-	f := &filter{w: &b}
-	f.add([]eval.Secret{eval.NewSecret("hunter2")})
+	f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret("hunter2")})}
 	fmt.Fprint(f, "Continue? ")
 	if b.String() != "Continue? " {
 		t.Errorf("got %q", b.String())
@@ -67,7 +63,7 @@ func TestFilterPrompt(t *testing.T) {
 	}
 }
 
-// Every line of output: no secret shows, and the result does not depend on
+// Secrets in output: no secret shows, and the result does not depend on
 // how the writes split the text.
 func FuzzFilter(f *testing.F) {
 	f.Add("abc", "abcd", "x abcd y abc\nlast abc", uint64(1))
@@ -81,12 +77,10 @@ func FuzzFilter(f *testing.F) {
 		}
 		secrets := []eval.Secret{eval.NewSecret(a), eval.NewSecret(b)}
 		var whole, split bytes.Buffer
-		w := &filter{w: &whole}
-		w.add(secrets)
+		w := &filter{w: &whole, texts: secretTexts(secrets)}
 		fmt.Fprint(w, text)
 		w.flush()
-		s := &filter{w: &split}
-		s.add(secrets)
+		s := &filter{w: &split, texts: secretTexts(secrets)}
 		rng := rand.New(rand.NewPCG(seed, 0))
 		for rest := text; rest != ""; {
 			n := 1 + rng.IntN(len(rest))
@@ -113,8 +107,7 @@ func FuzzFilter(f *testing.F) {
 func TestFilterOverlap(t *testing.T) {
 	for _, parts := range [][]string{{"x abcdef y\n"}, {"x abcd", "ef y\n"}, {"x abc", "def y\n"}, {"x a", "bcde", "f y\n"}} {
 		var b bytes.Buffer
-		f := &filter{w: &b}
-		f.add([]eval.Secret{eval.NewSecret("abcd"), eval.NewSecret("cdef")})
+		f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret("abcd"), eval.NewSecret("cdef")})}
 		for _, p := range parts {
 			fmt.Fprint(f, p)
 		}
@@ -129,8 +122,7 @@ func TestFilterOverlap(t *testing.T) {
 // without its last line end does not show.
 func TestFilterNoLastLineEnd(t *testing.T) {
 	var b bytes.Buffer
-	f := &filter{w: &b}
-	f.add([]eval.Secret{eval.NewSecret("-----BEGIN-----\n" + canary + "\n-----END-----\n")})
+	f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret("-----BEGIN-----\n" + canary + "\n-----END-----\n")})}
 	fmt.Fprint(f, "key: -----BEGIN-----\n"+canary+"\n-----END-----")
 	f.flush()
 	if b.String() != "key: (secret)" {
@@ -142,8 +134,7 @@ func TestFilterNoLastLineEnd(t *testing.T) {
 // output.
 func TestFilterKeepsLineEnd(t *testing.T) {
 	var b bytes.Buffer
-	f := &filter{w: &b}
-	f.add([]eval.Secret{eval.NewSecret(canary + "\n")})
+	f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret(canary + "\n")})}
 	fmt.Fprint(f, "password: "+canary+"\nnext line\n")
 	f.flush()
 	if b.String() != "password: (secret)\nnext line\n" {

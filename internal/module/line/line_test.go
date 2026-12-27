@@ -1,6 +1,7 @@
 package line
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/davidklassen/winch/internal/helper"
@@ -277,5 +278,21 @@ func TestNoRecord(t *testing.T) {
 		if l != "write "+env {
 			t.Errorf("the step wrote %s", l)
 		}
+	}
+}
+
+// hiding is a host whose filter knows the secret hunter2.
+type hiding struct{ *modtest.Host }
+
+func (hiding) Hide(s string) string { return strings.ReplaceAll(s, "hunter2", "(secret)") }
+
+// Secrets in output: the filter runs on the old lines of a file when
+// they become lines of a diff. The line of the step shows by its label.
+func TestDiffFiltersOldLines(t *testing.T) {
+	h := hiding{modtest.New()}
+	h.Put(sshd, "Port 22\nBanner hunter2\n")
+	step := newTestStep(t, map[string]any{"match": "^Banner", "line": "Banner hunter2!"})
+	if got, _ := modtest.Plan(t, h, step); got != "~\n@@ -2 +2 @@\n-Banner (secret)\n+Banner hunter2!" {
+		t.Errorf("got %q", got)
 	}
 }

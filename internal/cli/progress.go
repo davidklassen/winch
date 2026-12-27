@@ -20,7 +20,7 @@ import (
 // for a host that is at one step for 30 seconds.
 type progress struct {
 	mu             sync.Mutex
-	stdout, stderr *filter
+	stdout, stderr *stream
 	hosts          []*project.Host
 	busy           map[string]*busyHost
 	now            func() time.Time
@@ -46,11 +46,11 @@ var spinner = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 
 const stillRunning = 30 * time.Second
 
-func newProgress(stdout, stderr *filter, hosts []*project.Host) *progress {
+func newProgress(stdout, stderr *stream, hosts []*project.Host) *progress {
 	p := &progress{stdout: stdout, stderr: stderr, hosts: hosts, busy: map[string]*busyHost{}, now: time.Now}
-	p.term = statusLines(isTerminal(stdout.w), isTerminal(stderr.w))
+	p.term = statusLines(isTerminal(stdout.Writer), isTerminal(stderr.Writer))
 	p.size = func() (int, int) {
-		w, h, err := term.GetSize(int(stderr.w.(*os.File).Fd()))
+		w, h, err := term.GetSize(int(stderr.Writer.(*os.File).Fd()))
 		// A terminal can have no size, such as one that a program made.
 		if err != nil || w <= 0 || h <= 0 {
 			return 80, 24
@@ -100,7 +100,7 @@ func (p *progress) at(host, what string) {
 		p.draw()
 		return
 	}
-	p.busy[host] = &busyHost{what: clean(p.stderr.hide(what)), since: p.now()}
+	p.busy[host] = &busyHost{what: clean(what), since: p.now()}
 }
 
 // output returns the writer for the output of the commands of a host,
@@ -148,16 +148,16 @@ func (b *busyHost) line() string {
 }
 
 // print prints lines on w, above the status lines.
-func (p *progress) print(w *filter, lines *styled) {
+func (p *progress) print(w io.Writer, lines string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.erase()
-	w.print(lines)
+	fmt.Fprint(w, lines)
 	p.draw()
 }
 
 func (p *progress) fail(host string, err error) {
-	p.print(p.stderr, new(styled).add(red, hostLine(p.stderr, host, err.Error())).add(0, "\n"))
+	p.print(p.stderr, p.stderr.paint(red, hostLine(host, err.Error()))+"\n")
 }
 
 func (p *progress) tick() {
@@ -183,7 +183,7 @@ func (p *progress) tick() {
 		if last := b.line(); last != "" {
 			text += ": " + last
 		}
-		fmt.Fprintln(p.stderr, hostLine(p.stderr, h.Name, text))
+		fmt.Fprintln(p.stderr, hostLine(h.Name, text))
 	}
 }
 
@@ -191,15 +191,12 @@ func (p *progress) erase() {
 	if p.drawn == 0 {
 		return
 	}
-	fmt.Fprintf(p.stderr.w, "\x1b[%dA\x1b[J", p.drawn) //nolint:errcheck // the terminal
+	fmt.Fprintf(p.stderr, "\x1b[%dA\x1b[J", p.drawn)
 	p.drawn = 0
 }
 
 // draw prints the status lines under the output: one for each busy host,
-// on at most half the height of the terminal. The lines do not pass the
-// secret filter again: it would replace a short secret in the codes for
-// the terminal. The filters hold back only whole lines, so the status
-// lines start at the start of a line.
+// on at most half the height of the terminal.
 func (p *progress) draw() {
 	if !p.term {
 		return
@@ -222,14 +219,11 @@ func (p *progress) draw() {
 	for _, h := range busy {
 		st := p.busy[h.Name]
 		sec := int(p.now().Sub(st.since) / time.Second)
-		head, last := statusLine(fmt.Sprintf("%c %s: ", frame, p.stderr.hide(h.Name)), oneColumn.Replace(st.what),
+		head, last := statusLine(fmt.Sprintf("%c %s: ", frame, h.Name), oneColumn.Replace(st.what),
 			fmt.Sprintf(" (%d:%02d)", sec/60, sec%60), oneColumn.Replace(st.line()), width)
 		b.WriteString(head)
-		switch {
-		case last != "" && p.stderr.color:
-			fmt.Fprintf(&b, "  \x1b[%dm%s\x1b[m", dim, last)
-		case last != "":
-			b.WriteString("  " + last)
+		if last != "" {
+			b.WriteString("  " + p.stderr.paint(dim, last))
 		}
 		b.WriteByte('\n')
 	}
@@ -241,7 +235,7 @@ func (p *progress) draw() {
 	}
 	// The terminal cuts a line that is wider than winch counts, such as
 	// one with wide characters. A line that wraps would stay after erase.
-	io.WriteString(p.stderr.w, "\x1b[?7l"+b.String()+"\x1b[?7h") //nolint:errcheck // the terminal
+	io.WriteString(p.stderr, "\x1b[?7l"+b.String()+"\x1b[?7h") //nolint:errcheck // the terminal
 	p.drawn = strings.Count(b.String(), "\n")
 }
 

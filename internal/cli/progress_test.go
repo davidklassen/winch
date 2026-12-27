@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"filippo.io/age"
+
 	"github.com/davidklassen/winch/internal/module/modtest"
 	"github.com/davidklassen/winch/internal/project"
 )
@@ -21,8 +23,7 @@ func testProgress(names ...string) (*progress, *bytes.Buffer, *time.Time) {
 	for _, n := range names {
 		hosts = append(hosts, &project.Host{Name: n})
 	}
-	texts := []string{canary}
-	p := newProgress(&filter{w: &buf, texts: &texts}, &filter{w: &buf, texts: &texts}, hosts)
+	p := newProgress(&stream{Writer: &buf}, &stream{Writer: &buf}, hosts)
 	now := time.Unix(1000, 0)
 	p.now = func() time.Time { return now }
 	return p, &buf, &now
@@ -63,7 +64,7 @@ func TestStillRunning(t *testing.T) {
 	p.at("db1.shop.com", "")
 	step(time.Hour, "")
 	// A line of a result prints as it is.
-	p.print(p.stdout, new(styled).add(0, "db1.shop.com: postgres: + pkg postgresql\n"))
+	p.print(p.stdout, "db1.shop.com: postgres: + pkg postgresql\n")
 	step(0, "db1.shop.com: postgres: + pkg postgresql\n")
 }
 
@@ -83,8 +84,7 @@ func TestLastLine(t *testing.T) {
 	} {
 		p, buf, now := testProgress("web1")
 		p.at("web1", "cmd deploy")
-		texts := []string{canary}
-		h := &connHost{texts: &texts, last: p.output("web1")}
+		h := &connHost{texts: []string{canary}, last: p.output("web1")}
 		h.output(func(w io.Writer) (int, error) { //nolint:errcheck // memory
 			for _, s := range tt.writes {
 				io.WriteString(w, s) //nolint:errcheck // memory
@@ -131,7 +131,7 @@ func TestStatusLines(t *testing.T) {
 	const db1 = "db1.shop.com: postgres: pkg postgresql (2:09)  \x1b[2mUnpacking postgresql-17 (17.2-1) ...\x1b[m\n"
 	step(129*time.Second, erase1+status("⠙ "+db1+"⠙ app1.shop.com: connecting (2:10)\n"))
 	// A line of output prints above the status lines.
-	p.print(p.stdout, new(styled).add(0, "web1.shop.com: nginx: ~ file /etc/nginx/nginx.conf\n"))
+	p.print(p.stdout, "web1.shop.com: nginx: ~ file /etc/nginx/nginx.conf\n")
 	step(0, "\x1b[2A\x1b[J"+"web1.shop.com: nginx: ~ file /etc/nginx/nginx.conf\n"+
 		status("⠹ "+db1+"⠹ app1.shop.com: connecting (2:10)\n")+
 		"\x1b[2A\x1b[J"+status("⠹ "+db1+"⠹ app1.shop.com: connecting (2:10)\n"))
@@ -195,23 +195,6 @@ func TestStatusLineIsOneLine(t *testing.T) {
 	io.WriteString(p.output("web1"), "4.0K\t/a\t/b\t/c\t/d\n") //nolint:errcheck // memory
 	p.tick()
 	if want := status("⠋ web1: cmd du -s (0:00)  4.0K /…\n"); buf.String() != want {
-		t.Errorf("got %q, want %q", buf.String(), want)
-	}
-}
-
-// Output: the codes that draw and remove the status lines do not pass
-// the secret filter, so a secret that is a part of a code cannot break
-// them.
-func TestStatusLinesWithShortSecret(t *testing.T) {
-	var buf bytes.Buffer
-	texts := []string{"A", "J", "7"}
-	p := newProgress(&filter{w: &buf, texts: &texts}, &filter{w: &buf, texts: &texts}, []*project.Host{{Name: "web1"}})
-	p.term, p.size = true, func() (int, int) { return 40, 24 }
-	p.at("web1", "cmd A")
-	p.tick()
-	p.at("web1", "")
-	p.tick()
-	if want := status("⠋ web1: cmd (secret) (0:00)\n") + erase1; buf.String() != want {
 		t.Errorf("got %q, want %q", buf.String(), want)
 	}
 }
@@ -285,11 +268,19 @@ func TestColorsAndTerminals(t *testing.T) {
 }
 
 // Output: the colors follow git diff. Host, stage, and recipe names in
-// the plan are bold, and errors red. The secret filter runs before the
-// colors.
+// the plan are bold, and errors red. A secret shows as (secret) in a line
+// with colors too.
 func TestColors(t *testing.T) {
-	inProject(t, map[string]string{"winch.yaml": `name: shop
+	id, err := age.GenerateHybridIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WINCH_AGE_KEY", "age.key")
+	inProject(t, map[string]string{"age.key": id.String() + "\n", "winch.yaml": `name: shop
 hosts: {web1: , web2: }
+recipients: [` + id.Recipient().String() + `]
+vars:
+  pw: ` + encrypt(t, id, canary) + `
 stages:
   - name: web
     steps:
@@ -298,12 +289,11 @@ stages:
       - cmd: {command: reload}
       - cmd: {command: deploy, creates: /done}
         hosts: web1
-      - cmd: {command: "echo ` + canary + `"}
+      - cmd: {command: !tpl "echo {{ vars.pw }}"}
         hosts: web2
 `, "nginx.yaml": "steps:\n  - file: {path: /etc/nginx.conf, content: \"listen 8080;\\n\"}\n"})
 	var out, errOut bytes.Buffer
-	texts := []string{canary}
-	stdout, stderr := &filter{w: &out, texts: &texts, color: true}, &filter{w: &errOut, texts: &texts, color: true}
+	stdout, stderr := &stream{Writer: &out, color: true}, &stream{Writer: &errOut, color: true}
 	p, hosts, code := checkProject(t.Context(), "apply", options{}, stderr)
 	if code != exitOK {
 		t.Fatalf("load: exit %d: %s", code, errOut.String())
@@ -313,12 +303,10 @@ stages:
 		h.Put("/etc/nginx.conf", "listen 80;\n")
 		h.Put("/etc/old", "")
 	}
-	web1.Commands["deploy"] = modtest.Result{Code: 1, Output: "no " + canary + "\nline two\n"}
+	web1.Commands["deploy"] = modtest.Result{Code: 1, Output: "no\nline two\n"}
 	web2.Commands["echo "+canary] = modtest.Result{Code: 1}
 	all := []*hostRun{{host: hosts[0], conn: web1}, {host: hosts[1], conn: web2}}
 	planHosts(t.Context(), "apply", p, all, hosts, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
-	stdout.flush()
-	stderr.flush()
 	const b, g, r, y, c, x = "\x1b[1m", "\x1b[32m", "\x1b[31m", "\x1b[33m", "\x1b[36m", "\x1b[m"
 	wantPlan := b + "web1" + x + `
   ` + b + "web" + x + `
@@ -346,13 +334,12 @@ stages:
 	if strings.Contains(out.String()+errOut.String(), canary) {
 		t.Errorf("shows a secret:\n%s\n%s", out.String(), errOut.String())
 	}
-	hasLines(t, "stderr", errOut.String(), r+"web1: web: cmd deploy: exit status 1: no (secret)", "  line two"+x,
+	hasLines(t, "stderr", errOut.String(), r+"web1: web: cmd deploy: exit status 1: no", "  line two"+x,
 		r+"web2: web: cmd echo (secret): exit status 1"+x, "web1: failed after 2 changes", "web2: failed after 2 changes")
 
 	// An error of the command line and of the project is red too.
 	errOut.Reset()
 	stderr.errorf("winch plan: --stages %s matches no stage", "wbe")
-	stderr.flush()
 	if errOut.String() != r+"winch plan: --stages wbe matches no stage"+x+"\n" {
 		t.Errorf("got %q", errOut.String())
 	}
@@ -360,10 +347,10 @@ stages:
 
 // colorRun runs winch apply on one host in memory, and returns stdout and
 // stderr.
-func colorRun(t *testing.T, texts []string, color bool) (string, string) {
+func colorRun(t *testing.T, color bool) (string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	stdout, stderr := &filter{w: &out, texts: &texts, color: color}, &filter{w: &errOut, texts: &texts, color: color}
+	stdout, stderr := &stream{Writer: &out, color: color}, &stream{Writer: &errOut, color: color}
 	p, hosts, code := checkProject(t.Context(), "apply", options{}, stderr)
 	if code != exitOK {
 		t.Fatalf("load: exit %d: %s", code, errOut.String())
@@ -373,8 +360,6 @@ func colorRun(t *testing.T, texts []string, color bool) (string, string) {
 	web1.Commands["deploy"] = modtest.Result{Code: 1, Output: "no\n"}
 	all := []*hostRun{{host: hosts[0], conn: web1}}
 	planHosts(t.Context(), "apply", p, all, hosts, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
-	stdout.flush()
-	stderr.flush()
 	return out.String(), errOut.String()
 }
 
@@ -387,7 +372,7 @@ steps:
   - cmd: {command: "+x\n-y\n@z", creates: /x}
   - file: {path: /etc/nginx.conf, content: "b\n", validate: "+v"}
 `})
-	out, _ := colorRun(t, nil, true)
+	out, _ := colorRun(t, true)
 	const g, r, y, c, x = "\x1b[32m", "\x1b[31m", "\x1b[33m", "\x1b[36m", "\x1b[m"
 	want := "\x1b[1mweb1" + x + `
   ` + c + "!" + x + ` cmd +x
@@ -406,10 +391,9 @@ steps:
 	}
 }
 
-// Output: the secret filter runs before the colors. The filter sees
-// each line as one text, so a secret that spans two parts of a line with
-// different colors shows as (secret), as in a pipe.
-func TestSecretAcrossColors(t *testing.T) {
+// Output: the text is the same at a terminal and in a pipe. A terminal
+// adds only colors.
+func TestColorsChangeNoText(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": `name: shop
 hosts: {web1: }
 stages:
@@ -420,59 +404,35 @@ stages:
       - cmd: {command: deploy, creates: /done}
 `, "nginx.yaml": "steps:\n  - file: {path: /etc/nginx.conf, content: \"listen 8080;\\n\"}\n"})
 	codes := regexp.MustCompile(`\x1b\[[0-9]*m`)
-	for _, secret := range []string{
-		"+ file",
-		"web1\n  web",
-		"web\n    nginx",
-		"nginx\n      ~",
-		"~ file /etc/nginx.conf\n          @@",
-		"@@\n          -listen",
-		"web1: web",
-		"web: nginx",
-		"nginx: ~",
-		"web: +",
-		"web1: web: cmd deploy",
-		"exit status 1: no",
-	} {
-		plainOut, plainErr := colorRun(t, []string{secret}, false)
-		if !strings.Contains(plainOut+plainErr, "(secret)") || strings.Contains(plainOut+plainErr, secret) {
-			t.Errorf("%q: the output without colors:\n%s\n%s", secret, plainOut, plainErr)
-		}
-		out, errOut := colorRun(t, []string{secret}, true)
-		if !strings.Contains(out, "\x1b[1m") || !strings.Contains(errOut, "\x1b[31m") {
-			t.Errorf("%q: the output has no colors", secret)
-		}
-		if got := codes.ReplaceAllString(out, ""); got != plainOut {
-			t.Errorf("%q: stdout with colors:\n%s\nwithout:\n%s", secret, got, plainOut)
-		}
-		if got := codes.ReplaceAllString(errOut, ""); got != plainErr {
-			t.Errorf("%q: stderr with colors:\n%s\nwithout:\n%s", secret, got, plainErr)
-		}
+	plainOut, plainErr := colorRun(t, false)
+	out, errOut := colorRun(t, true)
+	if !strings.Contains(out, "\x1b[1m") || !strings.Contains(errOut, "\x1b[31m") {
+		t.Errorf("the output has no colors")
+	}
+	if got := codes.ReplaceAllString(out, ""); got != plainOut {
+		t.Errorf("stdout with colors:\n%s\nwithout:\n%s", got, plainOut)
+	}
+	if got := codes.ReplaceAllString(errOut, ""); got != plainErr {
+		t.Errorf("stderr with colors:\n%s\nwithout:\n%s", got, plainErr)
 	}
 }
 
-// Output: the text is the same at a terminal and in a pipe. Drawing the
-// status lines prints no text that the secret filter holds back, so a
-// secret of two lines stays hidden.
-func TestStatusLinesKeepHeldText(t *testing.T) {
+// Output: the text is the same at a terminal and in a pipe. A terminal
+// adds only the status lines.
+func TestStatusLinesChangeNoText(t *testing.T) {
 	status := regexp.MustCompile(`(?s)\x1b\[\?7l.*?\x1b\[\?7h|\x1b\[\d+A\x1b\[J`)
 	var pipe string
 	for _, term := range []bool{false, true} {
-		var buf bytes.Buffer
-		texts := []string{"KEY-aaa\nweb1: KEY-bbb"}
-		p := newProgress(&filter{w: &buf, texts: &texts}, &filter{w: &buf, texts: &texts}, []*project.Host{{Name: "web1"}, {Name: "web2"}})
+		p, buf, _ := testProgress("web1", "web2")
 		p.term, p.size = term, func() (int, int) { return 80, 24 }
 		p.at("web2", "connecting")
-		p.print(p.stdout, new(styled).add(0, "web1: + cmd echo KEY-aaa\n"))
+		p.print(p.stdout, "web1: + cmd echo a\n")
 		p.tick()
-		p.print(p.stdout, new(styled).add(0, "web1: KEY-bbb and more\n"))
-		p.tick()
-		p.print(p.stdout, new(styled).add(0, "web1: + file /etc/motd\n"))
+		p.print(p.stdout, "web1: + file /etc/motd\n")
 		p.at("web2", "")
 		p.tick()
-		p.stdout.flush()
 		got := status.ReplaceAllString(buf.String(), "")
-		if want := "web1: + cmd echo (secret) and more\nweb1: + file /etc/motd\n"; got != want {
+		if want := "web1: + cmd echo a\nweb1: + file /etc/motd\n"; got != want {
 			t.Errorf("status lines %v: got %q, want %q", term, got, want)
 		}
 		if !term {

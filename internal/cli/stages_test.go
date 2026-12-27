@@ -27,7 +27,7 @@ func memRun(ctx context.Context, t *testing.T, name string, o options, hosts map
 func memRunTo(ctx context.Context, t *testing.T, name string, o options, hosts map[string]memHost, w io.Writer) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	fout, ferr := &filter{w: &out}, &filter{w: io.MultiWriter(&errOut, w)}
+	fout, ferr := &stream{Writer: &out}, &stream{Writer: io.MultiWriter(&errOut, w)}
 	p, selected, code := checkProject(ctx, name, o, ferr)
 	if code != exitOK {
 		t.Fatalf("load: exit %d: %s", code, errOut.String())
@@ -43,8 +43,6 @@ func memRunTo(ctx context.Context, t *testing.T, name string, o options, hosts m
 		all = append(all, r)
 	}
 	code = planHosts(ctx, name, p, all, selected, o, strings.NewReader(""), newProgress(fout, ferr, selected))
-	fout.flush()
-	ferr.flush()
 	return code, out.String(), errOut.String()
 }
 

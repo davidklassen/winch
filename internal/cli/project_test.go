@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"filippo.io/age"
 
 	"github.com/davidklassen/winch/internal/module"
+	"github.com/davidklassen/winch/internal/remote"
 )
 
 // inProject runs the test in a new folder with the files.
@@ -181,7 +183,7 @@ func TestDocModule(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var out, errOut strings.Builder
-		code := runDoc(tt.topic, []*module.Module{probe}, &out, &filter{w: &errOut})
+		code := runDoc(tt.topic, []*module.Module{probe}, &out, &stream{Writer: &errOut})
 		got := out.String() + errOut.String()
 		if code != tt.code || got != tt.want {
 			t.Errorf("%s: got %d\n%s\nwant\n%s", tt.topic, code, got, tt.want)
@@ -209,7 +211,6 @@ func TestExecNoValue(t *testing.T) {
 	}
 }
 
-// Secrets in output: no command prints the plaintext of a secret.
 // withSecret runs the test in a project with the host h1, whose vars.pw
 // is the secret. yaml is the rest of winch.yaml.
 func withSecret(t *testing.T, secret, yaml string) {
@@ -218,6 +219,17 @@ func withSecret(t *testing.T, secret, yaml string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inProject(t, map[string]string{
+		"winch.yaml": "name: a\nhosts: {h1: }\nrecipients: [" + id.Recipient().String() + "]\n" +
+			"vars:\n  pw: " + encrypt(t, id, secret) + "\n" + yaml,
+		"age.key": id.String() + "\n",
+	})
+	t.Setenv("WINCH_AGE_KEY", "age.key")
+}
+
+// encrypt returns the secret as a !secret value for id.
+func encrypt(t *testing.T, id *age.HybridIdentity, secret string) string {
+	t.Helper()
 	var b bytes.Buffer
 	w, err := age.Encrypt(&b, id.Recipient())
 	if err != nil {
@@ -229,24 +241,21 @@ func withSecret(t *testing.T, secret, yaml string) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	inProject(t, map[string]string{
-		"winch.yaml": "name: a\nhosts: {h1: }\nrecipients: [" + id.Recipient().String() + "]\n" +
-			"vars:\n  pw: !secret " + base64.StdEncoding.EncodeToString(b.Bytes()) + "\n" + yaml,
-		"age.key": id.String() + "\n",
-	})
-	t.Setenv("WINCH_AGE_KEY", "age.key")
+	return "!secret " + base64.StdEncoding.EncodeToString(b.Bytes())
 }
 
+// Secrets in output: no command prints the value of a secret.
 func TestCanary(t *testing.T) {
 	withSecret(t, canary, "  x: !expr '[int(vars.pw), 1][1]'\n"+
 		"stages:\n  - {name: s, steps: [], healthcheck: {command: !tpl '{{ vars.x }}'}}\n")
 	for _, args := range [][]string{{"validate"}, {"plan"}, {"apply", "--yes"}, {"exec", "h1", "--", "true"}} {
 		run(t, args...)
 	}
-	// Every line of output: after the secrets are read, the plaintext of a
-	// secret shows as (secret), even where no label marks it.
-	_, _, stderr := run(t, "plan", "--hosts", canary)
-	if stderr != "winch plan: --hosts (secret) matches no host or group\n" {
-		t.Errorf("got %q", stderr)
+	// Secrets in output: the filter does not run on winch's own words or
+	// on the command line. A name that equals a secret shows as it is.
+	var errOut bytes.Buffer
+	Run(t.Context(), []string{"plan", "--hosts", canary}, strings.NewReader(""), io.Discard, &errOut, "v0.6.0", func() (map[string]remote.Helper, error) { return nil, nil })
+	if errOut.String() != "winch plan: --hosts "+canary+" matches no host or group\n" {
+		t.Errorf("got %q", errOut.String())
 	}
 }
