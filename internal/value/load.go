@@ -102,39 +102,49 @@ func (l *loader) file(path string) (*Value, error) {
 }
 
 func (l *loader) parse(data []byte, f *source) *Value {
+	doc, err := Decode(data, Pos{File: f.display, Path: f.path})
+	if err != nil {
+		l.errs = append(l.errs, err)
+	}
+	if doc == nil {
+		return &Value{Pos: err.Pos}
+	}
+	if len(doc.Content) == 0 {
+		return &Value{Pos: Pos{File: f.display, Path: f.path, Line: 1, Col: 1}}
+	}
+	return l.node(doc.Content[0], f)
+}
+
+// Decode reads the YAML document of a file. pos names the file. With a
+// second document in the file, it returns the first one and an error.
+func Decode(data []byte, pos Pos) (*yaml.Node, *Error) {
 	var doc yaml.Node
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	err := dec.Decode(&doc)
 	if errors.Is(err, io.EOF) {
 		err = nil
 	}
-	if err == nil {
-		var next yaml.Node
-		if dec.Decode(&next) == nil {
-			l.errs = append(l.errs, Errorf(Pos{File: f.display, Path: f.path, Line: next.Line, Col: next.Column},
-				"a file has one YAML document, not two"))
-		}
-	}
 	if err != nil {
-		pos := Pos{File: f.display, Path: f.path}
 		msg := err.Error()
 		if le, ok := errors.AsType[*yaml.LoadError](err); ok {
 			pos.Line, pos.Col, msg = le.Mark.Line, le.Mark.Column, le.Message
-			if pos.Line >= 1 && pos.Line <= len(f.lines) {
-				line := f.lines[pos.Line-1]
+			lines := strings.Split(string(data), "\n")
+			if pos.Line >= 1 && pos.Line <= len(lines) {
+				line := lines[pos.Line-1]
 				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 				if strings.Contains(indent, "\t") {
 					msg = "a tab indents this line; YAML indents with spaces"
 				}
 			}
 		}
-		l.errs = append(l.errs, Errorf(pos, "%s", msg))
-		return &Value{Pos: pos}
+		return nil, Errorf(pos, "%s", msg)
 	}
-	if len(doc.Content) == 0 {
-		return &Value{Pos: Pos{File: f.display, Path: f.path, Line: 1, Col: 1}}
+	var next yaml.Node
+	if dec.Decode(&next) == nil {
+		pos.Line, pos.Col = next.Line, next.Column
+		return &doc, Errorf(pos, "a file has one YAML document, not two")
 	}
-	return l.node(doc.Content[0], f)
+	return &doc, nil
 }
 
 func (l *loader) node(n *yaml.Node, f *source) *Value {

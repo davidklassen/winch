@@ -263,9 +263,20 @@ func (l *loader) project(v *value.Value) {
 	if x := v.Get("recipients"); x != nil {
 		p.Recipients = l.texts(x, "recipients")
 		if x.Kind == value.List {
+			var first *value.Value
+			mixed := false
 			for _, r := range x.List {
-				if r.Kind == value.String && !publicKey(r.Str) {
+				if r.Kind != value.String {
+					continue
+				}
+				switch {
+				case !publicKey(r.Str):
 					l.errorf(r.Pos, "%s is not an age public key", r.Str)
+				case first == nil:
+					first = r
+				case PostQuantum(r.Str) != PostQuantum(first.Str) && !mixed:
+					mixed = true
+					l.errorf(r.Pos, "%v", ErrMixedRecipients)
 				}
 			}
 		}

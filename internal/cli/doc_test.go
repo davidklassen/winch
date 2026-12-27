@@ -34,6 +34,7 @@ func TestDocTopics(t *testing.T) {
 			"winch secret decrypt [<path>]", "winch secret rekey",
 			"winch doc [<topic> | <module>[.<field>]]", "winch version",
 			`'hosts["db1.shop.com"].vars.db_password'`, "does not wait for a plan or an apply",
+			"no newline", "26 letters and digits", "every file that has a secret", "winch doc secrets",
 			"a pipe or a file", "all of stdin", "exit status 3", "winch doc flags",
 		}},
 		{"flags", []string{
@@ -71,7 +72,9 @@ func TestDocTopics(t *testing.T) {
 			"daemon-reload before", "waits for stage web, which this run leaves out", "no longer runs on this host", "winch exec", "so does its handler"}},
 		{"secrets", []string{"make your age key and add its", "!secret", "recipients", "~/.config/winch/age.key", "WINCH_AGE_KEY",
 			"(secret value changed)", "(line hidden: may hold a secret)", "/var/lib/winch", "base64", "(secret)",
-			"in the output of commands"}},
+			"in the output of commands", "winch secret generate vars.db_password", "winch secret decrypt vars.db_password",
+			"winch secret rekey", "replaced vars.smtp_password in ../common.yaml", "If the last key is not in the", "a map in braces",
+			"the last map that sets", "your age key cannot read the secrets of this project", "comments and its layout"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.topic, func(t *testing.T) {

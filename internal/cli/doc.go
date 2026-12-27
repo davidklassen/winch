@@ -74,12 +74,23 @@ winch exec
   exec does not wait for a plan or an apply that runs on the host.
 
 winch secret encrypt, generate, decrypt
-  <path> names a value in winch.yaml, such as vars.db_password. A key
-  that has a dot goes in brackets and quotes. Put the path in single
-  quotes then:
+  <path> is the keys that lead to a value, from the top of winch.yaml,
+  joined by dots, such as vars.db_password. A key that has a dot goes
+  in brackets and quotes. Put the path in single quotes then:
     winch secret decrypt 'hosts["db1.shop.com"].vars.db_password'
+  Run winch doc secrets for more about paths and about what winch
+  writes.
   Without a path, encrypt and generate print the !secret line and
   write nothing, and decrypt reads a !secret line from stdin.
+  encrypt reads the value from stdin. At a terminal, it asks for the
+  value twice and does not show what you type.
+  generate makes a password of 26 letters and digits.
+  decrypt prints the value exactly as it is, with no newline after it.
+
+winch secret rekey
+  rekey rewrites every file that has a secret: winch.yaml and the
+  files that it includes. When it cannot read a secret, it changes no
+  file. When you interrupt it while it writes, run it again.
 `
 
 func commandForm(c command) string {
