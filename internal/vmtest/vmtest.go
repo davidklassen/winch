@@ -34,8 +34,8 @@ type Config struct {
 	Mem, Disk string
 }
 
-// Forward forwards a port of 127.0.0.1 on the host to a port of the VM.
-// Pass Host as 0 to Start: the kernel picks a free port.
+// Forward forwards a port on 127.0.0.1 of the host to a port of the VM. Start
+// ignores Host: the kernel picks a free port, and Forwards returns it.
 type Forward struct {
 	// Proto is tcp or udp.
 	Proto       string
@@ -451,8 +451,7 @@ func (vm *VM) Run(ctx context.Context, command string) (Result, error) {
 
 // Freeze stops the QEMU process with SIGSTOP: the VM acts as a host that
 // hangs. Nothing runs in the guest, so its timers do not fire, and its
-// connections stay open. To test a lost connection to a host that keeps
-// running, cut the link instead.
+// connections stay open.
 func (vm *VM) Freeze() error {
 	return vm.cmd.Process.Signal(syscall.SIGSTOP)
 }

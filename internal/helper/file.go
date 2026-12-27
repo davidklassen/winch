@@ -33,23 +33,24 @@ type File struct {
 	Owner, Group string // a name or a number
 	Mode         string // octal digits
 	// Validate is a command that runs with the new file in place. When it
-	// fails, the old file comes back.
+	// fails, the helper restores the old file.
 	Validate string
 	Limit    time.Duration
-	// Private gives the new directories of the path the mode 0700 in place
-	// of 0755.
+	// Private creates the missing directories of the path with mode 0700
+	// instead of 0755.
 	Private bool
 }
 
-// The errors that winch shows with the value of a field of the step. The
-// texts of the helper name no value of a request: a value can be a secret.
+// winch shows these errors together with the value of the step's field.
+// The helper's own error texts never contain a value from a request,
+// because the value can be a secret.
 var (
 	ErrNoUser  = errors.New("the host has no such user")
 	ErrNoGroup = errors.New("the host has no such group")
 	ErrNoDir   = errors.New("the directory does not exist")
 	ErrNotDir  = errors.New("not a directory")
-	ErrLimit   = errors.New("the command ran longer than its limit")
-	ErrEnded   = errors.New("the run on the host was ended")
+	ErrLimit   = errors.New("the command timed out")
+	ErrEnded   = errors.New("stopped, because someone killed winch's helper on the host")
 	ErrLink    = errors.New("the path goes through a symbolic link that a user other than root can change")
 )
 
@@ -58,8 +59,8 @@ var (
 	errChanged  = errors.New("the path changed while winch read it")
 )
 
-// known are the errors that a reply carries as a number: its place here.
-// New ones go at the end.
+// known lists the errors that a reply carries as their index in this
+// slice. New ones go at the end.
 var known = []error{nil, ErrNoUser, ErrNoGroup, ErrNoDir, ErrNotDir, ErrLimit, ErrLink, ErrEnded}
 
 func (r *Reply) fail(err error) {
@@ -70,8 +71,8 @@ func (r *Reply) fail(err error) {
 	r.Known = max(0, slices.IndexFunc(known, func(k error) bool { return k != nil && errors.Is(err, k) }))
 }
 
-// ValidateError is the error of a Validate command that did not end
-// by itself.
+// ValidateError is the error of a Validate command that could not start
+// or did not exit on its own.
 type ValidateError struct {
 	Err error
 }
@@ -106,8 +107,9 @@ func cause(err error) error {
 }
 
 // parent is the open directory that holds a path, and the name of the
-// path in it. The requests work on the open directory, so that a user of
-// the host cannot put a link in their place.
+// path in that directory. The requests work on the open directory, so
+// that a user of the host cannot swap a directory of the path for a
+// symbolic link in between.
 type parent struct {
 	dir   *os.Root // nil when the directory does not exist
 	name  string
@@ -124,7 +126,7 @@ func split(path string) []string {
 	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
 }
 
-// rootOnly tells whether only root can put a name in the directory.
+// rootOnly reports whether only root can create a name in the directory.
 func rootOnly(dir *os.File) (bool, error) {
 	fi, err := dir.Stat()
 	if err != nil {
@@ -133,10 +135,10 @@ func rootOnly(dir *os.File) (bool, error) {
 	return fi.Sys().(*syscall.Stat_t).Uid == 0 && fi.Mode().Perm()&0o022 == 0, nil
 }
 
-// openParent opens the directory that holds the clean path. It follows a
-// symbolic link only in a directory that only root can write. With
-// dirMode, it creates the directories that do not exist, as root with that
-// mode.
+// openParent opens the directory that holds path. The directory part of
+// path must be clean. It follows a symbolic link only when the link is in
+// a directory that only root can write. When dirMode is not 0, it creates
+// the missing directories with that mode, owned by root.
 func openParent(path string, dirMode uint32) (*parent, error) {
 	dir, name := filepath.Split(path)
 	if name == "" {
@@ -144,7 +146,8 @@ func openParent(path string, dirMode uint32) (*parent, error) {
 	}
 	p := &parent{name: name}
 	parts := split(dir)
-	// The first must parts are the target of a link: they exist.
+	// parts[:must] come from the target of a symbolic link, so they
+	// have to exist.
 	must := 0
 	for range 40 {
 		target, err := p.walk(parts, must, dirMode)
@@ -161,7 +164,7 @@ func openParent(path string, dirMode uint32) (*parent, error) {
 	return nil, errors.New("the path has too many symbolic links")
 }
 
-// link is the path that a walk goes on with after a symbolic link.
+// link is the path that the walk continues with after it meets a symbolic link.
 type link struct {
 	parts []string
 	must  int
@@ -242,8 +245,9 @@ func (p *parent) walk(parts []string, must int, dirMode uint32) (*link, error) {
 				err = errChanged
 			}
 			if err == nil && created {
-				// A directory with the setgid bit gives its group to a new
-				// one. The helper runs as root.
+				// A new directory inherits the group of a parent that has the
+				// setgid bit, so the helper sets its own user and group,
+				// which are root.
 				if err = d.Chown(os.Geteuid(), os.Getegid()); err == nil {
 					err = syscall.Fchmod(int(d.Fd()), dirMode)
 				}
@@ -283,7 +287,8 @@ func describe(fi fs.FileInfo) Info {
 	return info
 }
 
-// openDir opens the directory of a command, as openParent walks to it.
+// openDir opens the working directory of a command. It follows symbolic
+// links by the rule of openParent.
 func openDir(path string) (*os.File, error) {
 	p, err := openParent(path+"/.", 0)
 	if err != nil {
@@ -316,8 +321,8 @@ func stat(path string) (Info, error) {
 	return describe(fi), nil
 }
 
-// open opens the file with the name in the directory. It does not follow
-// a link.
+// open opens the regular file p.name in p.dir. It does not follow
+// a symbolic link.
 func (p *parent) open() (*os.File, error) {
 	if p.dir == nil {
 		return nil, syscall.ENOENT
@@ -398,8 +403,8 @@ func groupID(name string) (int, error) {
 	return strconv.Atoi(g.Gid)
 }
 
-// setAttrs sets the owner, the group, and the mode of an open file that
-// f gives. The file keeps its mode when f gives none.
+// setAttrs sets the owner, group, and mode of the open file to the ones
+// that f names. An empty field of f leaves that attribute as it is.
 func setAttrs(file *os.File, f File) error {
 	uid, err := userID(f.Owner)
 	if err != nil {
@@ -428,9 +433,10 @@ func setAttrs(file *os.File, f File) error {
 	return syscall.Fchmod(int(file.Fd()), uint32(mode))
 }
 
-// place puts the new file at f.Path. With Validate, it returns finish,
-// which must be called. It keeps the new file when the command passed,
-// and else puts back what was there before.
+// place writes the new file to f.Path. When f has a Validate command,
+// place returns finish, and the caller must call it with the result of
+// the command. finish keeps the new file when the command passed, and
+// restores what was there before when it failed.
 func place(f File) (finish func(passed bool) error, err error) {
 	dirMode := uint32(0o755)
 	switch {
@@ -468,8 +474,8 @@ func place(f File) (finish func(passed bool) error, err error) {
 	if err == nil {
 		err = setAttrs(file, f)
 	}
-	// After a power loss, a file that was moved into place without this
-	// can be empty.
+	// Without the sync, a file that was renamed into place can be empty
+	// after a power loss.
 	if err == nil {
 		err = file.Sync()
 	}
@@ -482,26 +488,26 @@ func place(f File) (finish func(passed bool) error, err error) {
 	}
 	if f.Validate == "" {
 		if err := p.dir.Rename(tmp, p.name); err != nil {
-			p.dir.Remove(tmp) //nolint:errcheck // the write failed
+			p.dir.Remove(tmp) //nolint:errcheck // the first error is returned
 			return fail(err)
 		}
 		p.close()
 		return nil, nil
 	}
 
-	// The old file gets a second name, so that the path always holds the
-	// old file or the new one.
+	// The old file gets a hard link, so that the path always holds the old
+	// file or the new one.
 	old, had := tmp+".old", true
 	if err := p.dir.Link(p.name, old); errors.Is(err, fs.ErrNotExist) {
 		had = false
 	} else if err != nil {
-		p.dir.Remove(tmp) //nolint:errcheck // the write failed
+		p.dir.Remove(tmp) //nolint:errcheck // the first error is returned
 		return fail(err)
 	}
 	if err := p.dir.Rename(tmp, p.name); err != nil {
-		p.dir.Remove(tmp) //nolint:errcheck // the write failed
+		p.dir.Remove(tmp) //nolint:errcheck // the first error is returned
 		if had {
-			p.dir.Remove(old) //nolint:errcheck // the write failed
+			p.dir.Remove(old) //nolint:errcheck // the first error is returned
 		}
 		return fail(err)
 	}

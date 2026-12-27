@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// write creates files in a new folder and returns it.
+// write creates files in a new directory and returns it.
 func write(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -165,7 +165,7 @@ version: 8.0
 }
 
 // Project: !include stands for the content of a file, relative to the file
-// that it is written in. Anchors and aliases are allowed.
+// that it is written in. YAML: anchors and aliases are allowed.
 func TestInclude(t *testing.T) {
 	v, errs := load(t, map[string]string{
 		"winch.yaml":      "steps: !include site/steps.yaml\nbase: &b {k: 1}\ncopy: *b\n",
@@ -192,18 +192,19 @@ func TestInclude(t *testing.T) {
 	}
 }
 
+// Commands: the value of --set is read as YAML.
 func TestParse(t *testing.T) {
 	v, err := Parse("[1, two]", Pos{File: "--set"})
 	if err != nil || v.Kind != List || v.List[1].Str != "two" {
 		t.Errorf("got %+v, %v", v, err)
 	}
 	if _, err := Parse("!secret abc", Pos{File: "--set"}); err == nil ||
-		err.Error() != "!secret is not allowed here" {
+		err.Error() != "a --set value cannot have a tag" {
 		t.Errorf("got %v", err)
 	}
 }
 
-// A stopped run stops reading the files.
+// Apply: Ctrl-C while winch reads the files stops the run.
 func TestLoadStopped(t *testing.T) {
 	dir := write(t, map[string]string{"winch.yaml": "a: !include b.yaml\n", "b.yaml": "1\n"})
 	ctx, cancel := context.WithCancel(t.Context())

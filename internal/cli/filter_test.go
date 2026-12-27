@@ -25,14 +25,14 @@ func TestFilter(t *testing.T) {
 	}
 }
 
-// Secrets in output: when a secret of two lines is written in two parts
-// at its line end, no part of it shows.
+// Secrets in output: a two-line secret that arrives in two writes, split
+// at its line end, does not show, not even in part.
 func TestFilterTwoLines(t *testing.T) {
 	var b bytes.Buffer
 	f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret(canary + "\n" + canary)})}
 	fmt.Fprint(f, "key: "+canary+"\n")
-	// The filter holds back the whole line, so that no part of a line
-	// shows that can still change.
+	// The filter holds back the whole line, because the next write can
+	// still turn part of it into (secret).
 	if b.String() != "" {
 		t.Errorf("after the first part: %q", b.String())
 	}
@@ -43,8 +43,8 @@ func TestFilterTwoLines(t *testing.T) {
 	}
 }
 
-// A prompt without a line end shows at once, unless its end can be the
-// start of a secret.
+// A prompt without a line end shows immediately, unless its end can be
+// the start of a secret.
 func TestFilterPrompt(t *testing.T) {
 	var b bytes.Buffer
 	f := &filter{w: &b, texts: secretTexts([]eval.Secret{eval.NewSecret("hunter2")})}
@@ -71,7 +71,8 @@ func FuzzFilter(f *testing.F) {
 	f.Add("aab", "ab", "aaab", uint64(3))
 	f.Add("\n", "ab\n", "x\nab\n", uint64(4))
 	f.Fuzz(func(t *testing.T, a, b, text string, seed uint64) {
-		// A secret made of these characters also occurs in (secret).
+		// Skip a secret that shares a character with (secret): the check
+		// below could find it in the mark itself.
 		if strings.ContainsAny(a+b, "(secret)") {
 			t.Skip()
 		}
@@ -93,7 +94,7 @@ func FuzzFilter(f *testing.F) {
 			t.Fatalf("got %q in one write, %q in several", whole.String(), split.String())
 		}
 		for _, secret := range []string{a, b} {
-			// The line ends at the end of a secret are not part of it.
+			// The filter does not match the line ends at the end of a secret.
 			secret = strings.TrimRight(secret, "\r\n")
 			if secret != "" && strings.Contains(split.String(), secret) {
 				t.Fatalf("got %q, which contains %q", split.String(), secret)
@@ -103,7 +104,7 @@ func FuzzFilter(f *testing.F) {
 }
 
 // Secrets in output: when two secrets overlap in the output, no part of
-// either shows, also when a write splits them.
+// either shows, even when a write splits them.
 func TestFilterOverlap(t *testing.T) {
 	for _, parts := range [][]string{{"x abcdef y\n"}, {"x abcd", "ef y\n"}, {"x abc", "def y\n"}, {"x a", "bcde", "f y\n"}} {
 		var b bytes.Buffer

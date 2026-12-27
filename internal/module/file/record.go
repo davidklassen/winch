@@ -28,14 +28,13 @@ func hash(content []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// newRecord returns the record of a file with the content. lines are the
-// lines of the content as the plan shows them.
+// newRecord returns the record of a file. lines are the lines of content
+// as the plan shows them.
 func newRecord(lines []string, content []byte) *record {
 	return &record{Version: recordVersion, Hash: hash(content), Lines: lines}
 }
 
-// matches tells whether the file with the content old is the one that the
-// record describes.
+// matches reports whether the record was written for the content old.
 func (r *record) matches(old []byte) bool {
 	if r == nil || r.Hash != hash(old) {
 		return false
@@ -64,8 +63,9 @@ func readRecord(ctx context.Context, h module.Host, file string) (*record, error
 		return nil, err
 	}
 	var r record
-	// A power loss can leave a record without its content. It matches no
-	// file, so the plan hides the removed lines of its file.
+	// A power loss can leave a record file that is empty or cut short.
+	// The empty record matches no file, so the plan hides the removed
+	// lines of the file.
 	if err := json.Unmarshal(data, &r); err != nil {
 		return &record{}, nil
 	}

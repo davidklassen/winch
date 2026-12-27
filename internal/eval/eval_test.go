@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// testEnv has the plain variables port and users, the secret variable
-// password, and the variable cfg with a secret part.
 func testEnv() Env {
 	vars := map[string]Value{
 		"port":     {v: 8080},
@@ -106,7 +104,8 @@ func TestExpr(t *testing.T) {
 	}
 }
 
-// Secrets in output: the real value goes to the host.
+// The value of an expression that reads a secret holds the plaintext.
+// Only printing hides it.
 func TestExprRealValue(t *testing.T) {
 	e, _ := Compile(`[vars.name, upper(vars.password)]`)
 	v, err := e.Eval(testEnv())
@@ -118,6 +117,10 @@ func TestExprRealValue(t *testing.T) {
 	}
 }
 
+// Templates and expressions: a template prints each value as
+// expr-template prints it, including nil, a list, or a map. Secrets in
+// output: every secret part of the text shows as (secret), and so does
+// the result of an if whose test reads a secret.
 func TestTemplate(t *testing.T) {
 	tests := []struct {
 		text string
@@ -162,6 +165,8 @@ func TestTemplate(t *testing.T) {
 	}
 }
 
+// messages.md rule 9: an if on a value that is not true or false, and a for
+// over a value that is not a list or a map, are errors that name no Go type.
 func TestTemplateErrors(t *testing.T) {
 	tests := []struct {
 		text string
@@ -228,26 +233,6 @@ func TestResultType(t *testing.T) {
 	want := "the result is not text, a number, true or false, null, a list, or a map"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
-	}
-}
-
-// messages.md rule 6: an unknown name has "did you mean".
-func TestUnknownName(t *testing.T) {
-	_, errs := Compile(`var.x`)
-	if len(errs) != 1 || errs[0].Error() != "unknown name var; did you mean vars?" {
-		t.Errorf("got %v", errs)
-	}
-	_, errs = Compile(`foo + 1`)
-	if len(errs) != 1 || errs[0].Error() != "unknown name foo; the names are vars, host, hosts, and item" {
-		t.Errorf("got %v", errs)
-	}
-	_, errs = Compile(`sqlquote("x")`)
-	if len(errs) != 1 || !strings.HasPrefix(errs[0].Error(), "unknown name sqlquote") {
-		t.Errorf("got %v", errs)
-	}
-	_, errs = ParseTemplate(`x {{ hots.name }}`)
-	if len(errs) != 1 || errs[0].Error() != "unknown name hots; did you mean hosts?" {
-		t.Errorf("got %v", errs)
 	}
 }
 
@@ -343,11 +328,12 @@ func TestSecretErrors(t *testing.T) {
 		{"{{ if [int(vars.password), true][1] }}x{{ end }}", true, SecretError},
 		{"{{ for x in [int(vars.password), 1][1:] }}{{ x }}{{ end }}", true, SecretError},
 		{"{{ for k, v in vars.cfg }}{{ [int(v), 1][1] }}{{ end }}", true, SecretError},
-		{`[int(vars.cfg.user), 1][1]`, false, "cannot make a number from app\n  [int(vars.cfg.user), 1][1]\n   ^"},
-		{`[int(host.name), 1][1]`, false, "cannot make a number from web1\n  [int(host.name), 1][1]\n   ^"},
+		{`[int(vars.cfg.user), 1][1]`, false, "invalid operation: int(app) (1:2)\n | [int(vars.cfg.user), 1][1]\n | .^"},
+		{`[int(host.name), 1][1]`, false, "invalid operation: int(web1) (1:2)\n | [int(host.name), 1][1]\n | .^"},
 		{"{{ if vars.password }}x{{ end }}", true, SecretError},
 		{"{{ for x in vars.password }}{{ end }}", true, SecretError},
 		{`quote(vars.users)`, false, "quote needs text, not a list"},
+		{`quote(vars.cfg.none)`, false, "quote needs text, not nil"},
 	}
 	for _, tt := range tests {
 		var err error
@@ -370,8 +356,9 @@ func TestSecretErrors(t *testing.T) {
 	}
 }
 
-// Templates and expressions: what an expression reads, and the reads that
-// are load errors.
+// TestUses checks what an expression reads, and the reads that are load errors.
+// Values: vars can be read only by name. Facts: an unknown fact, an unknown
+// field of host, and a fact compared with a value of another type.
 func TestUses(t *testing.T) {
 	tests := []struct {
 		src      string
@@ -397,11 +384,12 @@ func TestUses(t *testing.T) {
 		{src: `map(hosts, .vars.role)`, hosts: true, hostVars: []string{"role"}},
 		{src: `map(hosts, .name)`, hosts: true},
 		{src: `vars.cfg.facts.foo`, vars: []string{"cfg@0"}, facts: true},
-		// Facts: an unknown field of host, and a fact compared with a
-		// value of another type.
+		// quote, pgquote, and mysqlquote need text.
 		{src: `quote(1)`, errs: []string{"0: quote needs text, not the number 1"}},
 		{src: `pgquote(true)`, errs: []string{"0: pgquote needs text, not true"}},
 		{src: `mysqlquote(1.5)`, errs: []string{"0: mysqlquote needs text, not the number 1.5"}},
+		// Facts: an unknown field of host, and a fact compared with a
+		// value of another type.
 		{src: `host.nam`, errs: []string{"0: unknown field nam of host; did you mean name?"}},
 		{src: `map(hosts, .addrss)`, hosts: true,
 			errs: []string{"11: unknown field addrss of host; did you mean address?"}},
@@ -452,6 +440,8 @@ func TestCompileErrors(t *testing.T) {
 	}
 }
 
+// Facts: a read of an unknown fact in a template is a load error, at
+// its offset in the text.
 func TestTemplateUses(t *testing.T) {
 	tp, errs := ParseTemplate("a {{ vars.x }}\n{{ for h in hosts }}{{ h.facts.os.idd }}{{ end }}")
 	if len(errs) != 1 {
@@ -475,49 +465,43 @@ func TestPosition(t *testing.T) {
 	}
 }
 
-// An error of the type check or of the run of an expression is in plain
-// words, with the line of the expression and a ^ under the position. A
-// syntax error keeps the text of the library.
-func TestPlainErrors(t *testing.T) {
+// messages.md rule 9: an error of an expression or a template is shown as
+// expr or expr-template prints it. An error that winch raises keeps its text.
+func TestLibraryErrors(t *testing.T) {
 	tests := []struct {
 		src  string
 		tpl  bool
+		off  int
 		want string
 	}{
-		{`vars.port + vars.name`, false, "cannot use + on a number and text"},
-		{`vars.name > vars.port`, false, "cannot use > on text and a number"},
-		{`-vars.name`, false, "cannot use - on text"},
-		{`"a" + 1`, false, "cannot use + on text and a number"},
-		{`1 + true`, false, "cannot use + on a number and true or false"},
-		{`vars.port % 0`, false, "division by zero"},
-		{`vars.users[5]`, false, "the list has 2 elements, so it has no element 5"},
-		{`vars.cfg.none.x`, false, "cannot read x of a missing value"},
-		{`vars.name.x`, false, "cannot read x of text"},
-		{`vars.port[0]`, false, "cannot read 0 of a number"},
-		{`vars.users[vars.name]`, false, "cannot read app of a list"},
-		{`vars.cfg.none + 1`, false, "cannot use + on a missing value and a number"},
-		{`int(vars.name)`, false, "cannot make a number from app"},
-		{`1..vars.name`, false, "cannot make a number from text"},
-		{`not vars.port`, false, "needs true or false, not a number"},
-		{`vars.port ? 1 : 2`, false, "needs true or false, not a number"},
-		{`split(vars.port, ",")`, false, "needs text, not a number"},
-		{`len(vars.port)`, false, "len cannot take a number"},
-		{`upper(1)`, false, "upper needs text, not a number"},
-		{`vars.name in vars.port`, false, "cannot use in on a number"},
-		{`"a" matches vars.name + "["`, false, "[ is not a regular expression: missing closing ]"},
-		{`vars.name matches "["`, false, "[ is not a regular expression: missing closing ]"},
-		{`date(vars.name)`, false, "app is not a date"},
-		{`duration(vars.name)`, false, "app is not a duration"},
-		{`fromJSON("{")`, false, "the text is not JSON"},
-		{`sum(vars.port)`, false, "the expression cannot run with these values"},
-		{"line one\n{{ vars.port + vars.name }}\n", true, "cannot use + on a number and text"},
-		{"{{ if vars.port + vars.name }}x{{ end }}", true, "cannot use + on a number and text"},
-		{"{{ for x in vars.port + vars.name }}x{{ end }}", true, "cannot use + on a number and text"},
+		{`1 + {a: 1}`, false, 2,
+			"invalid operation: + (mismatched types int and map[string]interface {}) (1:3)\n | 1 + {a: 1}\n | ..^"},
+		{`vars.port +`, false, 10, "unexpected token EOF (1:11)\n | vars.port +\n | ..........^"},
+		{`var.x`, false, 0, "unknown name var (1:1)\n | var.x\n | ^"},
+		{`hots(1)`, false, 0, "unknown name hots (1:1)\n | hots(1)\n | ^"},
+		{`vars.port + vars.name`, false, 10,
+			"invalid operation: int + string (1:11)\n | vars.port + vars.name\n | ..........^"},
+		{"vars.port +\n  vars.name.x", false, 24,
+			"cannot fetch x from string (2:13)\n |   vars.name.x\n | ............^"},
+		{`quote(vars.users)`, false, 0, "quote needs text, not a list"},
+		{`keys(vars.port)`, false, 0, "keys needs a map, not the number 8080"},
+		{"a\n{{ for x in 3 }}x{{ end }}", true, 14,
+			"cannot loop over int (template:2:13)\n | {{ for x in 3 }}x{{ end }}\n | ............^"},
+		{"a\nb {{ foo }}", true, 7, "unknown name foo (template:2:6)\n | b {{ foo }}\n | .....^"},
+		{"{{ vars.port }", true, 0, "unclosed action (template:1:1)\n | {{ vars.port }\n | ^"},
+		{"line one\n{{ vars.port + vars.name }}\n", true, 22,
+			"invalid operation: int + string (1:11)\n | vars.port + vars.name\n | ..........^"},
+		{"{{ if vars.port + vars.name }}x{{ end }}", true, 16,
+			"invalid operation: int + string (1:11)\n | vars.port + vars.name\n | ..........^"},
+		{"{{ for x in vars.port + vars.name }}x{{ end }}", true, 22,
+			"invalid operation: int + string (1:11)\n | vars.port + vars.name\n | ..........^"},
+		{"{{ quote(vars.users) }}", true, 3, "quote needs text, not a list"},
+		{"{{ for x in vars.port }}x{{ end }}", true, 12, "for needs a list or a map, not the number 8080"},
+		{"{{ if vars.port }}x{{ end }}", true, 6, "if needs true or false, not the number 8080"},
 	}
 	for _, tt := range tests {
 		var err error
 		var errs []error
-		src := tt.src
 		if tt.tpl {
 			var tp *Template
 			if tp, errs = ParseTemplate(tt.src); len(errs) == 0 {
@@ -534,32 +518,11 @@ func TestPlainErrors(t *testing.T) {
 		}
 		e, ok := errors.AsType[*Error](err)
 		if !ok {
-			t.Errorf("%s: got %v", tt.src, err)
+			t.Errorf("%q: got %v", tt.src, err)
 			continue
 		}
-		line, col := Position(src, e.Off)
-		want := tt.want + "\n  " + strings.Split(src, "\n")[line-1] + "\n  " + strings.Repeat(" ", col-1) + "^"
-		if e.Msg != want {
-			t.Errorf("%s: got\n%s\nwant\n%s", tt.src, e.Msg, want)
+		if e.Msg != tt.want || e.Off != tt.off {
+			t.Errorf("%q: got offset %d\n%s\nwant offset %d\n%s", tt.src, e.Off, e.Msg, tt.off, tt.want)
 		}
-	}
-
-	// The position is the one of the library.
-	x, _ := Compile("vars.port +\n  vars.name.x")
-	_, err := x.Eval(testEnv())
-	if want := "cannot read x of text\n    vars.name.x\n              ^"; err == nil || err.Error() != want {
-		t.Errorf("got\n%v\nwant\n%s", err, want)
-	}
-	// A syntax error keeps the text of the library, without the expression.
-	for _, src := range []string{`vars.port +`, `nil.x`, `foo(1)`} {
-		_, errs := Compile(src)
-		if len(errs) == 0 || strings.Contains(errs[0].Error(), "\n") {
-			t.Errorf("%s: got %v", src, errs)
-		}
-	}
-	// An error of winch has no line of the expression.
-	_, errs := Compile(`quote(vars.users)`)
-	if len(errs) != 0 {
-		t.Fatal(errs)
 	}
 }

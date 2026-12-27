@@ -25,7 +25,6 @@ import (
 // on a host has 10 seconds.
 const grace = 2 * time.Second
 
-// noHide passes the text of an error as it is.
 func noHide(s string) string { return s }
 
 // serve connects a Conn to a helper that runs in the test process.
@@ -105,8 +104,8 @@ func waitGone(t *testing.T, pid string) {
 	t.Errorf("process %d still runs", n)
 }
 
-// Modules: a command that runs longer than its limit gets SIGTERM, with
-// its process group, and SIGKILL after the time of grace.
+// Modules: when a command runs longer than its limit, its process group
+// gets SIGTERM, and SIGKILL after the grace period.
 func TestRunLimit(t *testing.T) {
 	t.Parallel()
 	c := serve(t, t.TempDir())
@@ -139,9 +138,8 @@ func TestRunLimit(t *testing.T) {
 	}
 }
 
-// Modules: a command has ended when its shell has ended. A process that it
-// left running goes on, and winch waits at most the time of grace for its
-// output.
+// Modules: a command has ended when its shell has ended. A process that it left
+// running goes on, and winch waits at most the grace period for its output.
 func TestRunLeavesProcess(t *testing.T) {
 	t.Parallel()
 	c := serve(t, t.TempDir())
@@ -169,9 +167,9 @@ func TestRunLeavesProcess(t *testing.T) {
 	}
 }
 
-// Modules: SIGKILL comes only to the processes of the group that still run
-// after the time of grace. A process whose output goes elsewhere has that
-// time too.
+// Modules: only the processes of the group that still run after the
+// grace period get SIGKILL. A process whose output goes elsewhere gets
+// the grace period too.
 func TestRunLimitCleanup(t *testing.T) {
 	c := serve(t, t.TempDir())
 	file := filepath.Join(t.TempDir(), "clean")
@@ -220,8 +218,8 @@ func (l *delayed) Close() error {
 	return nil
 }
 
-// Modules: winch does not wait for an Ack after each stdin chunk. With
-// one round trip per chunk, these 4 MB take 6 seconds.
+// winch does not wait for an Ack after each stdin chunk. With one round
+// trip per chunk, these 4 MB take 6 seconds.
 func TestRunStdinSpeed(t *testing.T) {
 	reqR, reqW := link(25 * time.Millisecond)
 	repR, repW := link(25 * time.Millisecond)
@@ -251,8 +249,8 @@ func (e *endless) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Modules: a command that does not read its stdin stops when the
-// connection ends, and the helper does not keep the unread stdin.
+// Modules: a command is stopped when the connection ends, even when it
+// does not read its stdin. The helper does not keep the unread stdin.
 func TestRunUnreadStdin(t *testing.T) {
 	c := serve(t, t.TempDir())
 	var stdin endless
@@ -271,7 +269,7 @@ func TestRunUnreadStdin(t *testing.T) {
 	}
 }
 
-// A command that a signal ended fails with a message of winch.
+// A command that a signal killed fails with winch's own message.
 func TestRunSignal(t *testing.T) {
 	c := serve(t, t.TempDir())
 	_, err := c.Run(t.Context(), "kill -9 $$", time.Minute, strings.NewReader(""), io.Discard, io.Discard)
@@ -280,7 +278,7 @@ func TestRunSignal(t *testing.T) {
 	}
 }
 
-// A command does not outlive its connection.
+// Modules: a command is stopped when the helper sees the connection end.
 func TestRunConnectionEnds(t *testing.T) {
 	c := serve(t, t.TempDir())
 	pr, pw := io.Pipe()
@@ -316,7 +314,7 @@ func TestLock(t *testing.T) {
 	}
 	second := serve(t, dir)
 	err := second.Lock(t.Context(), "winch plan by bob")
-	want := fmt.Sprintf("winch apply by alice is running on this host; if it is gone, run sudo kill %d on the host", os.Getpid())
+	want := fmt.Sprintf("another winch is running on this host: winch apply by alice; if that run has ended, run sudo kill %d on the host", os.Getpid())
 	if err == nil || err.Error() != want {
 		t.Errorf("the second run: got %v, want %s", err, want)
 	}
@@ -334,7 +332,7 @@ func TestLock(t *testing.T) {
 	}
 }
 
-// Hosts: ssh connects to the address as it is written, also with a % in it.
+// Hosts: ssh connects to the address as written, even with a % in it.
 func TestAddressWithPercent(t *testing.T) {
 	args := append([]string{"-G"}, sshArgs(Target{Name: "web1", Address: "a%b.example"}, "true")...)
 	out, err := exec.Command("ssh", args...).CombinedOutput()
@@ -343,8 +341,8 @@ func TestAddressWithPercent(t *testing.T) {
 	}
 }
 
-// Connection: when the helper ends, the command that it runs stops before
-// the next run can take the host.
+// Connection: one run at a time per host. When the helper ends, the
+// command that it runs stops before the next run can hold the host.
 func TestLockOutlivesCommand(t *testing.T) {
 	dir := t.TempDir()
 	first := serve(t, dir)
@@ -381,7 +379,7 @@ func TestLockRace(t *testing.T) {
 		if first == nil {
 			first = second
 		}
-		if first == nil || !strings.HasPrefix(first.Error(), "a is running on this host") && !strings.HasPrefix(first.Error(), "b is running on this host") {
+		if first == nil || !strings.HasPrefix(first.Error(), "another winch is running on this host: a;") && !strings.HasPrefix(first.Error(), "another winch is running on this host: b;") {
 			t.Fatalf("got %v, %v", first, second)
 		}
 	}
@@ -569,8 +567,8 @@ func TestWriteValidateKeepsDirs(t *testing.T) {
 func TestAttrsCreateNoDir(t *testing.T) {
 	c := serve(t, t.TempDir())
 	dir := t.TempDir()
-	// A change of the directory shows a directory that was there for a
-	// moment.
+	// A directory that was created and removed again changes the mtime
+	// of its parent.
 	before, err := os.Stat(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -588,10 +586,9 @@ func TestAttrsCreateNoDir(t *testing.T) {
 	}
 }
 
-// file: new directories belong to the user of the helper, with its group
-// and the mode 0755, also below a directory that gives its group to what
-// is created in it. Security: the directories of a private file have the
-// mode 0700.
+// file: new directories get the helper's user and group and mode 0755,
+// even under a setgid directory. The new directories of a private file
+// get mode 0700.
 func TestNewDirs(t *testing.T) {
 	groups, err := os.Getgroups()
 	if err != nil {
@@ -633,8 +630,8 @@ func TestNewDirs(t *testing.T) {
 	}
 }
 
-// file: a step without a mode keeps the mode of the file, also the
-// setuid bit, which a change of the owner clears.
+// file: a step without a mode keeps the file's mode, including the
+// setuid bit, which chown clears.
 func TestAttrsKeepMode(t *testing.T) {
 	c := serve(t, t.TempDir())
 	path := filepath.Join(t.TempDir(), "tool")
@@ -769,7 +766,7 @@ func TestCommandOutputOrder(t *testing.T) {
 	}
 }
 
-// Failures: after the connection to a host has ended, Lost says why.
+// After the connection to a host has ended, Lost returns why.
 func TestLost(t *testing.T) {
 	reqR, reqW := io.Pipe()
 	repR, repW := io.Pipe()
@@ -788,8 +785,7 @@ func TestLost(t *testing.T) {
 	}
 }
 
-// Messages: an error of the system shows without the name of the system
-// call.
+// Output: an error of the system shows without the name of the system call.
 func TestSystemErrors(t *testing.T) {
 	c := serve(t, t.TempDir())
 	file := filepath.Join(t.TempDir(), "f")
@@ -819,8 +815,8 @@ func TestSystemErrors(t *testing.T) {
 	}
 }
 
-// Failures: when the helper is ended while a command runs, the error of
-// the command says so. It does not name the limit.
+// When the helper is ended while a command runs, the command's error
+// says so. It does not name the limit.
 func TestRunEnded(t *testing.T) {
 	c := serve(t, t.TempDir())
 	started := make(chan struct{})
@@ -837,7 +833,6 @@ func TestRunEnded(t *testing.T) {
 	}
 }
 
-// writerFunc calls the function for each write that has text.
 type writerFunc func()
 
 func (w writerFunc) Write(p []byte) (int, error) {
@@ -858,11 +853,11 @@ func TestErrorsPassHide(t *testing.T) {
 	second := serve(t, dir)
 	second.hide = hide
 	err := second.Lock(t.Context(), "winch plan")
-	want := fmt.Sprintf("winch apply of (secret) is running on this host; if it is gone, run sudo kill %d on the host", os.Getpid())
+	want := fmt.Sprintf("another winch is running on this host: winch apply of (secret); if that run has ended, run sudo kill %d on the host", os.Getpid())
 	if err == nil || err.Error() != want {
 		t.Errorf("an error of the host: got %v, want %s", err, want)
 	}
-	// The error of a validate command that did not end by itself.
+	// A validate command that could not start.
 	var replies bytes.Buffer
 	if err := gob.NewEncoder(&replies).Encode(helper.Reply{Done: true, Validate: true, Err: "start the command: hunter2"}); err != nil {
 		t.Fatal(err)
@@ -873,17 +868,17 @@ func TestErrorsPassHide(t *testing.T) {
 		t.Errorf("an error of validate: got %v", err)
 	}
 
-	// ssh is a program that fails as ssh does.
+	// A fake ssh on PATH fails the way ssh does.
 	bin := t.TempDir()
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	for script, want := range map[string]string{
 		"echo 'ssh: connect to host hunter2 port 22: Connection refused' >&2; exit 255": "unreachable: ssh: connect to host (secret) port 22: Connection refused",
-		// winch reads the kind of the error from the text of ssh, not from
-		// the text after the filter. The filter runs before the trim.
+		// winch matches ssh's raw text, not the filtered text, to pick the
+		// hint. The filter runs before winch trims the text.
 		"echo 'web1: Permission denied (publickey).' >&2; exit 255": "unreachable: web1: Permission (secret) (publickey); if your key has a passphrase, run ssh-add",
 		"echo 'bad key tail ' >&2; exit 255":                        "unreachable: bad key (secret)",
 		"echo 'sudo: hunter2' >&2; exit 1":                          "sudo: (secret)",
-		"echo " + strings.Repeat("x", 195) + "hunter2":              "the login did not run winch's command: " + strings.Repeat("x", 195) + "(secr",
+		"echo " + strings.Repeat("x", 195) + "hunter2":              "ssh logged in, but the host did not run winch's command; it printed: " + strings.Repeat("x", 195) + "(secr",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 			t.Fatal(err)

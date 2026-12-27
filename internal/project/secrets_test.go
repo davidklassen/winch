@@ -39,7 +39,8 @@ func errText(err error) string {
 	return err.Error()
 }
 
-// noLeak checks the shown text and the error of an evaluation.
+// noLeak returns a function that passes on the result of an evaluation
+// and fails the test when its shown text or its error holds the canary.
 func noLeak(t *testing.T) func(eval.Value, error) (eval.Value, error) {
 	return func(v eval.Value, err error) (eval.Value, error) {
 		t.Helper()
@@ -109,8 +110,8 @@ func TestReadSecrets(t *testing.T) {
 	}
 }
 
-// Secrets: a run that is stopped stops reading the secrets, as a plugin
-// can wait for a touch of a YubiKey.
+// Apply: Ctrl-C stops the reading of the secrets, because an age plugin
+// can wait a long time for a touch of a YubiKey.
 func TestReadSecretsStopped(t *testing.T) {
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {
@@ -149,7 +150,8 @@ func TestPrintSecretMap(t *testing.T) {
 	}
 }
 
-// damaged returns the canary as a !secret for r whose last byte is wrong.
+// damaged returns the canary as a !secret for r, with the last byte of
+// the age file changed.
 func damaged(t *testing.T, r age.Recipient) string {
 	t.Helper()
 	data, err := base64.StdEncoding.DecodeString(encrypt(t, r))
@@ -169,7 +171,7 @@ func TestReadSecretsErrors(t *testing.T) {
 		"steps:\n  - probe: {path: !expr vars.pw}\n"}
 	p := mustLoad(t, files)
 	err := readSecrets(t, p, filepath.Join(t.TempDir(), "age.key"), "~/.config/winch/age.key")
-	want := "the project has secrets, and there is no age key at ~/.config/winch/age.key; run winch secret init, or set WINCH_AGE_KEY to your key file"
+	want := "the project has secrets, but there is no age key at ~/.config/winch/age.key; run winch secret init, or set WINCH_AGE_KEY to your key file"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
@@ -189,7 +191,7 @@ func TestReadSecretsErrors(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	err = readSecrets(t, p, keyFile(t, other), "age.key")
-	want = "your age key cannot read the secrets of this project; ask a member to run winch secret rekey"
+	want = "your age key cannot read the secrets of this project; ask someone who can read them to run winch secret rekey"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
@@ -226,6 +228,8 @@ func TestReadSecretsErrors(t *testing.T) {
 	}
 }
 
+// Secrets: the age key is the file ~/.config/winch/age.key, or the file
+// that WINCH_AGE_KEY names.
 func TestAgeKey(t *testing.T) {
 	path, shown := AgeKey("", "/home/u")
 	if path != "/home/u/.config/winch/age.key" || shown != "~/.config/winch/age.key" {
@@ -237,8 +241,8 @@ func TestAgeKey(t *testing.T) {
 	}
 }
 
-// Secrets in output: the class of leaks. Each step fails or prints in a way
-// that reads the secret; no shown text or error holds its plaintext.
+// Secrets in output: each step fails or prints in a way that reads the
+// secret. No shown text and no error holds the plaintext.
 func TestCanary(t *testing.T) {
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {

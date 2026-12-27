@@ -31,9 +31,9 @@ func AgeKey(env, home string) (path, shown string) {
 
 // ReadSecrets decrypts the secrets of the project with the age key in the
 // file at path. shown is the path as messages show it; it is path itself
-// when WINCH_AGE_KEY names the file. ui prompts the user when an age plugin
-// needs input, such as a touch of a YubiKey. ctx can stop the reading
-// between two secrets.
+// when WINCH_AGE_KEY names the file. ui prompts the user when an age
+// plugin needs input, such as a touch of a YubiKey. ReadSecrets checks ctx
+// before each secret.
 func (p *Project) ReadSecrets(ctx context.Context, path, shown string, ui *plugin.ClientUI) error {
 	if len(p.Secrets) == 0 {
 		return nil
@@ -49,7 +49,7 @@ func (p *Project) ReadSecrets(ctx context.Context, path, shown string, ui *plugi
 		return fmt.Errorf("WINCH_AGE_KEY: open %s: %w", path, pe.Err)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("the project has secrets, and there is no age key at %s; run winch secret init, or set WINCH_AGE_KEY to your key file", shown)
+		return fmt.Errorf("the project has secrets, but there is no age key at %s; run winch secret init, or set WINCH_AGE_KEY to your key file", shown)
 	}
 	if err != nil {
 		if pe, ok := errors.AsType[*fs.PathError](err); ok {
@@ -95,12 +95,12 @@ func (p *Project) ReadSecrets(ctx context.Context, path, shown string, ui *plugi
 		}
 		data, err := base64.StdEncoding.DecodeString(file)
 		if err != nil {
-			return value.Errorf(v.Pos, "!secret is not an age file in base64")
+			return value.Errorf(v.Pos, "this !secret is not an encrypted value; make one with winch secret encrypt")
 		}
 		r, err := age.Decrypt(bytes.NewReader(data), ids...)
 		if _, ok := errors.AsType[*age.NoIdentityMatchError](err); ok {
 			return errors.New("your age key cannot read the secrets of this project; " +
-				"ask a member to run winch secret rekey")
+				"ask someone who can read them to run winch secret rekey")
 		}
 		var text []byte
 		if err == nil {
@@ -119,7 +119,8 @@ func (p *Project) ReadSecrets(ctx context.Context, path, shown string, ui *plugi
 	return nil
 }
 
-// Plaintexts returns the plaintexts of the secrets, once read.
+// Plaintexts returns the secrets that ReadSecrets decrypted. It returns
+// nil before ReadSecrets.
 func (p *Project) Plaintexts() []eval.Secret {
 	var out []eval.Secret
 	for _, v := range p.Secrets {
@@ -130,7 +131,8 @@ func (p *Project) Plaintexts() []eval.Secret {
 	return out
 }
 
-// publicKey tells whether s is an age public key or the key of a plugin.
+// publicKey reports whether s is an age public key or the recipient of
+// an age plugin.
 func publicKey(s string) bool {
 	if strings.ContainsAny(s, "\r\n") {
 		return false
@@ -145,7 +147,8 @@ func publicKey(s string) bool {
 	return err == nil
 }
 
-// ageFile tells whether text is base64 of a file that age encrypted.
+// ageFile reports whether text is base64 that starts with the header of
+// an age file.
 func ageFile(text string) bool {
 	data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(text), ""))
 	if err != nil {

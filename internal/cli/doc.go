@@ -19,17 +19,17 @@ var topics = []struct {
 	{"flags", "every flag and the commands that take it", docFlags},
 	{"exit-codes", "what each exit code means", docExitCodes},
 	{"project", "winch.yaml and its keys, and !include", text(docProject)},
-	{"stages", "steps in order across hosts, and what a failed host stops", text(docStages)},
+	{"stages", "steps that all hosts finish before the next ones start", text(docStages)},
 	{"hosts", "hosts and groups", text(docHosts)},
 	{"steps", "the fields of a step", text(docSteps)},
-	{"handlers", "steps that run when a step changed something", text(docHandlers)},
-	{"recipes", "steps that you use many times", text(docRecipes)},
-	{"values", "where a value is set, and which one wins", text(docValues)},
+	{"handlers", "steps that run after a change, such as a reload", text(docHandlers)},
+	{"recipes", "a group of steps that you can use many times", text(docRecipes)},
+	{"values", "where a variable is set, and which value wins", text(docValues)},
 	{"expressions", "!expr, !tpl, and template files", text(docExpressions)},
 	{"facts", "what winch knows about a host", text(docFacts)},
 	{"secrets", "encrypted values, the age key, and secrets in output", text(docSecrets)},
-	{"plan", "what winch plan prints, and its marks", text(docPlan)},
-	{"apply", "the question of winch apply, and what it prints", text(docApply)},
+	{"plan", "how to read the output of winch plan", text(docPlan)},
+	{"apply", "what winch apply asks and prints, and what a failed step stops", text(docApply)},
 }
 
 func text(s string) func() string {
@@ -51,18 +51,36 @@ func docCommands() string {
 		width = max(width, len(commandForm(c)))
 	}
 
-	var b, more strings.Builder
+	var b strings.Builder
 	b.WriteString("commands\n\n")
 	for _, c := range rows {
 		fmt.Fprintf(&b, "  %-*s  %s\n", width, commandForm(c), c.text)
-		if c.more != "" {
-			fmt.Fprintf(&more, "\nwinch %s\n  %s\n", c.name, strings.ReplaceAll(c.more, "\n", "\n  "))
-		}
 	}
-	b.WriteString(more.String())
-	b.WriteString("\nfor the flags of each command, run winch doc flags\n")
+	b.WriteString(docCommandsMore)
 	return b.String()
 }
+
+const docCommandsMore = `
+Run winch <command> --help for the flags and examples of a command,
+and winch doc flags for all flags.
+
+winch exec
+  With several hosts, winch prints the output host by host, in the
+  order of the project. Each host gets all of stdin. When the command
+  fails on a host, winch prints a line such as
+  "web1.shop.com: exit status 3" on stderr.
+  The command reads stdin only from a pipe or a file. At a terminal it
+  gets no input.
+  exec does not wait for a plan or an apply that runs on the host.
+
+winch secret encrypt, generate, decrypt
+  <path> names a value in winch.yaml, such as vars.db_password. A key
+  that has a dot goes in brackets and quotes. Put the path in single
+  quotes then:
+    winch secret decrypt 'hosts["db1.shop.com"].vars.db_password'
+  Without a path, encrypt and generate print the !secret line and
+  write nothing, and decrypt reads a !secret line from stdin.
+`
 
 func commandForm(c command) string {
 	return strings.TrimSpace("winch " + c.name + " " + c.args)
@@ -102,9 +120,9 @@ func docExitCodes() string {
 	for _, c := range codes {
 		fmt.Fprintf(&b, "  %d  %s\n", c.code, c.text)
 	}
-	fmt.Fprintf(&b, "\nAfter %d, other hosts may have changed. After %d, no host has changed.\n", exitFailed, exitUsage)
-	fmt.Fprintf(&b, "\nWhen two of these are true, winch exits with %d before %d, and with %d\nbefore %d.\n", exitUsage, exitFailed, exitFailed, exitChange)
-	fmt.Fprintf(&b, "\nAnswering no to winch apply is not an error: winch exits with %d. When\na host failed in the plan, winch apply does not start, and exits with\n%d. Ctrl-C while winch makes the plan exits with %d too.\n", exitOK, exitFailed, exitFailed)
+	fmt.Fprintf(&b, "\nAfter %d, no host has changed. After %d, other hosts may have changed.\n", exitUsage, exitFailed)
+	fmt.Fprintf(&b, "\nwinch plan --exit-code exits with %d, not %d, when a host failed.\n", exitFailed, exitChange)
+	fmt.Fprintf(&b, "\nAnswering no to winch apply is not an error: winch exits with %d. When\na host failed in the plan, winch apply does not start, and exits with\n%d. After Ctrl-C during the plan or the apply, winch exits with %d.\n", exitOK, exitFailed, exitFailed)
 	fmt.Fprintf(&b, "\nwinch exec on one host exits with the exit code of the command, or\nwith %d when it could not run it, as ssh does.\n", exitExec)
 	return b.String()
 }
@@ -117,10 +135,15 @@ func runDoc(topic string, mods []*module.Module, stdout io.Writer, stderr *strea
 		}
 		if len(mods) > 0 {
 			fmt.Fprint(stdout, "\nmodules:\n")
+			width := 0
 			for _, m := range mods {
-				fmt.Fprintf(stdout, "  %s\n", m.Name)
+				width = max(width, len(m.Name))
+			}
+			for _, m := range mods {
+				fmt.Fprintf(stdout, "  %-*s   %s\n", width, m.Name, m.Text)
 			}
 		}
+		fmt.Fprint(stdout, "\nRun winch doc <topic> or winch doc <module>. winch doc file.mode shows\none field of a module.\n")
 		return exitOK
 	}
 	var names []string
@@ -147,9 +170,9 @@ func runDoc(topic string, mods []*module.Module, stdout io.Writer, stderr *strea
 				keys = append(keys, f.Name)
 			}
 			if s := value.Suggest(key, keys); s != "" {
-				stderr.errorf("winch doc: %s has no key %s; did you mean %s?", name, key, s)
+				stderr.errorf("winch doc: %s has no field %s; did you mean %s?", name, key, s)
 			} else {
-				stderr.errorf("winch doc: %s has no key %s; run winch doc %s to see the keys", name, key, name)
+				stderr.errorf("winch doc: %s has no field %s; run winch doc %s to see the fields", name, key, name)
 			}
 			return exitUsage
 		}

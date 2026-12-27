@@ -82,7 +82,6 @@ func (l *loader) errorf(f *source, n *yaml.Node, format string, args ...any) {
 	l.errs = append(l.errs, Errorf(pos, format, args...))
 }
 
-// file reads the file at the absolute path.
 func (l *loader) file(path string) (*Value, error) {
 	if err := l.ctx.Err(); err != nil {
 		return nil, err
@@ -145,7 +144,7 @@ func (l *loader) node(n *yaml.Node, f *source) *Value {
 		tag = ""
 	}
 	if strings.HasPrefix(tag, "!") && !strings.HasPrefix(tag, "!!") && l.noTags {
-		l.errorf(f, n, "%s is not allowed here", tag)
+		l.errorf(f, n, "a --set value cannot have a tag")
 		return v
 	}
 

@@ -16,14 +16,15 @@ import (
 	"github.com/davidklassen/winch/internal/remote"
 )
 
-// memRun runs winch plan or winch apply for the project of the folder on
-// hosts in memory. A host without an entry in hosts is unreachable.
+// memRun runs winch plan or winch apply for the project in the
+// current directory, on in-memory hosts. A host without an entry in
+// hosts is unreachable.
 func memRun(ctx context.Context, t *testing.T, name string, o options, hosts map[string]memHost) (code int, stdout, stderr string) {
 	t.Helper()
 	return memRunTo(ctx, t, name, o, hosts, io.Discard)
 }
 
-// memRunTo is memRun, and also writes stderr to w as it comes.
+// memRunTo is like memRun, but also copies stderr to w as winch writes it.
 func memRunTo(ctx context.Context, t *testing.T, name string, o options, hosts map[string]memHost, w io.Writer) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -278,11 +279,11 @@ stages:
         hosts: web4
 `
 
-// Failures: a host that fails in apply does not stop the other hosts of
-// its stage. A host that failed in a stage stops the run after that
-// stage: the next stage starts nowhere, and each host with a line planned
-// in a later stage fails with not started. Output: a host that changed
-// something in an earlier stage prints not started after 1 change.
+// Failures: a host that fails in apply does not stop the other hosts of its
+// stage. A host that failed in a stage stops the run after that stage: the next
+// stage starts nowhere, and each host with a line planned in a later stage
+// fails with "not started". Output: a host that changed something in an earlier
+// stage prints "not started after 1 change".
 func TestFailedStageStopsRun(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": failing})
 	ev := &events{}
@@ -359,7 +360,7 @@ func TestParallelismAfterFailure(t *testing.T) {
 		for _, name := range []string{"web1", "web2", "web3", "web4", "web5"} {
 			hosts[name] = ev.host(name)
 		}
-		// web1 fails at once. web2 is in its command until winch has
+		// web1 fails immediately. web2 is in its command until winch has
 		// printed the error of web1.
 		hosts["web1"].Commands["deploy"] = modtest.Result{Code: 1}
 		failed := make(chan struct{})
@@ -437,7 +438,7 @@ func TestParallelism(t *testing.T) {
 }
 
 // Order on a host: after Ctrl-C no host and no stage starts. A host that
-// waits for its turn or for the next stage fails with interrupted.
+// waits for its turn or for the next stage fails with "interrupted".
 func TestCtrlCInApply(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": fmt.Sprintf(rolling, 1) + `  - name: last
     steps:
@@ -474,8 +475,8 @@ web5: interrupted, no changes
 }
 
 // Failures: a host that fails in apply does not stop the other hosts of
-// its stage. Without parallelism, every host starts, also when the first
-// one fails at once.
+// its stage. Without parallelism, every host starts, even when the first
+// one fails immediately.
 func TestFailedHostWithoutParallelism(t *testing.T) {
 	var names []string
 	hosts := map[string]memHost{}

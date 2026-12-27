@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// Facts: os.id, os.version, and os.codename come from /etc/os-release.
+// Facts: os.id, os.version, and os.codename. The helper reads
+// them from /etc/os-release.
 func TestOSRelease(t *testing.T) {
 	tests := []struct {
 		text                  string
@@ -56,7 +57,8 @@ func TestSweep(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(bin, "recent")); err != nil {
 		t.Error(err)
 	}
-	// The next sweep, 7 days later, keeps the helper that this run used.
+	// A sweep 7 days later deletes the helper that the first run used, and
+	// keeps the helper that runs the sweep.
 	if err := Sweep(filepath.Join(bin, "recent"), now.Add(7*24*time.Hour+time.Minute)); err != nil {
 		t.Fatal(err)
 	}

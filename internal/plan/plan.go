@@ -1,5 +1,5 @@
-// Package plan finds what the steps of a project change on a host, and
-// changes it.
+// Package plan works out what the steps of a project will change on a
+// host, and applies those changes.
 package plan
 
 import (
@@ -19,7 +19,7 @@ import (
 // Step is a step of a module, or the place where a handler runs.
 type Step struct {
 	Stage  *project.Stage
-	Blocks []*Block // the recipes and handlers around the step, the outer one first
+	Blocks []*Block // the enclosing recipes and handlers, outermost first
 	Title  string   // the name of the step, or its module and main value
 	Module string
 	Pos    value.Pos
@@ -28,7 +28,7 @@ type Step struct {
 	// Handler is the handler that runs at this place. Such a step has no
 	// module.
 	Handler *Handler
-	in      *Handler // the handler that the step is a step of, or nil
+	in      *Handler // the handler that the step belongs to, or nil
 }
 
 // Block is a use of a recipe, or a handler.
@@ -43,15 +43,13 @@ type Handler struct {
 	Steps  []*Step
 	record Record
 	block  *Block
-	named  bool // a step of the host names it
+	named  bool // a step that runs on the host has it as on_change
 }
 
-// ofProject tells whether the handler is a handler of the project.
 func (hd *Handler) ofProject() bool { return len(hd.record.Recipes) == 0 }
 
-// prefix returns the stage and the names of the recipes and handlers as
-// a line of output starts with them: a line of apply, an error, and the
-// progress.
+// prefix returns the stage and the names of the recipes and handlers, each
+// followed by ": ". Lines of apply, errors, and progress start with it.
 func prefix(stage *project.Stage, blocks []*Block) string {
 	var b strings.Builder
 	if stage.Title != "" {
@@ -102,8 +100,8 @@ type Plan struct {
 // that they create for a file. It writes nothing.
 type planHost struct {
 	module.Host
-	// kinds is the kind of what a step leaves at its path, "" for
-	// nothing.
+	// kinds maps the path of a step to the kind of file that the step
+	// leaves there, or "" when it removes the file.
 	kinds map[string]string
 }
 
@@ -192,9 +190,10 @@ func (c *checker) step(s *Step) {
 	path := s.Path()
 	if path.Real != "" {
 		if o, ok := c.first[path.Real]; ok {
-			// A handler of the project is the same steps at the end of
-			// each stage: the first place leaves the path as the step
-			// wants it.
+			// A handler of the project has a place at the end of each
+			// stage, so one of its steps appears once per stage. These
+			// are not two steps that manage one path: after the first
+			// one, the path is as the step wants it.
 			if s.in == nil || !s.in.ofProject() || o.in == s.in || o.Pos != s.Pos {
 				fail(fmt.Errorf("the %s step at %s manages %s too", o.Module, o.Pos, path.Shown))
 			}
@@ -231,14 +230,15 @@ func (c *checker) step(s *Step) {
 	}
 }
 
-// Text gives the lines of the plan as the block of a host shows them,
-// under the name of the host: it calls name for each stage and recipe,
-// and line for each line, with their indents.
+// Text walks the plan as a host's block shows it, without the host
+// name. It calls name for each stage and recipe heading and
+// line for each line of the plan, each with its indent.
 func (p *Plan) Text(name func(indent, name string), line func(indent string, l Line)) {
 	var open []*Block
 	var stage *project.Stage
-	// The steps of a handler are under its line, as the lines under a
-	// step are.
+	// The steps of a handler get one more level of indent than the steps
+	// of a recipe, so that they sit under the line of the handler like the
+	// lines under a step.
 	indent := func(blocks []*Block, depth int) string {
 		for _, b := range blocks {
 			depth++
@@ -272,15 +272,16 @@ func (p *Plan) Text(name func(indent, name string), line func(indent string, l L
 		open = s.Blocks
 		line(indent(open, depth), l)
 		if s.Handler != nil {
-			// The line of a handler is the name of its block.
+			// The line of a handler is also the heading of its block, so
+			// name is not called for it.
 			open = append(slices.Clip(open), s.Handler.block)
 		}
 	}
 }
 
-// Changes tells whether the plan has a line that is a change: any line
-// but a command that runs every time, a handler that cannot run, and a
-// note.
+// Changes reports whether the plan has a change. Every line is one,
+// except a command that runs every time, a handler that cannot run,
+// or a note.
 func (p *Plan) Changes() bool {
 	for _, l := range p.Lines {
 		if !l.Every && l.Step.Stage != nil {
@@ -290,12 +291,12 @@ func (p *Plan) Changes() bool {
 	return false
 }
 
-// Work tells whether apply has something to do: any line but a note.
+// Work reports whether apply has something to do: the plan has a line
+// that is not a note.
 func (p *Plan) Work() bool {
 	return slices.ContainsFunc(p.Lines, func(l Line) bool { return l.Mark != 0 })
 }
 
-// LinesIn tells whether the plan has a line in the stages.
 func (p *Plan) LinesIn(stages []*project.Stage) bool {
 	return slices.ContainsFunc(p.Lines, func(l Line) bool { return slices.Contains(stages, l.Step.Stage) })
 }
@@ -307,12 +308,17 @@ type applier struct {
 	changes int
 }
 
-// Apply runs the steps of a stage on the host, and its handlers. Right
-// before each change, it checks the step again. It calls at with each
-// step before it checks it, and line for each line of output: the step
-// and its change, or nil for a planned step that is already in place,
-// and for the record of a handler that cannot run, which has no stage.
-// It returns the number of changes and the error that stopped the host.
+// Apply runs the steps of one stage on the host, and the handlers that
+// are due in it. It checks each step again right before it changes it.
+// It calls at before it checks a step, and line for each line of
+// output. line gets the step and its change. The change is nil for a
+// planned step that is already in place.
+//
+// Apply first removes the records of the pending handlers that cannot
+// run. It calls line with a nil change for each of them; the step of
+// such a line has only a title.
+//
+// Apply returns the number of changes and the error that stopped the host.
 func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, at func(*Step), line func(*Step, *module.Change)) (int, error) {
 	if gone := p.pending.gone; len(gone) > 0 {
 		for _, g := range gone {
@@ -360,8 +366,9 @@ func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, a
 	return a.changes, nil
 }
 
-// step makes the change of a step of a module. It returns nil when the
-// step is in place.
+// step checks a module step again and applies its change, after it
+// records the handler that the step triggers. It returns a nil change
+// when the step is already in place.
 func (a *applier) step(s *Step) (*module.Change, error) {
 	c, err := s.Check(a.ctx, a.h)
 	if err == nil && c != nil && s.OnChange != nil {

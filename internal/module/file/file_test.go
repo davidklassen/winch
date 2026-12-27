@@ -165,7 +165,7 @@ func TestValidate(t *testing.T) {
 
 // Secrets in output: a secret part of the content shows as (secret), and
 // the host gets the real value. winch keeps a record of the file, and a
-// removed line shows from it.
+// removed line shows as the record has it.
 func TestSecretContent(t *testing.T) {
 	h := modtest.New()
 	kv := map[string]any{"path": "/etc/app.env", "template": "workers = 2\nKEY=<CANARY-1>\n"}
@@ -203,9 +203,9 @@ func TestSecretContent(t *testing.T) {
 	}
 }
 
-// file: when only the owner, the group, or the mode differ, winch changes
-// them in place. It does not write the content again, so a second name
-// of the file stays, and validate does not run.
+// Modules, file: when only the owner, the group, or the mode differs,
+// winch changes them in place. It does not write the content again, and
+// validate does not run.
 func TestAttributesInPlace(t *testing.T) {
 	h := modtest.New()
 	h.Put("/etc/app.conf", "a\n")
@@ -228,8 +228,8 @@ func TestAttributesInPlace(t *testing.T) {
 	}
 }
 
-// file: an owner or a group that is a number with leading zeros is the
-// user or the group with that number.
+// Modules, file: owner and group are a name or a number. A number with
+// leading zeros is the user or the group with that number.
 func TestIDWithZeros(t *testing.T) {
 	h := modtest.New()
 	h.Put("/etc/a", "x")
@@ -328,6 +328,8 @@ func TestLoadCheck(t *testing.T) {
 		{map[string]*value.Value{"path": text, "absent": {Kind: value.Expr, Str: "true"}, "content": text}, ""},
 		{map[string]*value.Value{"path": text, "content": text, "source": text}, "set only one of content, template, and source"},
 		{map[string]*value.Value{"path": text}, "the step has only a path; set content, template, source, owner, group, mode, or absent: true"},
+		// A step without a path gets only the error for the missing path.
+		{map[string]*value.Value{}, ""},
 		{map[string]*value.Value{"path": text, "absent": {Kind: value.Bool}}, "the step has only a path; set content, template, source, owner, group, mode, or absent: true"},
 		{map[string]*value.Value{"path": text, "absent": {Kind: value.Expr, Str: "true"}}, ""},
 		{map[string]*value.Value{"path": text, "absent": yes, "content": text}, "absent: true cannot be used with content"},
@@ -394,7 +396,7 @@ func TestEmptySecret(t *testing.T) {
 	}
 }
 
-// Access: a record that winch cannot read, such as an empty file after a
+// Connection: a record that winch cannot read, such as an empty file after a
 // power loss, matches no file. The plan and apply work, and the plan
 // hides each removed line of the file until winch writes the file again.
 func TestEmptyRecord(t *testing.T) {

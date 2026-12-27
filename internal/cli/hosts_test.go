@@ -9,8 +9,9 @@ import (
 	"testing"
 )
 
-// Output: the hosts print in the order of hosts. A host that is not next
-// keeps its lines until the hosts before it are done.
+// Output: the hosts print one after the other, in the order of the
+// project's hosts. A host whose turn has not come holds back its lines
+// until the hosts before it are done.
 func TestHostWriterWaitsForStart(t *testing.T) {
 	var out bytes.Buffer
 	first := &hostWriter{w: &out, prefix: "a: "}

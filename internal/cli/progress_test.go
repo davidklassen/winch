@@ -45,14 +45,14 @@ func TestStillRunning(t *testing.T) {
 	}
 	p.at("db1.shop.com", "postgres: pkg postgresql")
 	step(29*time.Second, "")
-	io.WriteString(p.output("db1.shop.com"), "Reading package lists...\nUnpacking postgresql-17 (17.2-1) ...\n") //nolint:errcheck // memory
+	io.WriteString(p.output("db1.shop.com"), "Reading package lists...\nUnpacking postgresql-17 (17.2-1) ...\n") //nolint:errcheck // a buffer
 	p.at("app1.shop.com", "sending the helper")
 	step(time.Second, "db1.shop.com: postgres: pkg postgresql: still running (30s): Unpacking postgresql-17 (17.2-1) ...\n")
 	step(time.Second, "")
 	step(27*time.Second, "")
 	step(2*time.Second, "db1.shop.com: postgres: pkg postgresql: still running (60s): Unpacking postgresql-17 (17.2-1) ...\n"+
 		"app1.shop.com: sending the helper: still running (30s)\n")
-	// A new step starts the time again, and has no line of a command yet.
+	// A new step restarts the time, and has no command output yet.
 	p.at("db1.shop.com", "postgres: file /etc/pg_hba.conf")
 	p.at("app1.shop.com", "")
 	step(29*time.Second, "")
@@ -63,13 +63,14 @@ func TestStillRunning(t *testing.T) {
 	step(time.Second, "db1.shop.com: postgres: file /etc/pg_hba.conf: still running (30s)\n")
 	p.at("db1.shop.com", "")
 	step(time.Hour, "")
-	// A line of a result prints as it is.
+	// A result line prints unchanged.
 	p.print(p.stdout, "db1.shop.com: postgres: + pkg postgresql\n")
 	step(0, "db1.shop.com: postgres: + pkg postgresql\n")
 }
 
-// Output: the last line that the command printed. Text from a host is
-// cleaned, and a secret in it shows as (secret).
+// Output: the "still running" line ends with the last line that the
+// command printed. Text from a host is cleaned, and a secret in it
+// shows as (secret).
 func TestLastLine(t *testing.T) {
 	for _, tt := range []struct {
 		writes []string
@@ -85,9 +86,9 @@ func TestLastLine(t *testing.T) {
 		p, buf, now := testProgress("web1")
 		p.at("web1", "cmd deploy")
 		h := &connHost{texts: []string{canary}, last: p.output("web1")}
-		h.output(func(w io.Writer) (int, error) { //nolint:errcheck // memory
+		h.output(func(w io.Writer) (int, error) { //nolint:errcheck // the function returns nil
 			for _, s := range tt.writes {
-				io.WriteString(w, s) //nolint:errcheck // memory
+				io.WriteString(w, s) //nolint:errcheck // a buffer
 			}
 			return 0, nil
 		})
@@ -101,8 +102,8 @@ func TestLastLine(t *testing.T) {
 
 const erase1 = "\x1b[1A\x1b[J"
 
-// status returns status lines as winch draws them, with the line wrap of
-// the terminal off.
+// status returns status lines as winch draws them, with the terminal's
+// line wrap turned off.
 func status(lines string) string {
 	return "\x1b[?7l" + lines + "\x1b[?7h"
 }
@@ -126,7 +127,7 @@ func TestStatusLines(t *testing.T) {
 	p.at("app1.shop.com", "connecting")
 	step(time.Second, status("⠋ app1.shop.com: connecting (0:01)\n"))
 	p.at("db1.shop.com", "postgres: pkg postgresql")
-	io.WriteString(p.output("db1.shop.com"), "Unpacking postgresql-17 (17.2-1) ...\n") //nolint:errcheck // memory
+	io.WriteString(p.output("db1.shop.com"), "Unpacking postgresql-17 (17.2-1) ...\n") //nolint:errcheck // a buffer
 	// The hosts show in host order.
 	const db1 = "db1.shop.com: postgres: pkg postgresql (2:09)  \x1b[2mUnpacking postgresql-17 (17.2-1) ...\x1b[m\n"
 	step(129*time.Second, erase1+status("⠙ "+db1+"⠙ app1.shop.com: connecting (2:10)\n"))
@@ -135,7 +136,7 @@ func TestStatusLines(t *testing.T) {
 	step(0, "\x1b[2A\x1b[J"+"web1.shop.com: nginx: ~ file /etc/nginx/nginx.conf\n"+
 		status("⠹ "+db1+"⠹ app1.shop.com: connecting (2:10)\n")+
 		"\x1b[2A\x1b[J"+status("⠹ "+db1+"⠹ app1.shop.com: connecting (2:10)\n"))
-	// The status line of a host goes when the host is done.
+	// A host's status line disappears when the host is done.
 	p.at("db1.shop.com", "")
 	p.at("app1.shop.com", "")
 	step(time.Second, "\x1b[2A\x1b[J"+status("⠸ app1.shop.com: connecting (2:10)\n")+erase1)
@@ -172,7 +173,7 @@ func TestStatusLineCut(t *testing.T) {
 		p, buf, now := testProgress("db1")
 		p.term, p.size = true, func() (int, int) { return tt.width, 24 }
 		p.at("db1", "postgres: pkg postgresql")
-		io.WriteString(p.output("db1"), cmd+"\n") //nolint:errcheck // memory
+		io.WriteString(p.output("db1"), cmd+"\n") //nolint:errcheck // a buffer
 		*now = now.Add(130 * time.Second)
 		p.tick()
 		got := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(buf.String(), "\x1b[?7l"), "\x1b[?7h"), "\n")
@@ -192,7 +193,7 @@ func TestStatusLineIsOneLine(t *testing.T) {
 	p, buf, _ := testProgress("web1")
 	p.term, p.size = true, func() (int, int) { return 33, 24 }
 	p.at("web1", "cmd du\t-s")
-	io.WriteString(p.output("web1"), "4.0K\t/a\t/b\t/c\t/d\n") //nolint:errcheck // memory
+	io.WriteString(p.output("web1"), "4.0K\t/a\t/b\t/c\t/d\n") //nolint:errcheck // a buffer
 	p.tick()
 	if want := status("⠋ web1: cmd du -s (0:00)  4.0K /…\n"); buf.String() != want {
 		t.Errorf("got %q, want %q", buf.String(), want)
@@ -200,7 +201,7 @@ func TestStatusLineIsOneLine(t *testing.T) {
 }
 
 // Output: the status lines fill at most half the height of the terminal.
-// More hosts show as and 7 more hosts.
+// The hosts that do not fit show as "and 7 more hosts".
 func TestStatusLinesHalfTheTerminal(t *testing.T) {
 	var names []string
 	for i := range 10 {
@@ -337,7 +338,7 @@ stages:
 	hasLines(t, "stderr", errOut.String(), r+"web1: web: cmd deploy: exit status 1: no", "  line two"+x,
 		r+"web2: web: cmd echo (secret): exit status 1"+x, "web1: failed after 2 changes", "web2: failed after 2 changes")
 
-	// An error of the command line and of the project is red too.
+	// A command-line error or a project error is red too.
 	errOut.Reset()
 	stderr.errorf("winch plan: --stages %s matches no stage", "wbe")
 	if errOut.String() != r+"winch plan: --stages wbe matches no stage"+x+"\n" {
@@ -363,8 +364,8 @@ func colorRun(t *testing.T, color bool) (string, string) {
 	return out.String(), errOut.String()
 }
 
-// Output: a line under a step that is not of the diff has no color, also
-// when it starts with + or -.
+// Output: a line under a step that is not part of the diff has no color,
+// even when it starts with + or -.
 func TestLinesUnderAStepWithoutColor(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": `name: shop
 hosts: {web1: }

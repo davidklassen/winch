@@ -18,9 +18,9 @@ import (
 	"github.com/davidklassen/winch/internal/remote"
 )
 
-// planned returns the run of a host after the plan. Each step is a file
-// step for a path, a cmd step that runs every time for "!", or an error
-// for a text that starts with "error:".
+// planned returns a host's run as it is after the plan. Each element of steps
+// is a path, which makes a file step; "!", which makes a cmd step that runs
+// every time; or text that starts with "error:", which makes a plan error.
 func planned(t *testing.T, name string, steps ...string) *hostRun {
 	t.Helper()
 	r := &hostRun{host: &project.Host{Name: name}}
@@ -59,8 +59,8 @@ func planned(t *testing.T, name string, steps ...string) *hostRun {
 // Output: the plan prints one block per host, in host order. A host
 // without a line has no block, and a host with an error has no block. The
 // errors print after the blocks. A host counts once: as failed, else as
-// to change, else as unchanged. A host whose only lines are runs every
-// time is unchanged.
+// to change, else as unchanged. A host whose only lines are "runs every
+// time" is unchanged.
 func TestPrintPlan(t *testing.T) {
 	unreachable := &hostRun{host: &project.Host{Name: "db1"}}
 	unreachable.fail(t.Context(), fmt.Errorf("%w: ssh: connect to host db1 port 22: Connection timed out", remote.ErrUnreachable))
@@ -113,7 +113,7 @@ db1: unreachable: ssh: connect to host db1 port 22: Connection timed out
 }
 
 // Output: before the last line, apply prints one line on stderr for each
-// failed host, in host order. A host that failed counts as failed, also
+// failed host, in host order. A host that failed counts as failed, even
 // when steps changed on it before the failure.
 func TestPrintApplied(t *testing.T) {
 	errs := map[string]error{"failed": errors.New("exit status 1"), "unreachable": remote.ErrUnreachable, "interrupted": errInterrupted}
@@ -251,7 +251,8 @@ func TestAsk(t *testing.T) {
 	}
 }
 
-// Stages: winch loads a healthcheck, and plan and apply cannot run it yet.
+// Stages: winch loads a healthcheck. Until winch can run it, plan and
+// apply fail with "not implemented", and validate passes.
 func TestPlanNotImplemented(t *testing.T) {
 	helpers := func() (map[string]remote.Helper, error) {
 		return map[string]remote.Helper{"amd64": {}, "arm64": {}}, nil
@@ -274,9 +275,9 @@ func TestPlanNotImplemented(t *testing.T) {
 	}
 }
 
-// planOf loads the project of the folder as winch plan does, and returns
-// the plan of its host on h as stdout shows it, and the values of the
-// secrets that the filter looks for.
+// planOf loads the project in the current directory as winch plan does.
+// It returns the plan of the project's first host, checked against h, as
+// stdout shows it, and the secret values that the filter looks for.
 func planOf(t *testing.T, h *modtest.Host) (string, []string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -336,15 +337,15 @@ func TestFilterKnowsOnlyProjectSecrets(t *testing.T) {
 	}
 }
 
-// memHost is a host of a run in memory.
 type memHost struct{ *modtest.Host }
 
 func (memHost) Lost() error { return nil }
 
 func (memHost) Close() {}
 
-// Apply: winch apply --yes prints the plan and applies it. A host that
-// fails stops, the other hosts go on, and the exit code is 1.
+// Apply: winch apply --yes prints the plan and applies it. Failures: a
+// host that fails stops, and the other hosts go on. Commands: the exit
+// code is 1.
 func TestApplyOnTwoHosts(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": `name: shop
 hosts: {web1: , web2: }

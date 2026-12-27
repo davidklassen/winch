@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// winch doc without a topic lists the topics.
+// Commands: winch doc without a topic lists the topics.
 func TestDocIndex(t *testing.T) {
 	code, stdout, stderr := run(t, "doc")
 	if code != 0 || stderr != "" {
@@ -19,7 +19,8 @@ func TestDocIndex(t *testing.T) {
 	}
 }
 
-// The topics name every command, flag, and exit code of the spec.
+// Commands: winch doc <topic> shows the topic. Each topic has the
+// commands, flags, messages, and terms listed here.
 func TestDocTopics(t *testing.T) {
 	tests := []struct {
 		topic string
@@ -28,37 +29,37 @@ func TestDocTopics(t *testing.T) {
 		{"commands", []string{
 			"winch plan", "winch apply", "winch exec [flags] <hosts> -- <command>",
 			"winch validate", "winch secret init",
-			"show the plan, ask to approve it, and change the hosts",
+			"show the plan, ask you to confirm it, and change the hosts",
 			"winch secret encrypt [<path>]", "winch secret generate [<path>]",
 			"winch secret decrypt [<path>]", "winch secret rekey",
-			"winch doc [<topic> | <module>[.<key>]]", "winch version",
-			`hosts["db1.shop.com"].vars`, "while a plan or an apply runs",
-			"a pipe or a file", "all of stdin", "exit status 3", "--yes", "winch doc apply",
+			"winch doc [<topic> | <module>[.<field>]]", "winch version",
+			`'hosts["db1.shop.com"].vars.db_password'`, "does not wait for a plan or an apply",
+			"a pipe or a file", "all of stdin", "exit status 3", "winch doc flags",
 		}},
 		{"flags", []string{
 			"--hosts <names>", "--stages <names>", "--set vars.<name>=<value>",
 			"--user <name>", "--yes", "--exit-code", "--timeout <duration>",
 			"-h, --help",
 		}},
-		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 ", "with 255", "Answering no", "3 before 1", "does not start", "Ctrl-C"}},
+		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 ", "with 255", "Answering no", "exits with 1, not 2", "does not start", "Ctrl-C"}},
 		{"plan", []string{"  +  ", "  ~  ", "  -  ", "  ?  ", "  !  ", "known after", "runs every time",
 			"3 hosts: 2 to change, 1 unchanged", "1 failed", "--exit-code", "! handler reload", "can be wrong",
-			"will not run: it is no longer in the project", "stage web is no longer in the project", "recipe nginx no longer runs on this host", "counts as unchanged", "waits for stage web", "does not change", "manage the same file",
+			"will not run: it is no longer in the project", `counts its host as "to change"`, "waits for stage web", "does not change", "manage the same file",
 			"by stage", "interrupted", "still running (30s)", "connecting", "sending the helper", "NO_COLOR", "TERM=dumb", "status line"}},
-		{"apply", []string{"Apply these changes? [y/N]", "y or yes", "nothing changed", "--yes", "terminal",
+		{"apply", []string{"Apply these changes? [y/N]", "y or yes", "nothing changed", "When the plan shows no step", "winch then exits with 1", "not started means", "--yes", "terminal",
 			"already in place", "checks", "64 KiB", "failed after 2 changes", "failed, no changes",
 			"unreachable", "interrupted", "3 hosts: 1 changed, 2 unchanged", "at the same time",
 			"apply did not start: 2 hosts failed in the plan", "--hosts", "not started", "interrupted, nothing changed", "names the stage",
-			"still running (60s): CC main.o", "! handler reload", "the next run runs it", "handlers that are pending", "pending handler reload removed"}},
-		{"file", []string{"content", "template", "source", "owner", "group", "mode", "validate", "absent", "0644", "Symbolic links"}},
+			"still running (60s): CC main.o", "! handler reload", "the next winch apply runs the handler", "handlers that are pending", "pending handler reload removed"}},
+		{"file", []string{"3 or 4 octal digits in quotes", "content", "template", "source", "owner", "group", "mode", "validate", "absent", "0644", "Symbolic links"}},
 		{"cmd", []string{"command", "creates", "unless", "user", "dir", "timeout", "every apply", "sh -e", "10m"}},
 		{"project", []string{"!include", "name", "stages", "winch doc stages"}},
 		{"stages", []string{"parallelism", "A name cannot be a number", "--stages web", "its number", "before any host starts the next",
 			"not started: web1.shop.com failed in stage web", "no new host starts", "steps or stages, not both"}},
-		{"hosts", []string{"address", "user", "groups", "vars", "--user", "amd64 or arm64",
+		{"hosts", []string{"address", "user", "groups", "vars", "--user", "amd64 (x86_64) or arm64 (aarch64)",
 			"sh, coreutils, and gzip", "sudo without a password", "/var/lib/winch",
 			"ssh asks no questions", "ssh-add", "45 seconds", "ControlMaster", "exec works at any time", "a login that runs commands"}},
-		{"recipes", []string{"recipe: !include", "handlers", "vars", "at the end of that use"}},
+		{"recipes", []string{"recipe: !include", "handlers", "vars", "when the recipe is done", "site: blog"}},
 		{"steps", []string{"name", "hosts", "when", "loop", "on_change", "item", "vars", "the handler runs once"}},
 		{"values", []string{"--set vars.<name>=<value>", "!expr", "!tpl"}},
 		{"expressions", []string{"!expr", "!tpl", "vars", "host", "hosts", "item",
@@ -68,9 +69,9 @@ func TestDocTopics(t *testing.T) {
 		{"handlers", []string{"on_change", "runs once", "recipe is done", "at the end of the stage", "order they are written",
 			"safe to run twice", "must follow a change", "no longer in the project", "--stages", "cannot use a recipe",
 			"daemon-reload before", "waits for stage web, which this run leaves out", "no longer runs on this host", "winch exec", "so does its handler"}},
-		{"secrets", []string{"!secret", "recipients", "~/.config/winch/age.key", "WINCH_AGE_KEY",
+		{"secrets", []string{"make your age key and add its", "!secret", "recipients", "~/.config/winch/age.key", "WINCH_AGE_KEY",
 			"(secret value changed)", "(line hidden: may hold a secret)", "/var/lib/winch", "base64", "(secret)",
-			"what a host sends back", "the old lines of a file"}},
+			"in the output of commands"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.topic, func(t *testing.T) {
@@ -110,8 +111,8 @@ func TestDocCommandsColumn(t *testing.T) {
 	}
 }
 
-// winch doc stages does not show healthcheck while a project with it
-// fails with not implemented.
+// winch doc stages does not show healthcheck as long as a project with a
+// healthcheck fails with "not implemented".
 func TestDocStagesWithoutHealthcheck(t *testing.T) {
 	if strings.Contains(docStages, "healthcheck") {
 		t.Errorf("winch doc stages shows healthcheck")

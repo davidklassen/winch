@@ -11,10 +11,15 @@ import (
 	"github.com/davidklassen/winch/internal/value"
 )
 
-// Resolve returns the steps of the stages that run on a host, in order,
-// with the place of each handler that can run: one that a step names, or
-// that is pending. It runs the expressions of the steps, so the facts of
-// the hosts must be read. It finds the pending handlers that cannot run.
+// Resolve returns the steps of the stages that run on a host, in order.
+// The list has a place for each handler that can run: one that a step
+// names in on_change, or one that is pending. Resolve evaluates the
+// expressions of the steps, so the facts of the hosts must have been
+// read.
+//
+// Resolve also fills pending: the handlers that are due, a note for
+// each record whose stage this run leaves out, and the records whose
+// handler cannot run.
 func Resolve(s *project.Scope, h *project.Host, p *project.Project, stages []*project.Stage, pending *Pending) ([]*Step, []error) {
 	r := &resolver{host: h, pending: pending}
 	var steps []*Step
@@ -25,7 +30,7 @@ func Resolve(s *project.Scope, h *project.Host, p *project.Project, stages []*pr
 		steps = append(steps, r.places(s, p.Handlers, nil, r.project)...)
 	}
 	for _, rec := range pending.records {
-		// The names of a record are text from the host.
+		// A record comes from the host, so its names pass through Hide.
 		name := "handler " + pending.host.Hide(rec.Handler)
 		titled := func(st *project.Stage) bool { return st.Title == rec.Stage }
 		if slices.ContainsFunc(p.Stages, titled) && !slices.ContainsFunc(stages, titled) {
@@ -47,9 +52,9 @@ type resolver struct {
 	known   []*Handler                    // the handlers of these uses and of the stages
 }
 
-// gone tells why the handler of a record cannot run: its stage or its
-// recipe is gone, or else the handler. It returns "" for a handler that
-// can run.
+// gone returns the reason why the handler of a record cannot run: its
+// stage is gone, its recipe no longer runs on the host, or the handler
+// itself is gone. It returns "" for a handler that can run.
 func (r *resolver) gone(rec Record, all []*project.Stage) string {
 	titled := func(st *project.Stage) bool { return st.Title == rec.Stage }
 	if !slices.ContainsFunc(all, titled) {
@@ -197,9 +202,8 @@ func (r *resolver) list(s *project.Scope, steps []*project.Step, blocks []*Block
 	return out
 }
 
-// recipeName returns the name of the file of the recipe, without its
-// directory and its extension. A recipe that is written in the file of
-// its step has no file of its own.
+// recipeName returns the file name of the recipe without its directory and
+// extension, or "recipe" for a recipe that is written inline in its step.
 func recipeName(st *project.Step) string {
 	if st.Recipe.Pos.Path == st.Pos.Path {
 		return "recipe"
@@ -228,8 +232,8 @@ func stepName(s *project.Scope, st *project.Step, item *eval.Value, title string
 	return firstLine(v.String()), nil
 }
 
-// step gives the fields of a step their values. It returns the
-// title of the step also when it fails.
+// step evaluates the fields of a step. It returns the title of the
+// step even when it fails, for the error message.
 func (r *resolver) step(s *project.Scope, st *project.Step, item *eval.Value) (*Step, string, []error) {
 	m := st.Module
 	fields := map[string]eval.Value{}
@@ -270,9 +274,11 @@ func (r *resolver) step(s *project.Scope, st *project.Step, item *eval.Value) (*
 	return &Step{Title: title, Module: m.Name, Pos: st.Pos, Step: ms}, title, nil
 }
 
-// checkType checks the value of a field against the type of the field.
 func checkType(f *module.Field, v eval.Value, pos value.Pos) error {
-	if !f.Type.Fits(v.Reveal()) {
+	switch {
+	case f.Type == module.Command && v.Reveal() == "" && !v.L.HasSecret():
+		return value.Errorf(pos, "%s is empty", f.Name)
+	case !f.Type.Fits(v.Reveal()):
 		return value.Errorf(pos, "%s must be %s, not %s", f.Name, f.Type, eval.Describe(v))
 	}
 	return nil

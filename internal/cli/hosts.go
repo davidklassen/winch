@@ -25,10 +25,10 @@ func target(p *project.Project, h *project.Host, o options) remote.Target {
 	return t
 }
 
-// single returns the writer for one stream of exec on one host. At a
-// terminal it is cleaned and filtered as every text from a host. A pipe
-// or a file gets the bytes of the command, without the secret filter.
-// /dev/null counts as a terminal.
+// single returns the writer for one output stream of exec on one host. A
+// terminal gets the text cleaned and with the secrets hidden, like all text
+// from a host. A pipe or a file gets the bytes of the command, and no secret is
+// hidden. /dev/null is a character device, so it counts as a terminal.
 func single(w *stream) *hostWriter {
 	return &hostWriter{w: w, raw: fileMode(w.Writer)&os.ModeCharDevice == 0}
 }
@@ -49,9 +49,8 @@ func fileMode(f any) os.FileMode {
 	return os.ModeIrregular
 }
 
-// clean returns a text as the output shows it: a control
-// character, except the tab and the line end, and a Unicode format
-// character show as ?.
+// clean replaces each control character except tab and newline, and
+// each Unicode format character, with ?.
 func clean(s string) string {
 	return strings.Map(func(r rune) rune {
 		if unicode.In(r, unicode.Cc, unicode.Cf) && r != '\t' && r != '\n' {
@@ -139,9 +138,10 @@ func broadcast(stdin io.Reader, ws []io.WriteCloser) {
 	}
 }
 
-// runExec runs the command on every host at once. The output of one host
-// passes as the command wrote it. With several hosts, every line starts
-// with its host, and the hosts print in the order of the project.
+// runExec runs the command on all hosts in parallel. With one host, the
+// output passes through as the command wrote it. With several hosts,
+// every line starts with the host name, and the hosts print in the order
+// of the project.
 func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o options, stdin io.Reader, stdout, stderr *stream, helpers map[string]remote.Helper) int {
 	type result struct {
 		out, errOut *hostWriter
@@ -171,8 +171,8 @@ func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o o
 		go func() {
 			defer close(r.done)
 			defer input.Close() //nolint:errcheck // a pipe close does not fail
-			// The filter comes before the prefixes, so that it finds a
-			// secret of several lines.
+			// The filter runs before the prefix is added, so that it finds a
+			// secret that spans lines.
 			out, errOut := &filter{w: r.out, texts: texts}, &filter{w: r.errOut, texts: texts}
 			if r.out.raw {
 				out.texts = nil
@@ -228,7 +228,7 @@ func execHost(ctx context.Context, t remote.Target, helpers map[string]remote.He
 		if strings.HasSuffix(text, "h0m") {
 			text = strings.TrimSuffix(text, "0m")
 		}
-		err = fmt.Errorf("%w of %s", err, text)
+		err = fmt.Errorf("%w after %s", err, text)
 	}
 	return code, err
 }

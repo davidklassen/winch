@@ -6,5 +6,5 @@ import (
 	"github.com/davidklassen/winch/internal/module/file"
 )
 
-// Adding a module adds its package and its entry here.
+// To add a module, import its package and add its Module here.
 var modules = []*module.Module{file.Module, cmd.Module}

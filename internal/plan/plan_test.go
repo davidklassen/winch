@@ -31,7 +31,8 @@ var facts = map[string]map[string]any{
 	"db1":  {"os": map[string]any{"id": "ubuntu", "version": "24.04"}},
 }
 
-// load loads a project. winch.yaml is hosts and then the text of yaml.
+// load writes files into a new directory and loads the project.
+// winch.yaml is the hosts constant followed by yaml.
 func load(t *testing.T, yaml string, files map[string]string) *project.Project {
 	t.Helper()
 	dir := t.TempDir()
@@ -55,8 +56,8 @@ func load(t *testing.T, yaml string, files map[string]string) *project.Project {
 	return p
 }
 
-// resolve returns the steps of the first host of the project, of every
-// stage.
+// resolve returns the steps of all stages for the first host of the
+// project, and the texts of the errors.
 func resolve(t *testing.T, yaml string, files map[string]string) ([]*Step, []string) {
 	t.Helper()
 	_, steps, texts := resolveStages(t, yaml, files)
@@ -115,8 +116,8 @@ func want(t *testing.T, what, got, want string) {
 	}
 }
 
-// applied returns a line of apply as the output shows it, after the
-// host.
+// applied formats a line of apply as winch prints it, without the name
+// of the host in front.
 func applied(s *Step, c *module.Change) string {
 	if c == nil {
 		return s.Prefix() + s.Title + ": already in place\n"
@@ -124,7 +125,8 @@ func applied(s *Step, c *module.Change) string {
 	return s.Prefix() + string(c.Mark) + " " + s.Title + "\n"
 }
 
-// apply applies the plan and returns the lines of output with the error.
+// apply applies the stage of the first step of the plan. It returns the lines
+// of output, with the error as the last line, and the number of changes.
 func apply(p *Plan, h module.Host) (string, int) {
 	var b strings.Builder
 	var stage *project.Stage
@@ -213,19 +215,19 @@ steps:
 	wantErrs := []string{
 		"file /etc/a: winch.yaml:8:11: when returns the number 3, not true or false",
 		"cmd true: winch.yaml:10:11: loop returns the number 3, not a list",
-		"file: winch.yaml:11:18: path must be a path that starts with /, not the number 3",
-		`file: winch.yaml:11:50: mode must be a mode in quotes, such as "0644", not the number 3`,
-		`relative: winch.yaml:12:18: path must be a path that starts with /, not the text "etc/b"`,
-		`cmd: winch.yaml:14:20: command must be a command, not the text ""`,
-		`cmd: winch.yaml:14:41: creates must be a path that starts with /, not the text "x"`,
-		`cmd: winch.yaml:14:59: dir must be a path that starts with /, not the text "y"`,
+		"file: winch.yaml:11:18: path must be an absolute path, not the number 3",
+		`file: winch.yaml:11:50: mode must be 3 or 4 octal digits in quotes, such as "0644", not the number 3`,
+		`relative: winch.yaml:12:18: path must be an absolute path, not the text "etc/b"`,
+		`cmd: winch.yaml:14:20: command is empty`,
+		`cmd: winch.yaml:14:41: creates must be an absolute path, not the text "x"`,
+		`cmd: winch.yaml:14:59: dir must be an absolute path, not the text "y"`,
 		"file /etc/f: winch.yaml:15:45: owner must be a name, or a number from 0 to 4294967294, not the number 4294967295",
 		`file /etc/f: winch.yaml:15:70: group must be a name, or a number from 0 to 4294967294, not the text "-1"`,
-		`file /etc/f: winch.yaml:15:94: validate must be a command, not the text ""`,
+		`file /etc/f: winch.yaml:15:94: validate is empty`,
 		"file /etc/g: absent: true cannot be used with content",
 		"app: file /etc/d: absent: true cannot be used with mode",
 		"file /etc/c: winch.yaml:18:34: open files/none: no such file or directory",
-		`cmd true: winch.yaml:19:61: unless must be a command, not the text ""`,
+		`cmd true: winch.yaml:19:61: unless is empty`,
 		`cmd true: winch.yaml:19:37: timeout must be a duration, such as 90s, not the text "soon"`,
 	}
 	if strings.Join(errs, "\n") != strings.Join(wantErrs, "\n") {
@@ -372,7 +374,8 @@ func TestKnownAfter(t *testing.T) {
 		t.Error("the plan has changes")
 	}
 
-	// A step that is ok marks nothing.
+	// Once the install step is ok, it causes no known after. The steps
+	// after it show their own results.
 	h.Put("/usr/bin/app", "")
 	h.Commands["app status"] = modtest.Result{Code: 3}
 	h.Put("/etc/motd", "hi\n")
@@ -458,8 +461,8 @@ error: file /etc/x: the file step at winch.yaml:10:5 manages /etc/x too
 `)
 }
 
-// Plan: the plan checks every step of a host, also after a check failed.
-// A later step sees what an earlier step will change.
+// Plan: the plan checks every step of a host, even after a check
+// failed. A later step sees what an earlier step will leave at its path.
 func TestPlanErrorsAndCopy(t *testing.T) {
 	steps := mustResolve(t, `steps:
   - file: {path: /etc/dir, content: a}
@@ -547,8 +550,8 @@ func TestApplyStops(t *testing.T) {
 	want(t, "apply", out, "error: file /etc/a: /etc/a is a directory, not a file\n")
 }
 
-// Secrets in output: a secret part of a title shows as (secret). Plan:
-// the reads of a template whose path is a !tpl are checked at plan.
+// Values: when the path of a template is a !tpl, the reads of the file
+// are checked at plan.
 func TestTemplatePath(t *testing.T) {
 	_, errs := resolve(t, `vars: {site: shop, x: 1}
 steps:
@@ -568,8 +571,10 @@ steps:
 	}
 }
 
-// Facts: when one host cannot be read, each host fails whose expressions
-// read the facts of that host: with hosts, or through a value.
+// Facts: when the facts of one host cannot be read, each expression
+// that reads the facts of other hosts fails, whether it reads hosts
+// directly or through a variable. A step that reads only host.facts or
+// the names of hosts still resolves.
 func TestPeerFacts(t *testing.T) {
 	p := load(t, `vars: {dbs: !expr hosts}
 steps:
@@ -640,10 +645,10 @@ func withSecretFiles(t *testing.T, yaml string, files map[string]string) ([]*Ste
 }
 
 // Secrets in output: every secret part of a printed value shows as
-// (secret). Each field of each module holds a value that is computed
-// from a secret, so that no filter of the values of the project's
-// secrets finds it. No line of the plan, no line of apply, and no error
-// shows the value.
+// (secret). Each field of each module gets a value that is computed
+// from a secret, so a filter that only searches the output for the
+// secret values of the project would miss it. No line of the plan, no
+// line of apply, and no error shows the value.
 func TestSecretFields(t *testing.T) {
 	const (
 		file = `  - file:
@@ -670,7 +675,7 @@ func TestSecretFields(t *testing.T) {
       timeout: !expr 'vars.pw != "" ? "7s" : "8s"'
 `
 	)
-	// The texts that no output shows: the values of the fields.
+	// The values of the fields. No output may contain them.
 	secrets := []string{"hunter2", "HUNTER2", "0751", "1001", "7s"}
 	dir := &modtest.File{Kind: "directory"}
 	app := helper.Info{Kind: "file", Owner: "app", UID: 5, Group: "app", GID: 5, Mode: "0600"}
@@ -724,7 +729,7 @@ func TestSecretFields(t *testing.T) {
       validate: check (secret)
       @@ -0,0 +1 @@
       +k=(secret)
-error: file /etc/(secret)/a: no user (secret) on the host
+error: file /etc/(secret)/a: user (secret) does not exist on the host
 `},
 		{"an unknown group", attrs, func(h *modtest.Host) {
 			h.Put("/etc/HUNTER2/a", "")
@@ -733,7 +738,7 @@ error: file /etc/(secret)/a: no user (secret) on the host
       owner: root -> (secret)
       group: root -> (secret)
       mode: 0644 -> (secret)
-error: file /etc/(secret)/a: no group (secret) on the host
+error: file /etc/(secret)/a: group (secret) does not exist on the host
 `},
 		{"a write that fails", file, func(h *modtest.Host) {
 			h.Put("/etc/HUNTER2/a", "k=HUNTER2\n")
@@ -757,7 +762,7 @@ error: file /etc/(secret)/a: write /etc/(secret)/a: read-only file system
       @@ -1 +1 @@
       -(line hidden: may hold a secret)
       +k=(secret)
-error: file /etc/(secret)/a: validate: the command ran longer than its limit of 10m
+error: file /etc/(secret)/a: validate: the command timed out after 10m
 `},
 		{"a file to remove", absent, func(h *modtest.Host) { h.Put("/etc/HUNTER2/a", "") },
 			"  - file /etc/(secret)/a\n- file /etc/(secret)/a\n"},
@@ -776,13 +781,13 @@ error: file /etc/(secret)/a: the file step at winch.yaml:8:5 manages /etc/(secre
 		{"creates", strings.Replace(cmd, `unless: !tpl "test {{ upper(vars.pw) }}"`, `creates: !tpl "/srv/{{ upper(vars.pw) }}/./done"`, 1), func(*modtest.Host) {},
 			"  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\n! cmd run (secret)\n"},
 		{"unless runs too long", cmd, func(h *modtest.Host) { h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrLimit} },
-			"error: cmd run (secret): unless: the command ran longer than its limit of (secret)\n"},
+			"error: cmd run (secret): unless: the command timed out after (secret)\n"},
 		{"dir is a file", cmd, func(h *modtest.Host) { h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrNotDir} },
 			"error: cmd run (secret): unless: /srv/(secret) is not a directory\n"},
 		{"no user at apply", cmd, func(h *modtest.Host) {
 			h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrNoUser}
 			h.Commands["run HUNTER2"] = modtest.Result{Err: helper.ErrNoUser}
-		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): no user (secret) on the host\n"},
+		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): user (secret) does not exist on the host\n"},
 		{"no dir at apply", cmd, func(h *modtest.Host) {
 			h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrNoDir}
 			h.Commands["run HUNTER2"] = modtest.Result{Err: helper.ErrNoDir}
@@ -790,7 +795,7 @@ error: file /etc/(secret)/a: the file step at winch.yaml:8:5 manages /etc/(secre
 		{"the command runs too long", cmd, func(h *modtest.Host) {
 			h.Commands["test HUNTER2"] = modtest.Result{Code: 1}
 			h.Commands["run HUNTER2"] = modtest.Result{Err: helper.ErrLimit}
-		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): the command ran longer than its limit of (secret)\n"},
+		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): the command timed out after (secret)\n"},
 	}
 	for _, tt := range tests {
 		h := modtest.New()
@@ -810,8 +815,8 @@ error: file /etc/(secret)/a: the file step at winch.yaml:8:5 manages /etc/(secre
 
 	// The errors of the fields themselves.
 	for yaml, wantErr := range map[string]string{
-		`  - file: {path: !expr vars.pw, content: a}`:                                                "file: winch.yaml:8:18: path must be a path that starts with /, not a secret value",
-		`  - cmd: {command: !tpl "run {{ vars.pw }}", timeout: !expr 'vars.pw != "" ? "0s" : "1s"'}`: "cmd run (secret): timeout must be more than 0",
+		`  - file: {path: !expr vars.pw, content: a}`:                                                "file: winch.yaml:8:18: path must be an absolute path, not a secret value",
+		`  - cmd: {command: !tpl "run {{ vars.pw }}", timeout: !expr 'vars.pw != "" ? "0s" : "1s"'}`: "cmd run (secret): timeout must be more than 0, not (secret)",
 	} {
 		_, errs := withSecretErrs(t, yaml+"\n")
 		if len(errs) != 1 || errs[0] != wantErr {
@@ -822,7 +827,7 @@ error: file /etc/(secret)/a: the file step at winch.yaml:8:5 manages /etc/(secre
 
 // Output: the plan leaves out a directory that an earlier step of the
 // host creates. A recipe shows as the name of its file and the name of
-// its step, also in an error.
+// its step, in errors too.
 func TestCreatesOnceAndRecipeName(t *testing.T) {
 	steps := mustResolve(t, `steps:
   - file: {path: /etc/app/conf.d/a, content: "a\n"}
@@ -862,8 +867,8 @@ file /etc/b: winch.yaml:9:36: the expression reads a secret, so its error is not
 file /etc/c: winch.yaml:10:34: the expression reads a secret, so its error is not shown`)
 }
 
-// Plan: a step that the plan cannot check is a plan error, also after a
-// command that will run. A file step without content on a file that
+// Plan: a step that the plan cannot check is a plan error, even after
+// a command that will run. A file step without content on a file that
 // exists shows known after.
 func TestCannotCheckAfterCommand(t *testing.T) {
 	h := modtest.New()
@@ -884,8 +889,8 @@ error: file /etc/hostname/x: write /etc/hostname/x: /etc/hostname is not a direc
 `)
 }
 
-// Plan: the view of the host holds the directories that an earlier step
-// creates, so creates of a later command finds them.
+// The plan knows the directories that an earlier file step will create,
+// so a later cmd step whose creates names one of them is ok.
 func TestViewHoldsNewDirs(t *testing.T) {
 	steps := mustResolve(t, `steps:
   - file: {path: /opt/app/etc/conf, content: "x\n"}
@@ -950,10 +955,10 @@ const staged = `stages:
 var stagedFiles = map[string]string{"nginx.yaml": "steps:\n  - file: {path: /etc/nginx.conf, content: \"n\\n\"}\n"}
 
 // Output: the block of a host shows the stage, when the project has
-// stages, then the recipe, then each step. Stages: messages show the name
-// of a stage, or else its number. Plan: a step that reads the host shows
-// known after when an earlier step of the host, also of an earlier stage,
-// runs a program and is not ok.
+// stages, then the recipe, then each step. Stages: messages show the
+// name of a stage, or else its number. Plan: a step that reads the
+// host shows known after when an earlier step of the host, even one in
+// an earlier stage, runs a program and is not ok.
 func TestStagesInPlan(t *testing.T) {
 	stages, steps, _ := resolveStages(t, staged, stagedFiles)
 	h := modtest.New()
@@ -990,8 +995,8 @@ func TestStagesInPlan(t *testing.T) {
 	}
 }
 
-// Plan: two steps on one host that manage the same path are a plan error,
-// also in two stages. The error starts with the stage.
+// Plan: two steps on one host that manage the same path are a plan error, even
+// when they are in two stages. The error starts with the stage.
 func TestSamePathInTwoStages(t *testing.T) {
 	steps := mustResolve(t, "stages:\n  - steps: [{file: {path: /etc/a, content: a}}]\n  - name: web\n    steps: [{file: {path: /etc/a, content: b}}]\n", nil)
 	_, text := run(modtest.New(), steps)
@@ -1039,8 +1044,7 @@ func TestApplyStage(t *testing.T) {
 	}
 }
 
-// Output: progress says the step that a host is at, in the plan and in
-// apply.
+// Output: progress names the step that a host is at, in the plan and in apply.
 func TestStepsOfProgress(t *testing.T) {
 	stages, steps, _ := resolveStages(t, staged, stagedFiles)
 	h := modtest.New()
@@ -1061,8 +1065,8 @@ func TestStepsOfProgress(t *testing.T) {
 	}
 }
 
-// Output: progress says the handler that a host is at, and the step of
-// the handler. An error of a step of a handler names the handler.
+// Output: progress names the handler that a host is at, and the step
+// inside it. Handlers: an error in a handler names the handler.
 func TestHandlerInProgress(t *testing.T) {
 	stages, steps, _ := resolveStages(t, "stages:\n  - name: web\n    steps:\n      - recipe: !include nginx.yaml\n", map[string]string{
 		"nginx.yaml": "steps:\n  - file: {path: /etc/nginx.conf, content: \"n\\n\"}\n    on_change: reload\nhandlers:\n  reload:\n    - cmd: {command: reload}\n    - cmd: {command: check}\n"})

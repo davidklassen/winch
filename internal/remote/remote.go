@@ -32,8 +32,8 @@ type Target struct {
 	Config  string // the SSH config file of the project
 }
 
-// ErrUnreachable is the error of a host that ssh cannot reach, or that
-// stops answering.
+// ErrUnreachable means that ssh could not reach the host, or that the
+// host stopped answering.
 var ErrUnreachable = errors.New("unreachable")
 
 type Helper struct {
@@ -46,8 +46,8 @@ type Helper struct {
 //go:embed all:helpers
 var helperFiles embed.FS
 
-// Helpers returns the helpers that this winch carries, by the name that
-// uname -m prints for their architecture.
+// Helpers returns the embedded helpers, keyed by architecture as
+// uname -m prints it.
 func Helpers() (map[string]Helper, error) {
 	helpers := map[string]Helper{}
 	for _, arch := range []string{"x86_64", "aarch64"} {
@@ -80,7 +80,7 @@ func bootstrap(helpers map[string]Helper, marker string) string {
 	root := `set -e
 arch=$(uname -m)
 case $arch in
-` + arches.String() + `*) echo "winch has no helper for $arch" >&2; exit 1 ;;
+` + arches.String() + `*) echo "winch has no helper for $arch; a host needs amd64 (x86_64) or arm64 (aarch64)" >&2; exit 1 ;;
 esac
 bin=` + helper.Dir + `/bin/$sum
 if ! echo "$sum  $bin" | sha256sum -c >/dev/null 2>&1; then
@@ -106,7 +106,8 @@ func quote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// login returns the arguments of ssh that say where it connects.
+// login returns the ssh arguments for the config file, the user,
+// and the address.
 func login(t Target) []string {
 	var args []string
 	if t.Config != "" {
@@ -115,8 +116,8 @@ func login(t Target) []string {
 	if t.User != "" {
 		args = append(args, "-l", t.User)
 	}
-	// ssh looks up the name in the SSH config, and connects to the address.
-	// In HostName, % starts a token of ssh.
+	// ssh looks up the name in the SSH config and connects to the address.
+	// ssh expands % tokens in HostName, so a literal % is doubled.
 	if t.Address != t.Name {
 		args = append(args, "-o", "HostName="+strings.ReplaceAll(t.Address, "%", "%%"))
 	}
@@ -124,9 +125,9 @@ func login(t Target) []string {
 }
 
 func sshArgs(t Target, command string) []string {
-	// With these options ssh asks no question, the connection is winch's
-	// own with only winch's command on it, and it ends when the host stops
-	// answering.
+	// With these options ssh asks no questions, shares no connection,
+	// forwards nothing, runs only winch's command, and gives up on a host
+	// that stops answering.
 	args := []string{"-T"}
 	for _, o := range []string{"ConnectTimeout=15", "ServerAliveInterval=15", "ServerAliveCountMax=3",
 		"BatchMode=yes", "ControlMaster=no", "ControlPath=none", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no",
@@ -145,16 +146,17 @@ type Conn struct {
 	// wait waits for the end of the connection and returns why it ended.
 	wait func() error
 	lost error
-	// hide hides the secrets in the text of an error of the host.
+	// hide replaces the secrets in an error message from the host.
 	hide func(string) string
 }
 
 // Dial connects to a host and starts the helper there. The connection
-// lasts until Close, or until ctx ends. Each error of ssh or of the host
-// passes hide, which hides the secrets in such a text. Dial calls sending
-// before it sends the helper to a host that has none.
+// lasts until Close, or until ctx is cancelled. Error text from ssh or
+// from the host goes through hide, which replaces the secrets in it.
+// Dial calls sending before it sends the helper to a host that has none.
 func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(string) string, sending func()) (*Conn, error) {
-	// No login prints the marker, so winch's command starts after it.
+	// The marker is random, so the login cannot print it by chance: the
+	// output of winch's command starts after the marker.
 	marker := rand.Text()
 	cmd := exec.CommandContext(ctx, "ssh", sshArgs(t, bootstrap(helpers, marker))...)
 	var stderr bytes.Buffer
@@ -193,10 +195,12 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(st
 			return fmt.Errorf("%w: %s", ErrUnreachable, text)
 		case text != "":
 			return errors.New(text)
+		case exit != nil && exit.ExitCode() > 0:
+			return fmt.Errorf("winch's helper on the host exited with status %d; run winch again", exit.ExitCode())
 		case err != nil:
-			return fmt.Errorf("the helper stopped: %w", err)
+			return fmt.Errorf("winch's helper on the host was stopped: %w; run winch again", err)
 		}
-		return errors.New("the helper stopped")
+		return errors.New("winch's helper on the host was stopped; run winch again")
 	})
 	// Text before the marker comes from the login. A piece of a long line
 	// can end inside the marker, so tail keeps the end of the text.
@@ -215,7 +219,7 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(st
 			stdin.Close() //nolint:errcheck // wait reports the error
 			err := c.wait()
 			if text, _, _ := bytes.Cut(login, []byte("\n")); len(text) > 0 {
-				err = fmt.Errorf("the login did not run winch's command: %.200s", hide(string(text)))
+				err = fmt.Errorf("ssh logged in, but the host did not run winch's command; it printed: %.200s", hide(string(text)))
 			}
 			return nil, err
 		}
@@ -228,7 +232,8 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(st
 		line, _ = r.ReadString('\n')
 	}
 	if line != "ready\n" {
-		// The command on the host can still wait for the helper.
+		// The script on the host may still be waiting for the helper's bytes.
+		// Closing stdin ends it.
 		stdin.Close() //nolint:errcheck // wait reports the error
 		return nil, c.wait()
 	}
@@ -251,15 +256,14 @@ func (c *Conn) Lost() error {
 	return c.lost
 }
 
-// When the connection is gone, send fails without an error: the read of
-// the reply fails too, and wait says why.
+// send ignores a write error. When the connection is gone, reading the
+// reply fails too, and wait reports why.
 func (c *Conn) send(req helper.Request) {
 	c.enc.Encode(req) //nolint:errcheck // see above
 }
 
-// request sends a request that has no output, and returns its reply. The
-// connection carries one request at a time, so the end of ctx ends the
-// connection.
+// request sends a request that has no output, and returns its reply. A request
+// cannot be cancelled alone, so cancelling ctx closes the connection.
 func (c *Conn) request(ctx context.Context, req helper.Request) (helper.Reply, error) {
 	defer context.AfterFunc(ctx, c.end)()
 	c.send(req)
@@ -331,7 +335,8 @@ func (c *Conn) Stderr(ctx context.Context, cmd helper.Command, stderr io.Writer)
 	return r.Code, err
 }
 
-// The errors of Stat, Read, Remove, and Write do not name the path.
+// Errors from Stat, Read, Remove, and Write do not include the path,
+// which can hold a secret.
 
 func (c *Conn) Stat(ctx context.Context, path string) (helper.Info, error) {
 	r, err := c.request(ctx, helper.Request{Stat: path})
@@ -348,9 +353,10 @@ func (c *Conn) Remove(ctx context.Context, path string) error {
 	return err
 }
 
-// Write writes a file. It returns the exit code of the Validate command of
-// the file, whose output goes to output. Its error is a
-// *helper.ValidateError when the command failed, and not the write.
+// Write writes a file. It returns the exit code of the file's Validate
+// command and copies the command's output to output. The error is a
+// *helper.ValidateError when the command could not start or was stopped,
+// and not when the write failed.
 func (c *Conn) Write(ctx context.Context, f helper.File, output io.Writer) (int, error) {
 	if f.Validate == "" {
 		_, err := c.request(ctx, helper.Request{Write: &f})
@@ -363,8 +369,8 @@ func (c *Conn) Write(ctx context.Context, f helper.File, output io.Writer) (int,
 func (c *Conn) command(ctx context.Context, req helper.Request, stdin io.Reader, stdout, stderr io.Writer) (helper.Reply, error) {
 	defer context.AfterFunc(ctx, c.end)()
 	c.send(req)
-	// After the script has ended, nothing of stdin goes to the helper: the
-	// next script would read it.
+	// mu keeps the goroutine from sending stdin after the reply has
+	// arrived: the helper would pass it to the next command.
 	var mu sync.Mutex
 	// window holds one token for each chunk that winch may still send
 	// before the next Ack.

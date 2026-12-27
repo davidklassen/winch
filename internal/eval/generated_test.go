@@ -8,8 +8,9 @@ import (
 	"testing"
 )
 
-// genVars are the variables of the generated expressions. Each secret
-// text is in no plain value.
+// genVars returns the variables for genExprs. With secrets false, the
+// same values have no labels. No plain value contains a text of
+// genSecrets, so such a text in the output is a leak.
 func genVars(secrets bool) Env {
 	label := func(l *Label) *Label {
 		if !secrets {
@@ -78,7 +79,7 @@ func genExprs() []string {
 			two(a, b)
 		}
 	}
-	// The same forms over values that a form made.
+	// The same forms again, with results of the forms as operands.
 	inner := []string{`(vars.off ? vars.dsn : "none")`, `(vars.on ? vars.dsn : "none")`, `[vars.dsn, "none"][vars.i]`,
 		`(vars.cfg.nope ?? vars.pw)`, `last([vars.pw, vars.plain])`}
 	for _, a := range inner {
@@ -89,8 +90,8 @@ func genExprs() []string {
 	return out
 }
 
-// shows fails the test when the text that the output shows holds a
-// secret.
+// shows fails the test when shown, the text that winch would print,
+// contains a secret.
 func shows(t *testing.T, src, shown string) {
 	t.Helper()
 	for _, s := range genSecrets {
@@ -100,10 +101,9 @@ func shows(t *testing.T, src, shown string) {
 	}
 }
 
-// Secrets in output: what winch knows about the secrets of a value never
-// changes the value. Each expression gives the same value with the
-// secrets known as with the same texts as plain values, and its output
-// shows no secret.
+// Secrets in output: labels never change a value. Each expression
+// returns the same value when its variables have secret labels and
+// when the same texts are plain, and its output shows no secret.
 func TestSecretsDoNotChangeValue(t *testing.T) {
 	for _, src := range genExprs() {
 		x, errs := Compile(src)
@@ -135,8 +135,9 @@ func TestSecretsDoNotChangeValue(t *testing.T) {
 	}
 }
 
-// The same for templates: the text that goes to the host is the text
-// that the template gives with plain values.
+// Secrets in output: labels never change the text of a template. The
+// text that goes to the host is the text that the template returns
+// when all values are plain.
 func TestSecretsDoNotChangeText(t *testing.T) {
 	var texts []string
 	for _, src := range genExprs() {
@@ -211,7 +212,7 @@ func genWorld(other bool) Env {
 // gen makes expressions of every kind of value from a fixed seed.
 type gen struct {
 	r   *rand.Rand
-	ptr int // how many predicates are open: # is a text there
+	ptr int // the number of enclosing predicates; inside one, # is text
 }
 
 func (g *gen) pick(forms ...func() string) string { return forms[g.r.IntN(len(forms))]() }
@@ -349,10 +350,10 @@ func (g *gen) number(d int) string {
 	)
 }
 
-// Secrets in output: what winch knows about the secrets of a value is
-// never less than what the value holds. Each generated expression runs
-// with two sets of secret texts. What the output shows of its value is
-// the same for both, so it shows nothing that comes from a secret.
+// Secrets in output: every part of a result that depends on a secret
+// is labeled. Each generated expression runs with two sets of secret
+// texts. Its output must be the same for both, so nothing in the
+// output comes from a secret.
 func TestShownHoldsNoSecret(t *testing.T) {
 	g := &gen{r: rand.New(rand.NewPCG(1, 2))}
 	kinds := []func(int) string{g.text, g.list, g.table, g.truth, g.number}
