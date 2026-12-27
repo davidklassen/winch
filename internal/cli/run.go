@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -41,9 +43,13 @@ type hostRun struct {
 	// error that ended its run.
 	errs    []error
 	changes int
+	started int // the number of stages that the host started in apply
 }
 
-var errInterrupted = errors.New("interrupted")
+var (
+	errInterrupted = errors.New("interrupted")
+	errNotStarted  = errors.New("not started")
+)
 
 func (r *hostRun) fail(ctx context.Context, err error) {
 	if ctx.Err() != nil {
@@ -52,8 +58,8 @@ func (r *hostRun) fail(ctx context.Context, err error) {
 	r.errs = []error{err}
 }
 
-// failed returns how the host failed: failed, unreachable, or
-// interrupted. It is "" for a host that did not fail.
+// failed returns how the host failed: failed, unreachable, not started,
+// or interrupted. It is "" for a host that did not fail.
 func (r *hostRun) failed() string {
 	switch {
 	case len(r.errs) == 0:
@@ -62,6 +68,8 @@ func (r *hostRun) failed() string {
 		return "interrupted"
 	case errors.Is(r.errs[0], remote.ErrUnreachable):
 		return "unreachable"
+	case errors.Is(r.errs[0], errNotStarted):
+		return "not started"
 	}
 	return "failed"
 }
@@ -109,6 +117,7 @@ type connHost struct {
 	*remote.Conn
 	state string
 	texts *[]string // the plaintexts of the secrets
+	last  io.Writer // gets the output of each command, for the progress
 }
 
 func (h *connHost) StateDir() string { return h.state }
@@ -117,7 +126,7 @@ func (h *connHost) StateDir() string { return h.state }
 // The filter runs before the cut, so that no cut shows a part of a secret.
 func (h *connHost) output(run func(io.Writer) (int, error)) (int, string, error) {
 	out := &tail{}
-	f := &filter{w: out, texts: h.texts}
+	f := &filter{w: io.MultiWriter(out, h.last), texts: h.texts}
 	code, err := run(f)
 	f.flush()
 	return code, out.text(), err
@@ -144,17 +153,17 @@ func factsMap(f helper.Facts) map[string]any {
 	}
 }
 
-// hostLine writes a line that starts with the host. The later lines of a
-// text of several lines have an indent of two spaces. The text can come
+// hostLine returns a line that starts with the host. The later lines of
+// a text of several lines have an indent of two spaces. The text can come
 // from the host, so its control characters show as ?. The filter runs
 // before that.
-func hostLine(w *filter, host, text string) {
-	fmt.Fprintf(w, "%s: %s\n", host, strings.ReplaceAll(clean(w.hide(text)), "\n", "\n  "))
+func hostLine(w *filter, host, text string) string {
+	return host + ": " + strings.ReplaceAll(clean(w.hide(text)), "\n", "\n  ")
 }
 
 func printPlan(stdout, stderr *filter, runs []*hostRun) {
 	// A title, or a line under a step, is one line.
-	show := func(s string) string {
+	one := func(s string) string {
 		return strings.ReplaceAll(clean(stdout.hide(s)), "\n", "?")
 	}
 	change, unchanged, failed := 0, 0, 0
@@ -168,13 +177,27 @@ func printPlan(stdout, stderr *filter, runs []*hostRun) {
 		default:
 			unchanged++
 		}
-		if len(r.plan.Lines) > 0 {
-			fmt.Fprintf(stdout, "%s\n%s\n", r.host.Name, r.plan.Text(show))
+		if len(r.plan.Lines) == 0 {
+			continue
 		}
+		t := new(styled).add(bold, r.host.Name).add(0, "\n")
+		r.plan.Text(func(indent, name string) {
+			t.add(0, indent).add(bold, one(name)).add(0, "\n")
+		}, func(indent string, l plan.Line) {
+			t.add(0, indent).add(markColors[l.Mark], string(l.Mark)).add(0, " "+one(l.Step.Title)+"\n")
+			for _, u := range l.Under {
+				t.add(0, indent+"    "+one(u)+"\n")
+			}
+			for _, d := range l.Diff {
+				// markColors has no color for a line of context.
+				t.add(0, indent+"    ").add(markColors[(d + " ")[0]], one(d)).add(0, "\n")
+			}
+		})
+		stdout.print(t.add(0, "\n"))
 	}
 	for _, r := range runs {
 		for _, err := range r.errs {
-			hostLine(stderr, r.host.Name, err.Error())
+			stderr.errorf("%s", hostLine(stderr, r.host.Name, err.Error()))
 		}
 	}
 	if failed > 0 {
@@ -209,7 +232,7 @@ func printApplied(stdout, stderr *filter, runs []*hostRun) {
 		default:
 			failed++
 			switch {
-			case text == "unreachable" && r.changes == 0:
+			case r.changes == 0 && (text == "unreachable" || text == "not started"):
 			case r.changes == 0:
 				text += ", no changes"
 			case r.changes == 1:
@@ -217,7 +240,7 @@ func printApplied(stdout, stderr *filter, runs []*hostRun) {
 			default:
 				text += fmt.Sprintf(" after %d changes", r.changes)
 			}
-			hostLine(stderr, r.host.Name, text)
+			fmt.Fprintln(stderr, hostLine(stderr, r.host.Name, text))
 		}
 	}
 	fmt.Fprintf(stdout, "\n%s: %d changed, %d unchanged%s\n", count(len(runs)), changed, unchanged, failedPart(failed))
@@ -254,7 +277,7 @@ func isTerminal(f any) bool {
 // connect connects to the hosts at the same time, takes the selected
 // ones for the run, and reads the facts. It returns one hostRun for each
 // host, in the order of hosts.
-func connect(ctx context.Context, name string, p *project.Project, hosts, selected []*project.Host, o options, texts *[]string, helpers map[string]remote.Helper) []*hostRun {
+func connect(ctx context.Context, name string, p *project.Project, hosts, selected []*project.Host, o options, texts *[]string, helpers map[string]remote.Helper, pr *progress) []*hostRun {
 	who, _ := os.Hostname()
 	if u, err := user.Current(); err == nil {
 		who = u.Username + "@" + who
@@ -269,12 +292,14 @@ func connect(ctx context.Context, name string, p *project.Project, hosts, select
 		r := &hostRun{host: h}
 		all[i] = r
 		wg.Go(func() {
-			c, err := remote.Dial(ctx, target(p, h, o), helpers)
+			pr.at(h.Name, "connecting")
+			defer pr.at(h.Name, "")
+			c, err := remote.Dial(ctx, target(p, h, o), helpers, func() { pr.at(h.Name, "sending the helper") })
 			if err != nil {
 				r.fail(ctx, err)
 				return
 			}
-			r.conn = &connHost{Conn: c, state: state, texts: texts}
+			r.conn = &connHost{Conn: c, state: state, texts: texts, last: pr.output(h.Name)}
 			// A host outside --hosts only gives its facts.
 			if slices.Contains(selected, h) {
 				err = c.Lock(ctx, lock)
@@ -293,7 +318,7 @@ func connect(ctx context.Context, name string, p *project.Project, hosts, select
 
 // makePlans makes the plan of each host of runs. all are the hosts whose
 // facts the expressions can read.
-func makePlans(ctx context.Context, p *project.Project, all, runs []*hostRun) {
+func makePlans(ctx context.Context, p *project.Project, all, runs []*hostRun, pr *progress) {
 	// The expressions run for one host after the other: the hosts share
 	// the values of the project.
 	facts := map[string]map[string]any{}
@@ -312,12 +337,16 @@ func makePlans(ctx context.Context, p *project.Project, all, runs []*hostRun) {
 	// then gives them errors.
 	ready := slices.DeleteFunc(slices.Clone(runs), func(r *hostRun) bool { return r.failed() != "" })
 	for _, r := range ready {
-		r.steps, r.errs = plan.Resolve(vs.Host(r.host), r.host, p.Stages[0].Steps)
+		for _, st := range p.Stages {
+			steps, errs := plan.Resolve(vs.Host(r.host), r.host, st)
+			r.steps, r.errs = append(r.steps, steps...), append(r.errs, errs...)
+		}
 	}
 	var wg sync.WaitGroup
 	for _, r := range ready {
 		wg.Go(func() {
-			r.plan = plan.Check(ctx, r.conn, r.steps)
+			r.plan = plan.Check(ctx, r.conn, r.steps, func(s *plan.Step) { pr.at(r.host.Name, s.Prefix()+s.Title) })
+			pr.at(r.host.Name, "")
 			r.errs = append(r.errs, r.plan.Errs...)
 			// Without the connection, every step has the same error.
 			if lost := r.conn.Lost(); lost != nil {
@@ -336,7 +365,7 @@ func approved(ctx context.Context, o options, stdin io.Reader, stdout, stderr *f
 		return true, exitOK
 	}
 	if !isTerminal(stdin) || !isTerminal(stderr.w) {
-		fmt.Fprintln(stderr, "winch apply: no terminal to ask in; pass --yes to apply without asking")
+		stderr.errorf("winch apply: no terminal to ask in; pass --yes to apply without asking")
 		return false, exitUsage
 	}
 	stdout.flush()
@@ -347,28 +376,66 @@ func approved(ctx context.Context, o options, stdin io.Reader, stdout, stderr *f
 	return true, exitOK
 }
 
-func applyPlans(ctx context.Context, runs []*hostRun, stdout, stderr *filter) {
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	for _, r := range runs {
-		if r.failed() != "" {
+// applyStages applies the plans stage by stage. A stage starts when the
+// stage before it has finished on all hosts, and no host failed.
+func applyStages(ctx context.Context, stages []*project.Stage, runs []*hostRun, pr *progress) {
+	for _, st := range stages {
+		applyStage(ctx, st, runs, pr)
+		at := slices.IndexFunc(runs, func(r *hostRun) bool { return r.failed() != "" })
+		if at < 0 && ctx.Err() == nil {
 			continue
 		}
+		// After Ctrl-C, fail makes the error interrupted.
+		err := errInterrupted
+		if at >= 0 {
+			err = fmt.Errorf("%w: %s failed in stage %s", errNotStarted, runs[at].host.Name, st.Title)
+		}
+		for _, r := range runs {
+			if r.failed() == "" && r.plan.LinesIn(stages[r.started:]) {
+				r.fail(ctx, err)
+				pr.fail(r.host.Name, r.errs[0])
+			}
+		}
+		return
+	}
+}
+
+// applyStage applies one stage on the hosts, in host order, on as many at
+// one time as the parallelism of the stage says. These first hosts always
+// start. A host after them does not start after a host failed.
+func applyStage(ctx context.Context, st *project.Stage, runs []*hostRun, pr *progress) {
+	first := cmp.Or(st.Parallelism, len(runs))
+	free := make(chan struct{}, first)
+	var failed atomic.Bool
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		free <- struct{}{}
+		if i >= first && failed.Load() || ctx.Err() != nil {
+			break
+		}
+		r.started++
 		wg.Go(func() {
-			var err error
-			r.changes, err = r.plan.Apply(ctx, r.conn, func(line string) {
-				mu.Lock()
-				defer mu.Unlock()
-				hostLine(stdout, r.host.Name, line)
-			})
+			defer func() { <-free }()
+			name := r.host.Name
+			changes, err := r.plan.Apply(ctx, r.conn, st, func(s *plan.Step) { pr.at(name, s.Prefix()+s.Title) },
+				func(s *plan.Step, c *module.Change) {
+					t := new(styled).add(0, name+": "+clean(pr.stdout.hide(s.Prefix())))
+					title := clean(pr.stdout.hide(s.Title))
+					if c == nil {
+						pr.print(pr.stdout, t.add(0, title+": already in place\n"))
+						return
+					}
+					pr.print(pr.stdout, t.add(markColors[c.Mark], string(c.Mark)).add(0, " "+title+"\n"))
+				})
+			pr.at(name, "")
+			r.changes += changes
 			if lost := r.conn.Lost(); lost != nil {
 				err = lost
 			}
 			if err != nil {
 				r.fail(ctx, err)
-				mu.Lock()
-				defer mu.Unlock()
-				hostLine(stderr, r.host.Name, r.errs[0].Error())
+				failed.Store(true)
+				pr.fail(name, r.errs[0])
 			}
 		})
 	}
@@ -381,13 +448,17 @@ func runPlan(ctx context.Context, name string, p *project.Project, selected []*p
 	if p.PeerFacts {
 		hosts = p.Hosts
 	}
-	all := connect(ctx, name, p, hosts, selected, o, stderr.texts, helpers)
-	return planHosts(ctx, name, p, all, selected, o, stdin, stdout, stderr)
+	pr := newProgress(stdout, stderr, hosts)
+	pr.start()
+	defer pr.stop()
+	all := connect(ctx, name, p, hosts, selected, o, stderr.texts, helpers, pr)
+	return planHosts(ctx, name, p, all, selected, o, stdin, pr)
 }
 
 // planHosts makes and prints the plans of the selected hosts, and
 // applies them for winch apply. all are the hosts after the connect.
-func planHosts(ctx context.Context, name string, p *project.Project, all []*hostRun, selected []*project.Host, o options, stdin io.Reader, stdout, stderr *filter) int {
+func planHosts(ctx context.Context, name string, p *project.Project, all []*hostRun, selected []*project.Host, o options, stdin io.Reader, pr *progress) int {
+	stdout, stderr := pr.stdout, pr.stderr
 	var runs []*hostRun
 	for _, r := range all {
 		if slices.Contains(selected, r.host) {
@@ -402,45 +473,42 @@ func planHosts(ctx context.Context, name string, p *project.Project, all []*host
 		}
 	}()
 
-	makePlans(ctx, p, all, runs)
-	if name == "apply" && ctx.Err() != nil {
-		fmt.Fprintln(stdout, "nothing changed")
-		for _, r := range runs {
-			if r.failed() != "unreachable" {
-				r.errs = []error{errInterrupted}
-			}
-			hostLine(stderr, r.host.Name, r.errs[0].Error())
+	makePlans(ctx, p, all, runs, pr)
+	if ctx.Err() != nil {
+		if name == "apply" {
+			stderr.errorf("interrupted, nothing changed")
+		} else {
+			stderr.errorf("interrupted")
 		}
-		printApplied(stdout, stderr, runs)
 		return exitFailed
 	}
 	printPlan(stdout, stderr, runs)
 
-	code, lines, changes := exitOK, false, false
+	failed, lines, changes := 0, false, false
 	for _, r := range runs {
 		if r.failed() != "" {
-			code = exitFailed
-			// The run of the host has ended.
-			r.close()
+			failed++
 			continue
 		}
 		lines = lines || len(r.plan.Lines) > 0
 		changes = changes || r.plan.Changes()
 	}
-	if name == "plan" {
-		if code == exitOK && o.exitCode && changes {
-			return exitChange
+	switch {
+	case failed > 0:
+		if name == "apply" {
+			stderr.errorf("apply did not start: %s failed in the plan", count(failed))
 		}
-		return code
+		return exitFailed
+	case name == "plan" && o.exitCode && changes:
+		return exitChange
+	case name == "plan" || !lines:
+		return exitOK
 	}
-	if !lines {
+	if ok, code := approved(ctx, o, stdin, stdout, stderr); !ok {
 		return code
-	}
-	if ok, usage := approved(ctx, o, stdin, stdout, stderr); !ok {
-		return max(code, usage)
 	}
 
-	applyPlans(ctx, runs, stdout, stderr)
+	applyStages(ctx, p.Stages, runs, pr)
 	printApplied(stdout, stderr, runs)
 	if slices.ContainsFunc(runs, func(r *hostRun) bool { return r.failed() != "" }) {
 		return exitFailed

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,16 +56,28 @@ func load(t *testing.T, yaml string, files map[string]string) *project.Project {
 	return p
 }
 
-// resolve returns the steps of the first host of the project.
+// resolve returns the steps of the first host of the project, of every
+// stage.
 func resolve(t *testing.T, yaml string, files map[string]string) ([]*Step, []string) {
 	t.Helper()
-	p := load(t, yaml, files)
-	steps, errs := Resolve(p.Values(facts).Host(p.Hosts[0]), p.Hosts[0], p.Stages[0].Steps)
-	var texts []string
-	for _, err := range errs {
-		texts = append(texts, err.Error())
-	}
+	_, steps, texts := resolveStages(t, yaml, files)
 	return steps, texts
+}
+
+func resolveStages(t *testing.T, yaml string, files map[string]string) ([]*project.Stage, []*Step, []string) {
+	t.Helper()
+	p := load(t, yaml, files)
+	scope := p.Values(facts).Host(p.Hosts[0])
+	var steps []*Step
+	var texts []string
+	for _, st := range p.Stages {
+		s, errs := Resolve(scope, p.Hosts[0], st)
+		steps = append(steps, s...)
+		for _, err := range errs {
+			texts = append(texts, err.Error())
+		}
+	}
+	return p.Stages, steps, texts
 }
 
 func mustResolve(t *testing.T, yaml string, files map[string]string) []*Step {
@@ -78,8 +91,15 @@ func mustResolve(t *testing.T, yaml string, files map[string]string) []*Step {
 
 // run makes the plan of the steps and returns its text with its errors.
 func run(h module.Host, steps []*Step) (*Plan, string) {
-	p := Check(context.Background(), h, steps)
-	text := p.Text(func(s string) string { return s })
+	p := Check(context.Background(), h, steps, func(*Step) {})
+	var b strings.Builder
+	p.Text(func(indent, name string) { b.WriteString(indent + name + "\n") }, func(indent string, l Line) {
+		b.WriteString(indent + string(l.Mark) + " " + l.Step.Title + "\n")
+		for _, u := range slices.Concat(l.Under, l.Diff) {
+			b.WriteString(indent + "    " + u + "\n")
+		}
+	})
+	text := b.String()
 	for _, err := range p.Errs {
 		text += "error: " + err.Error() + "\n"
 	}
@@ -93,10 +113,25 @@ func want(t *testing.T, what, got, want string) {
 	}
 }
 
+// applied returns a line of apply as the output shows it, after the
+// host.
+func applied(s *Step, c *module.Change) string {
+	if c == nil {
+		return s.Prefix() + s.Title + ": already in place\n"
+	}
+	return s.Prefix() + string(c.Mark) + " " + s.Title + "\n"
+}
+
 // apply applies the plan and returns the lines of output with the error.
 func apply(p *Plan, h module.Host) (string, int) {
 	var b strings.Builder
-	n, err := p.Apply(context.Background(), h, func(l string) { b.WriteString(l + "\n") })
+	var stage *project.Stage
+	if len(p.steps) > 0 {
+		stage = p.steps[0].Stage
+	}
+	n, err := p.Apply(context.Background(), h, stage, func(*Step) {}, func(s *Step, c *module.Change) {
+		b.WriteString(applied(s, c))
+	})
 	if err != nil {
 		b.WriteString("error: " + err.Error() + "\n")
 	}
@@ -564,7 +599,7 @@ steps:
 `, nil)
 	vs := p.Values(map[string]map[string]any{"web1": facts["web1"]})
 	vs.Unread("db1", errors.New("unreachable: ssh: connect to host db1 port 22: Connection timed out"))
-	steps, errs := Resolve(vs.Host(p.Hosts[0]), p.Hosts[0], p.Stages[0].Steps)
+	steps, errs := Resolve(vs.Host(p.Hosts[0]), p.Hosts[0], p.Stages[0])
 	const unread = ": read the facts of db1: unreachable: ssh: connect to host db1 port 22: Connection timed out"
 	if len(errs) != 2 || errs[0].Error() != "file /etc/peers: winch.yaml:7:39"+unread || errs[1].Error() != "file /etc/db: winch.yaml:10:36"+unread {
 		t.Errorf("got %v", errs)
@@ -615,7 +650,7 @@ func withSecretFiles(t *testing.T, yaml string, files map[string]string) ([]*Ste
 	if err := p.ReadSecrets(t.Context(), key, key, nil); err != nil {
 		t.Fatal(err)
 	}
-	steps, errs := Resolve(p.Values(facts).Host(p.Hosts[0]), p.Hosts[0], p.Stages[0].Steps)
+	steps, errs := Resolve(p.Values(facts).Host(p.Hosts[0]), p.Hosts[0], p.Stages[0])
 	var texts []string
 	for _, err := range errs {
 		texts = append(texts, err.Error())
@@ -950,5 +985,132 @@ func TestUnlessAfterChange(t *testing.T) {
 `)
 	if len(h.Ran) != 0 {
 		t.Errorf("the plan ran %v", h.Ran)
+	}
+}
+
+const staged = `stages:
+  - steps:
+      - cmd: {command: "make install", creates: /usr/bin/app}
+      - file: {path: /etc/a, content: "a\n"}
+  - name: web
+    steps:
+      - recipe: !include nginx.yaml
+      - line: {path: /etc/app.conf, match: "^port", line: port 80}
+      - cmd: {command: reload}
+  - steps:
+      - file: {path: /etc/c, content: "c\n"}
+`
+
+var stagedFiles = map[string]string{"nginx.yaml": "steps:\n  - file: {path: /etc/nginx.conf, content: \"n\\n\"}\n"}
+
+// Output: the block of a host shows the stage, when the project has
+// stages, then the recipe, then each step. Stages: messages show the name
+// of a stage, or else its number. Plan: a step that reads the host shows
+// known after when an earlier step of the host, also of an earlier stage,
+// runs a program and is not ok.
+func TestStagesInPlan(t *testing.T) {
+	stages, steps, _ := resolveStages(t, staged, stagedFiles)
+	h := modtest.New()
+	h.Put("/etc/app.conf", "port 81\n")
+	p, text := run(h, steps)
+	want(t, "the plan", text, `  1
+    ! cmd make install
+    + file /etc/a
+        @@ -0,0 +1 @@
+        +a
+  web
+    nginx
+      + file /etc/nginx.conf
+          @@ -0,0 +1 @@
+          +n
+    ? line /etc/app.conf
+        known after cmd make install
+    ! cmd reload
+        runs every time
+  3
+    + file /etc/c
+        @@ -0,0 +1 @@
+        +c
+`)
+	for from, lines := range []bool{true, true, true, false} {
+		if got := p.LinesIn(stages[from:]); got != lines {
+			t.Errorf("LinesIn(stages[%d:]) is %v", from, got)
+		}
+	}
+	stages, steps, _ = resolveStages(t, "stages:\n  - steps: [{file: {path: /etc/a, content: a}}]\n  - steps: []\n  - steps: [{cmd: {command: reload}}]\n  - steps: []\n", nil)
+	p, _ = run(modtest.New(), steps)
+	if !p.LinesIn(stages[1:]) || !p.LinesIn(stages[2:]) || p.LinesIn(stages[3:]) || p.LinesIn(stages[1:2]) {
+		t.Errorf("LinesIn: got %v %v %v", p.LinesIn(stages[1:]), p.LinesIn(stages[2:]), p.LinesIn(stages[3:]))
+	}
+}
+
+// Plan: two steps on one host that manage the same path are a plan error,
+// also in two stages. The error starts with the stage.
+func TestSamePathInTwoStages(t *testing.T) {
+	steps := mustResolve(t, "stages:\n  - steps: [{file: {path: /etc/a, content: a}}]\n  - name: web\n    steps: [{file: {path: /etc/a, content: b}}]\n", nil)
+	_, text := run(modtest.New(), steps)
+	want(t, "the plan", text, `  1
+    + file /etc/a
+        @@ -0,0 +1 @@
+        +a
+        \ No newline at end of file
+error: web: file /etc/a: the file step at winch.yaml:6:13 manages /etc/a too
+`)
+}
+
+// Order on a host: for each stage, the steps in order. Output: the lines
+// of apply and the errors show the stage.
+func TestApplyStage(t *testing.T) {
+	stages, steps, _ := resolveStages(t, staged, stagedFiles)
+	h := modtest.New()
+	h.Put("/etc/app.conf", "port 81\n")
+	h.Commands["reload"] = modtest.Result{Code: 1, Output: "no pid\n"}
+	p, _ := run(h, steps)
+	stage := func(i int) (string, int) {
+		var b strings.Builder
+		n, err := p.Apply(context.Background(), h, stages[i], func(*Step) {}, func(s *Step, c *module.Change) {
+			b.WriteString(applied(s, c))
+		})
+		if err != nil {
+			b.WriteString("error: " + err.Error() + "\n")
+		}
+		return b.String(), n
+	}
+	out, n := stage(0)
+	want(t, "stage 1", out, "1: ! cmd make install\n1: + file /etc/a\n")
+	if n != 2 || strings.Join(h.Paths(), " ") != "/etc/a /etc/app.conf" {
+		t.Errorf("%d changes, the files are %v", n, h.Paths())
+	}
+	out, n = stage(1)
+	want(t, "stage web", out, "web: nginx: + file /etc/nginx.conf\nweb: ~ line /etc/app.conf\nerror: web: cmd reload: exit status 1: no pid\n")
+	if n != 2 || h.Text("/etc/c") != "(no file)" {
+		t.Errorf("%d changes, /etc/c is %q", n, h.Text("/etc/c"))
+	}
+	out, n = stage(2)
+	want(t, "stage 3", out, "3: + file /etc/c\n")
+	if n != 1 {
+		t.Errorf("%d changes", n)
+	}
+}
+
+// Output: progress says the step that a host is at, in the plan and in
+// apply.
+func TestStepsOfProgress(t *testing.T) {
+	stages, steps, _ := resolveStages(t, staged, stagedFiles)
+	h := modtest.New()
+	h.Put("/etc/app.conf", "port 81\n")
+	var at []string
+	add := func(s *Step) { at = append(at, s.Prefix()+s.Title) }
+	p := Check(context.Background(), h, steps, add)
+	all := "1: cmd make install|1: file /etc/a|web: nginx: file /etc/nginx.conf|web: line /etc/app.conf|web: cmd reload|3: file /etc/c"
+	if got := strings.Join(at, "|"); got != all {
+		t.Errorf("the plan: got %s", got)
+	}
+	at = nil
+	if _, err := p.Apply(context.Background(), h, stages[1], add, func(*Step, *module.Change) {}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(at, "|"); got != "web: nginx: file /etc/nginx.conf|web: line /etc/app.conf|web: cmd reload" {
+		t.Errorf("apply: got %s", got)
 	}
 }

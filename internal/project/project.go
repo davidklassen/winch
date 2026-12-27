@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -60,7 +61,10 @@ type Group struct {
 // Stage is a list of steps that every host finishes before any host
 // starts the next stage.
 type Stage struct {
-	Name        string
+	Name string
+	// Title is what messages show for the stage: its name, or else its
+	// number. It is "" in a project without stages.
+	Title       string
 	Steps       []*Step
 	Parallelism int // 0 when the stage has none
 	Healthcheck *Healthcheck
@@ -273,11 +277,6 @@ func (l *loader) project(v *value.Value) {
 		}
 		l.errorf(pos, "a project has steps or stages, not both")
 	case stages != nil:
-		for _, e := range v.Map {
-			if e.Key == "stages" {
-				p.Unbuilt = append(p.Unbuilt, value.Errorf(e.KeyPos, "stages: not implemented"))
-			}
-		}
 		if stages.Kind != value.List {
 			l.errorf(stages.Pos, "stages must be a list, not %s", stages.Describe())
 			break
@@ -289,6 +288,9 @@ func (l *loader) project(v *value.Value) {
 				continue
 			}
 			p.Stages = append(p.Stages, st)
+			if st.Title = st.Name; st.Name == "" {
+				st.Title = strconv.Itoa(len(p.Stages))
+			}
 			if n := s.Get("name"); n != nil && n.Kind == value.String {
 				if line, ok := seen[st.Name]; ok {
 					l.errorf(n.Pos, "two stages have the name %s, first at line %d", st.Name, line)
@@ -428,8 +430,8 @@ func (l *loader) varList(v *value.Value) []value.Entry {
 
 // name checks the name of a host, a group, or a stage.
 func (l *loader) name(pos value.Pos, what, name string) {
-	if strings.ContainsFunc(name, func(r rune) bool { return r == ',' || unicode.IsSpace(r) || unicode.IsControl(r) }) {
-		l.errorf(pos, "%s %q: a name cannot contain a comma, white space, or a control character", what, name)
+	if strings.ContainsFunc(name, func(r rune) bool { return r == ',' || unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf) }) {
+		l.errorf(pos, "%s %q: a name cannot contain a comma, white space, a control character, or a Unicode format character", what, name)
 	}
 }
 
@@ -575,6 +577,9 @@ func (l *loader) stage(v *value.Value) *Stage {
 		st.Name = l.text(n, "name")
 		if n.Kind == value.String {
 			l.name(n.Pos, "stage", st.Name)
+			if strings.Trim(st.Name, "0123456789") == "" {
+				l.errorf(n.Pos, "stage %q: the name of a stage cannot be a number", st.Name)
+			}
 		}
 	}
 	if s := v.Get("steps"); s != nil {
@@ -593,6 +598,11 @@ func (l *loader) stage(v *value.Value) *Stage {
 		}
 	}
 	if x := v.Get("healthcheck"); x != nil && l.fields(x, "healthcheck", "command", "stable", "timeout") {
+		for _, e := range v.Map {
+			if e.Key == "healthcheck" {
+				l.p.Unbuilt = append(l.p.Unbuilt, value.Errorf(e.KeyPos, "healthcheck: not implemented"))
+			}
+		}
 		hc := &Healthcheck{Timeout: 60 * time.Second}
 		st.Healthcheck = hc
 		if c := x.Get("command"); c != nil {
@@ -1109,6 +1119,8 @@ func (p *Project) SelectStages(names []string) ([]*Stage, error) {
 		switch s := value.Suggest(n, all); {
 		case s != "":
 			return nil, fmt.Errorf("%s matches no stage; did you mean %s?", n, s)
+		case p.Stages[0].Title == "":
+			return nil, fmt.Errorf("%s matches no stage; the project has no stages", n)
 		case len(all) == 0:
 			return nil, fmt.Errorf("%s matches no stage; no stage has a name", n)
 		default:

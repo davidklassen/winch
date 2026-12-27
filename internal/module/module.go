@@ -226,6 +226,7 @@ type Step interface {
 type Change struct {
 	Mark  byte     // +, ~, -, or !
 	Under []string // the lines under the step in the plan
+	Diff  []string // the diff of the change, which the plan shows under them
 	Every bool     // a command that runs every time
 	Runs  bool     // runs a program whose effect winch cannot see
 	// After is the file that the change leaves at its Path, with Kind ""

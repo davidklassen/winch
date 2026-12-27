@@ -34,7 +34,9 @@ func TestFilterTwoLines(t *testing.T) {
 	f := &filter{w: &b}
 	f.add([]eval.Secret{eval.NewSecret(canary + "\n" + canary)})
 	fmt.Fprint(f, "key: "+canary+"\n")
-	if b.String() != "key: " {
+	// The filter holds back the whole line, so that no part of a line
+	// shows that can still change.
+	if b.String() != "" {
 		t.Errorf("after the first part: %q", b.String())
 	}
 	fmt.Fprint(f, canary+"\nend\n")

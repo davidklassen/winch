@@ -292,15 +292,15 @@ func TestLoadErrors(t *testing.T) {
 			nil, []string{"winch.yaml:1:7: name .a starts with \".\""}},
 		{"host name", map[string]string{"winch.yaml": "name: a\nhosts:\n  'web 1': {groups: ['a,b']}\n"},
 			nil, []string{
-				"winch.yaml:3:3: host \"web 1\": a name cannot contain a comma, white space, or a control character",
-				"winch.yaml:3:22: group \"a,b\": a name cannot contain a comma, white space, or a control character",
+				"winch.yaml:3:3: host \"web 1\": a name cannot contain a comma, white space, a control character, or a Unicode format character",
+				"winch.yaml:3:22: group \"a,b\": a name cannot contain a comma, white space, a control character, or a Unicode format character",
 			}},
 		{"host and group", map[string]string{"winch.yaml": "name: a\nhosts:\n  web: {groups: [web]}\n"},
 			nil, []string{"winch.yaml:3:18: web is a host and a group"}},
 		{"stage names", map[string]string{"winch.yaml": "name: a\nstages:\n  - name: web\n    steps: []\n  - name: web\n    steps: []\n  - name: a b\n    steps: []\n"},
 			nil, []string{
 				"winch.yaml:5:11: two stages have the name web, first at line 3",
-				"winch.yaml:7:11: stage \"a b\": a name cannot contain a comma, white space, or a control character",
+				"winch.yaml:7:11: stage \"a b\": a name cannot contain a comma, white space, a control character, or a Unicode format character",
 			}},
 
 		// Project: healthcheck
@@ -405,11 +405,76 @@ handlers:
 	}
 }
 
-// A project with no stages is one stage.
+// Stages: a project without stages is one stage. Its messages show no
+// stage.
 func TestOneStage(t *testing.T) {
 	p := mustLoad(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - probe: {path: /a}\n"})
-	if len(p.Stages) != 1 || len(p.Stages[0].Steps) != 1 || p.Stages[0].Name != "" {
+	if len(p.Stages) != 1 || len(p.Stages[0].Steps) != 1 || p.Stages[0].Name != "" || p.Stages[0].Title != "" {
 		t.Errorf("stages %+v", p.Stages)
+	}
+}
+
+// Hosts: a host, group, or stage name has no Unicode format characters.
+func TestNameFormatCharacter(t *testing.T) {
+	_, got := load(t, map[string]string{"winch.yaml": "name: a\nhosts:\n  \"web\u200b1\": {groups: [\"w\u202eb\"]}\nstages:\n  - name: \"a\u00adb\"\n    steps: []\n"})
+	const rule = ": a name cannot contain a comma, white space, a control character, or a Unicode format character"
+	want := []string{
+		`winch.yaml:3:3: host "web\u200b1"` + rule,
+		`winch.yaml:3:22: group "w\u202eb"` + rule,
+		`winch.yaml:5:11: stage "a\u00adb"` + rule,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// Stages: a stage name cannot be a number, so that no name looks as
+// the number of another stage.
+func TestStageNameNumber(t *testing.T) {
+	_, got := load(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - {name: \"2\", steps: []}\n  - {steps: []}\n  - {name: \"007\", steps: []}\n  - {name: v2, steps: []}\n"})
+	want := []string{
+		`winch.yaml:3:12: stage "2": the name of a stage cannot be a number`,
+		`winch.yaml:5:12: stage "007": the name of a stage cannot be a number`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("got\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// Stages: messages show the name of a stage, or else its number.
+func TestStageTitle(t *testing.T) {
+	p := mustLoad(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - {steps: []}\n  - {name: web, steps: []}\n  - {steps: []}\n"})
+	var got []string
+	for _, st := range p.Stages {
+		got = append(got, st.Title)
+	}
+	if strings.Join(got, " ") != "1 web 3" {
+		t.Errorf("got %q", got)
+	}
+	st, err := p.SelectStages([]string{"web"})
+	if err != nil || len(st) != 1 || st[0].Title != "web" {
+		t.Errorf("got %+v %v", st, err)
+	}
+	// A project with one stage that has no name shows its number.
+	p = mustLoad(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - {steps: []}\n"})
+	if p.Stages[0].Title != "1" {
+		t.Errorf("got %q", p.Stages[0].Title)
+	}
+	if len(p.Unbuilt) != 0 {
+		t.Errorf("unbuilt %v", p.Unbuilt)
+	}
+}
+
+// Stages: winch loads a healthcheck, and plan and apply cannot run it yet.
+func TestHealthcheckNotBuilt(t *testing.T) {
+	p := mustLoad(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - steps: []\n    healthcheck: {command: x}\n  - {steps: [], healthcheck: {command: y}}\n"})
+	var got []string
+	for _, err := range p.Unbuilt {
+		got = append(got, err.Error())
+	}
+	want := "winch.yaml:4:5: healthcheck: not implemented|winch.yaml:5:17: healthcheck: not implemented"
+	if strings.Join(got, "|") != want {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -449,6 +514,17 @@ func TestSelectStages(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "x matches no stage; the stages are db and web" {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestSelectStagesWithoutStages(t *testing.T) {
+	p := mustLoad(t, map[string]string{"winch.yaml": "name: a\nsteps: []\n"})
+	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "x matches no stage; the project has no stages" {
+		t.Errorf("got %v", err)
+	}
+	p = mustLoad(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - {steps: []}\n"})
+	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "x matches no stage; no stage has a name" {
 		t.Errorf("got %v", err)
 	}
 }

@@ -23,6 +23,7 @@ var flags = []flag{
 	{name: "--hosts", arg: "<names>", text: "only these hosts, by group or host name, such as web,db1",
 		cmds: []string{"plan", "apply"}},
 	{name: "--stages", arg: "<names>", text: "only these stages, by name",
+		more: "The stages run in the order of the project. winch leaves the other\nstages out of the plan and changes nothing in them.",
 		cmds: []string{"plan", "apply"}},
 	{name: "--set", arg: "vars.<name>=<value>", text: "set a value for this run",
 		more: "The value is read as YAML, so 8080 is a number and \"8080\" is text. winch\ndoes not hide it in output.",
