@@ -67,7 +67,8 @@ func TestDocTopics(t *testing.T) {
 			"ssh.ed25519", "ssh.ecdsa", "ssh.rsa", "net.ipv4", "net.ipv6"}},
 		{"handlers", []string{"on_change"}},
 		{"secrets", []string{"!secret", "recipients", "~/.config/winch/age.key", "WINCH_AGE_KEY",
-			"(secret value changed)", "(line hidden: may hold a secret)", "/var/lib/winch", "base64", "(secret)"}},
+			"(secret value changed)", "(line hidden: may hold a secret)", "/var/lib/winch", "base64", "(secret)",
+			"what a host sends back", "the old lines of a file"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.topic, func(t *testing.T) {

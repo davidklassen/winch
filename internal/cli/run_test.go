@@ -30,7 +30,7 @@ func planned(t *testing.T, name string, steps ...string) *hostRun {
 		var err error
 		switch {
 		case strings.HasPrefix(s, "error:"):
-			r.errs = append(r.errs, errors.New(strings.TrimPrefix(s, "error:")))
+			r.planErrs = append(r.planErrs, errors.New(strings.TrimPrefix(s, "error:")))
 			continue
 		case s == "!":
 			st, err = cmd.Module.NewStep(modtest.Fields(map[string]any{"command": "reload"}), false)
@@ -72,7 +72,7 @@ func TestPrintPlan(t *testing.T) {
 		planned(t, "web4", "!"),
 	}
 	var out, errOut bytes.Buffer
-	printPlan(&filter{w: &out}, &filter{w: &errOut}, runs)
+	printPlan(&stream{Writer: &out}, &stream{Writer: &errOut}, runs)
 	// In text from a host, a control character and a Unicode format
 	// character show as ?.
 	wantOut := `web1
@@ -106,7 +106,7 @@ db1: unreachable: ssh: connect to host db1 port 22: Connection timed out
 	// The failed part shows only when a host failed.
 	out.Reset()
 	errOut.Reset()
-	printPlan(&filter{w: &out}, &filter{w: &errOut}, []*hostRun{planned(t, "web1", "/etc/same")})
+	printPlan(&stream{Writer: &out}, &stream{Writer: &errOut}, []*hostRun{planned(t, "web1", "/etc/same")})
 	if out.String() != "1 host: 0 to change, 1 unchanged\n" || errOut.String() != "" {
 		t.Errorf("got %q %q", out.String(), errOut.String())
 	}
@@ -116,12 +116,12 @@ db1: unreachable: ssh: connect to host db1 port 22: Connection timed out
 // failed host, in host order. A host that failed counts as failed, also
 // when steps changed on it before the failure.
 func TestPrintApplied(t *testing.T) {
-	errs := map[string][]error{"failed": {errors.New("exit status 1")}, "unreachable": {remote.ErrUnreachable}, "interrupted": {errInterrupted}}
+	errs := map[string]error{"failed": errors.New("exit status 1"), "unreachable": remote.ErrUnreachable, "interrupted": errInterrupted}
 	run := func(name, failed string, changes int) *hostRun {
-		return &hostRun{host: &project.Host{Name: name}, errs: errs[failed], changes: changes}
+		return &hostRun{host: &project.Host{Name: name}, err: errs[failed], changes: changes}
 	}
 	var out, errOut bytes.Buffer
-	printApplied(&filter{w: &out}, &filter{w: &errOut}, []*hostRun{
+	printApplied(&stream{Writer: &out}, &stream{Writer: &errOut}, []*hostRun{
 		run("web1", "failed", 2),
 		run("web2", "failed", 0),
 		run("web3", "failed", 1),
@@ -149,7 +149,7 @@ app3: interrupted, no changes
 
 	out.Reset()
 	errOut.Reset()
-	printApplied(&filter{w: &out}, &filter{w: &errOut}, []*hostRun{run("web1", "", 1)})
+	printApplied(&stream{Writer: &out}, &stream{Writer: &errOut}, []*hostRun{run("web1", "", 1)})
 	if out.String() != "\n1 host: 1 changed, 0 unchanged\n" || errOut.String() != "" {
 		t.Errorf("got %q %q", out.String(), errOut.String())
 	}
@@ -159,8 +159,7 @@ app3: interrupted, no changes
 // output starts with (output cut to the last 64 KiB). The secret filter
 // runs before the cut. Text from a host is cleaned.
 func TestOutput(t *testing.T) {
-	texts := []string{canary}
-	h := &connHost{texts: &texts, last: io.Discard}
+	h := &connHost{texts: []string{canary}, last: io.Discard}
 	output := func(parts ...string) string {
 		_, out, _ := h.output(func(w io.Writer) (int, error) {
 			for _, p := range parts {
@@ -205,28 +204,22 @@ func TestOutput(t *testing.T) {
 	}
 }
 
-// Secrets in output: the filter runs before winch cleans or indents a
-// text, so a secret with a line end or a control character in it does
-// not show in part.
-func TestHostLineHidesSecrets(t *testing.T) {
+// Secrets in output: the filter runs on text from the host before winch
+// cleans or indents it, so a secret with a line end or a control
+// character in it does not show in part.
+func TestFilterRunsBeforeCleaning(t *testing.T) {
 	texts := []string{"top\nsecret", "bell\x07value", "tab\tvalue\r\nend"}
+	h := &connHost{texts: texts, last: io.Discard}
 	for _, text := range texts {
-		var out bytes.Buffer
-		f := &filter{w: &out, texts: &texts}
-		fmt.Fprintln(f, hostLine(f, "web1", "cmd x: exit status 1: key="+text+"\nmore"))
-		f.flush()
-		if got := out.String(); got != "web1: cmd x: exit status 1: key=(secret)\n  more\n" {
-			t.Errorf("%q: got %q", text, got)
+		_, out, _ := h.output(func(w io.Writer) (int, error) {
+			return io.WriteString(w, "key="+text+"\r\nmore\x07\n")
+		})
+		if got := hostLine("web1", "cmd x: exit status 1: "+strings.TrimRight(out, "\n")); got != "web1: cmd x: exit status 1: key=(secret)\n  more?" {
+			t.Errorf("the output of a command, %q: got %q", text, got)
 		}
-	}
-	// The lines of the plan pass the filter in the same order.
-	r := planned(t, "web1", "/etc/a")
-	r.steps[0].Title = "file /etc/bell\x07value"
-	r.plan = plan.Check(t.Context(), modtest.New(), r.steps, func(*plan.Step) {})
-	var out bytes.Buffer
-	printPlan(&filter{w: &out, texts: &texts}, &filter{w: io.Discard, texts: &texts}, []*hostRun{r})
-	if got := out.String(); !strings.Contains(got, "    + file /etc/(secret)\n") {
-		t.Errorf("the plan: got %q", got)
+		if got := hostLine("web1", "file /etc/motd: read /etc/motd: "+h.Hide("key="+text+"\nmore\x07")); got != "web1: file /etc/motd: read /etc/motd: key=(secret)\n  more?" {
+			t.Errorf("the text of a file, %q: got %q", text, got)
+		}
 	}
 }
 
@@ -239,7 +232,7 @@ func TestAsk(t *testing.T) {
 		"\n": false, "n\n": false, "yes please\n": false, "": false, "ye": false, "yy\n": false, "y e s\n": false, " \n": false, "y": false,
 	} {
 		var errOut bytes.Buffer
-		got := ask(t.Context(), strings.NewReader(answer), &filter{w: &errOut})
+		got := ask(t.Context(), strings.NewReader(answer), &errOut)
 		if got != want {
 			t.Errorf("answer %q: got %v", answer, got)
 		}
@@ -253,7 +246,7 @@ func TestAsk(t *testing.T) {
 	r, w := io.Pipe()
 	defer w.Close() //nolint:errcheck // a pipe
 	var errOut bytes.Buffer
-	if ask(ctx, r, &filter{w: &errOut}) || errOut.String() != "\nApply these changes? [y/N] \n" {
+	if ask(ctx, r, &errOut) || errOut.String() != "\nApply these changes? [y/N] \n" {
 		t.Errorf("Ctrl-C: got %q", errOut.String())
 	}
 }
@@ -285,12 +278,12 @@ func TestPlanNotImplemented(t *testing.T) {
 }
 
 // planOf loads the project of the folder as winch plan does, and returns
-// the plan of its host on h as stdout shows it, with the filter of stderr.
-func planOf(t *testing.T, h *modtest.Host) (string, *filter) {
+// the plan of its host on h as stdout shows it, and the values of the
+// secrets that the filter looks for.
+func planOf(t *testing.T, h *modtest.Host) (string, []string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	texts := new([]string)
-	stdout, stderr := &filter{w: &out, texts: texts}, &filter{w: &errOut, texts: texts}
+	stdout, stderr := &stream{Writer: &out}, &stream{Writer: &errOut}
 	p, hosts, code := checkProject(t.Context(), "plan", options{}, stderr)
 	if code != exitOK {
 		t.Fatalf("load: exit %d: %s", code, errOut.String())
@@ -303,12 +296,10 @@ func planOf(t *testing.T, h *modtest.Host) (string, *filter) {
 	}
 	r.plan = plan.Check(t.Context(), h, r.steps, func(*plan.Step) {})
 	printPlan(stdout, stderr, []*hostRun{r})
-	stdout.flush()
-	stderr.flush()
 	if errOut.Len() > 0 {
 		t.Fatalf("stderr: %s", errOut.String())
 	}
-	return out.String(), stderr
+	return out.String(), secretTexts(p.Plaintexts())
 }
 
 // Secrets in output: the filter knows only the values of the project's
@@ -325,7 +316,7 @@ func TestFilterKnowsOnlyProjectSecrets(t *testing.T) {
 		h.Put(path, "a\n")
 		h.Files[path].Owner, h.Files[path].Group = "admin", "adm"
 	}
-	got, stderr := planOf(t, h)
+	got, texts := planOf(t, h)
 	want := `h1
   ~ file /etc/a
       owner: admin -> (secret)
@@ -340,14 +331,10 @@ func TestFilterKnowsOnlyProjectSecrets(t *testing.T) {
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
-	if len(*stderr.texts) != 1 || (*stderr.texts)[0] != canary {
-		t.Errorf("the filter knows %d texts", len(*stderr.texts))
+	if len(texts) != 1 || texts[0] != canary {
+		t.Errorf("the filter knows %d texts", len(texts))
 	}
-	var out bytes.Buffer
-	w := &filter{w: &out, texts: stderr.texts}
-	fmt.Fprintln(w, hostLine(w, "h1", "cmd echo root: exit status 1: the user is root, not "+canary))
-	w.flush()
-	if got := out.String(); got != "h1: cmd echo root: exit status 1: the user is root, not (secret)\n" {
+	if got := hide(texts, "the user is root, not "+canary+"\n"); got != "the user is root, not (secret)\n" {
 		t.Errorf("the output of a command: %q", got)
 	}
 }

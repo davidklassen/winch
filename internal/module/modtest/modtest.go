@@ -177,6 +177,8 @@ func (h *Host) StateDir() string {
 	return "/var/lib/winch/projects/test"
 }
 
+func (h *Host) Hide(text string) string { return text }
+
 // Fields returns the fields of a step. A text value with <...> has a
 // secret part.
 func Fields(kv map[string]any) map[string]eval.Value {

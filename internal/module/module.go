@@ -258,6 +258,9 @@ type Host interface {
 	RunStderr(ctx context.Context, c helper.Command) (code int, stderr string, err error)
 	// StateDir is where winch keeps the records of the project on the host.
 	StateDir() string
+	// Hide returns text from the host as the output shows it: each value
+	// of a secret of the project shows as (secret).
+	Hide(text string) string
 }
 
 func Stat(ctx context.Context, h Host, p Value) (helper.Info, error) {

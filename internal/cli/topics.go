@@ -405,10 +405,12 @@ file, line, and column:
 
 Secrets in output
 
-winch prints (secret) in place of the value of each secret,
-everywhere: in the plan, in the lines of apply, in errors, and in the
-output of commands. It looks for the value itself, so it does not
-find a secret that a command prints in another form, such as base64.
+winch prints (secret) in place of a value that comes from a secret:
+in the plan, in the lines of apply, and in errors. It also looks for
+the value of each secret in what a host sends back: the output of a
+command, an error, and the old lines of a file. It looks for the
+value itself, so it does not find a secret that a command prints in
+another form, such as base64.
 
 In a diff, a line looks the same before and after when only its
 secret changed. winch marks the new line:

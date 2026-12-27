@@ -145,12 +145,15 @@ type Conn struct {
 	// wait waits for the end of the connection and returns why it ended.
 	wait func() error
 	lost error
+	// hide hides the secrets in the text of an error of the host.
+	hide func(string) string
 }
 
 // Dial connects to a host and starts the helper there. The connection
-// lasts until Close, or until ctx ends. Dial calls sending before it
-// sends the helper to a host that has none.
-func Dial(ctx context.Context, t Target, helpers map[string]Helper, sending func()) (*Conn, error) {
+// lasts until Close, or until ctx ends. Each error of ssh or of the host
+// passes hide, which hides the secrets in such a text. Dial calls sending
+// before it sends the helper to a host that has none.
+func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(string) string, sending func()) (*Conn, error) {
 	// No login prints the marker, so winch's command starts after it.
 	marker := rand.Text()
 	cmd := exec.CommandContext(ctx, "ssh", sshArgs(t, bootstrap(helpers, marker))...)
@@ -168,9 +171,10 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, sending func
 		return nil, err
 	}
 	r := bufio.NewReader(stdout)
-	c := newConn(stdin, r, func() error {
+	c := newConn(stdin, r, hide, func() error {
 		err := cmd.Wait()
-		text := strings.TrimSpace(stderr.String())
+		raw := stderr.String()
+		text := strings.TrimSpace(hide(raw))
 		exit, _ := errors.AsType[*exec.ExitError](err)
 		switch {
 		case ctx.Err() != nil:
@@ -178,9 +182,9 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, sending func
 		// ssh exits with 255 when it cannot connect, or loses the connection.
 		case exit != nil && exit.ExitCode() == 255:
 			switch {
-			case strings.Contains(text, "Host key verification failed") && !strings.Contains(text, "HAS CHANGED"):
+			case strings.Contains(raw, "Host key verification failed") && !strings.Contains(raw, "HAS CHANGED"):
 				text = "ssh does not know the host key; accept it with ssh " + strings.Join(append(login(t), t.Name), " ")
-			case strings.Contains(text, "Permission denied ("):
+			case strings.Contains(raw, "Permission denied ("):
 				text = strings.TrimSuffix(text, ".") + "; if your key has a passphrase, run ssh-add"
 			}
 			if text == "" {
@@ -211,7 +215,7 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, sending func
 			stdin.Close() //nolint:errcheck // wait reports the error
 			err := c.wait()
 			if text, _, _ := bytes.Cut(login, []byte("\n")); len(text) > 0 {
-				err = fmt.Errorf("the login did not run winch's command: %.200s", text)
+				err = fmt.Errorf("the login did not run winch's command: %.200s", hide(string(text)))
 			}
 			return nil, err
 		}
@@ -231,8 +235,8 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, sending func
 	return c, nil
 }
 
-func newConn(w io.WriteCloser, r io.Reader, wait func() error) *Conn {
-	return &Conn{stdin: w, enc: gob.NewEncoder(w), dec: gob.NewDecoder(r), wait: sync.OnceValue(wait)}
+func newConn(w io.WriteCloser, r io.Reader, hide func(string) string, wait func() error) *Conn {
+	return &Conn{stdin: w, enc: gob.NewEncoder(w), dec: gob.NewDecoder(r), wait: sync.OnceValue(wait), hide: hide}
 }
 
 // Close ends the connection. The helper then stops its command, and the
@@ -286,6 +290,7 @@ func (c *Conn) receive(stdout, stderr io.Writer, acks chan<- struct{}) (helper.R
 			return r, err
 		}
 		if r.Done {
+			r.Err = c.hide(r.Err)
 			return r, r.Error()
 		}
 	}

@@ -95,15 +95,12 @@ var secretCommands = []command{
 
 // Run runs winch with args, the command line without the program name.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, version string, helpers func() (map[string]remote.Helper, error)) int {
-	texts := new([]string)
-	out := &filter{w: stdout, texts: texts, color: colors(isTerminal(stdout))}
-	errOut := &filter{w: stderr, texts: texts, color: colors(isTerminal(stderr))}
-	defer out.flush()
-	defer errOut.flush()
+	out := &stream{Writer: stdout, color: colors(isTerminal(stdout))}
+	errOut := &stream{Writer: stderr, color: colors(isTerminal(stderr))}
 	return runCommand(ctx, args, stdin, out, errOut, version, helpers)
 }
 
-func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *filter, version string, loadHelpers func() (map[string]remote.Helper, error)) int {
+func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *stream, version string, loadHelpers func() (map[string]remote.Helper, error)) int {
 	if len(args) == 0 {
 		stderr.errorf("winch: missing command; usage: winch <command> [flags] [arguments]")
 		return exitUsage
@@ -192,7 +189,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 }
 
 // loadProject loads the project in the current folder.
-func loadProject(ctx context.Context, name string, o options, stderr *filter) (*project.Project, int) {
+func loadProject(ctx context.Context, name string, o options, stderr *stream) (*project.Project, int) {
 	var sets []value.Entry
 	for _, s := range o.set {
 		v, err := value.Parse(s.value, value.Pos{File: "--set vars." + s.name})
@@ -218,7 +215,7 @@ func loadProject(ctx context.Context, name string, o options, stderr *filter) (*
 
 // checkProject loads the project and checks the names that select its
 // hosts and stages. It returns the hosts that the command selects.
-func checkProject(ctx context.Context, name string, o options, stderr *filter) (*project.Project, []*project.Host, int) {
+func checkProject(ctx context.Context, name string, o options, stderr *stream) (*project.Project, []*project.Host, int) {
 	p, code := loadProject(ctx, name, o, stderr)
 	if code != exitOK {
 		return nil, nil, code
@@ -237,7 +234,6 @@ func checkProject(ctx context.Context, name string, o options, stderr *filter) (
 		}
 		return nil, nil, exitFailed
 	}
-	stderr.add(p.Plaintexts())
 	if len(p.Hosts) == 0 {
 		stderr.errorf("winch %s: the project has no hosts", name)
 		return nil, nil, exitUsage

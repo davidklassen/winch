@@ -3,6 +3,7 @@ package remote
 import (
 	"bufio"
 	"bytes"
+	"encoding/gob"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,9 @@ import (
 // on a host has 10 seconds.
 const grace = 2 * time.Second
 
+// noHide passes the text of an error as it is.
+func noHide(s string) string { return s }
+
 // serve connects a Conn to a helper that runs in the test process.
 func serve(t *testing.T, dir string) *Conn {
 	t.Helper()
@@ -34,7 +38,7 @@ func serve(t *testing.T, dir string) *Conn {
 		done <- helper.Serve(dir, grace, reqR, repW)
 		repW.Close() //nolint:errcheck // a pipe close does not fail
 	}()
-	c := newConn(reqW, repR, func() error { return <-done })
+	c := newConn(reqW, repR, noHide, func() error { return <-done })
 	t.Cleanup(c.Close)
 	return c
 }
@@ -227,7 +231,7 @@ func TestRunStdinSpeed(t *testing.T) {
 		done <- helper.Serve(dir, grace, reqR, repW)
 		repW.Close() //nolint:errcheck // a pipe close does not fail
 	}()
-	c := newConn(reqW, repR, func() error { return <-done })
+	c := newConn(reqW, repR, noHide, func() error { return <-done })
 	t.Cleanup(c.Close)
 	var out bytes.Buffer
 	start := time.Now()
@@ -771,7 +775,7 @@ func TestLost(t *testing.T) {
 	repR, repW := io.Pipe()
 	go io.Copy(io.Discard, reqR) //nolint:errcheck // a pipe
 	gone := fmt.Errorf("%w: ssh: connect to host web1 port 22: Connection timed out", ErrUnreachable)
-	c := newConn(reqW, repR, func() error { return gone })
+	c := newConn(reqW, repR, noHide, func() error { return gone })
 	if err := c.Lost(); err != nil {
 		t.Errorf("before the end: got %v", err)
 	}
@@ -842,3 +846,55 @@ func (w writerFunc) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// Secrets in output: the filter runs on an error of ssh and of the host,
+// before winch cuts the text.
+func TestErrorsPassHide(t *testing.T) {
+	hide := strings.NewReplacer("hunter2", "(secret)", "denied", "(secret)", "tail ", "(secret)").Replace
+	dir := t.TempDir()
+	if err := serve(t, dir).Lock(t.Context(), "winch apply of hunter2"); err != nil {
+		t.Fatal(err)
+	}
+	second := serve(t, dir)
+	second.hide = hide
+	err := second.Lock(t.Context(), "winch plan")
+	want := fmt.Sprintf("winch apply of (secret) is running on this host; if it is gone, run sudo kill %d on the host", os.Getpid())
+	if err == nil || err.Error() != want {
+		t.Errorf("an error of the host: got %v, want %s", err, want)
+	}
+	// The error of a validate command that did not end by itself.
+	var replies bytes.Buffer
+	if err := gob.NewEncoder(&replies).Encode(helper.Reply{Done: true, Validate: true, Err: "start the command: hunter2"}); err != nil {
+		t.Fatal(err)
+	}
+	c := newConn(nopCloser{io.Discard}, &replies, hide, func() error { return nil })
+	_, err = c.Write(t.Context(), helper.File{Path: "/etc/motd"}, io.Discard)
+	if v, ok := errors.AsType[*helper.ValidateError](err); !ok || v.Err.Error() != "start the command: (secret)" {
+		t.Errorf("an error of validate: got %v", err)
+	}
+
+	// ssh is a program that fails as ssh does.
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	for script, want := range map[string]string{
+		"echo 'ssh: connect to host hunter2 port 22: Connection refused' >&2; exit 255": "unreachable: ssh: connect to host (secret) port 22: Connection refused",
+		// winch reads the kind of the error from the text of ssh, not from
+		// the text after the filter. The filter runs before the trim.
+		"echo 'web1: Permission denied (publickey).' >&2; exit 255": "unreachable: web1: Permission (secret) (publickey); if your key has a passphrase, run ssh-add",
+		"echo 'bad key tail ' >&2; exit 255":                        "unreachable: bad key (secret)",
+		"echo 'sudo: hunter2' >&2; exit 1":                          "sudo: (secret)",
+		"echo " + strings.Repeat("x", 195) + "hunter2":              "the login did not run winch's command: " + strings.Repeat("x", 195) + "(secr",
+	} {
+		if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Dial(t.Context(), Target{Name: "web1", Address: "web1"}, nil, hide, func() {})
+		if err == nil || err.Error() != want {
+			t.Errorf("%s: got %v, want %s", script, err, want)
+		}
+	}
+}
+
+type nopCloser struct{ io.Writer }
+
+func (nopCloser) Close() error { return nil }

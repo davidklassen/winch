@@ -29,11 +29,8 @@ func target(p *project.Project, h *project.Host, o options) remote.Target {
 // terminal it is cleaned and filtered as every text from a host. A pipe
 // or a file gets the bytes of the command, without the secret filter.
 // /dev/null counts as a terminal.
-func single(w *filter) *hostWriter {
-	if fileMode(w.w)&os.ModeCharDevice != 0 {
-		return &hostWriter{w: w}
-	}
-	return &hostWriter{w: w.w, raw: true}
+func single(w *stream) *hostWriter {
+	return &hostWriter{w: w, raw: fileMode(w.Writer)&os.ModeCharDevice == 0}
 }
 
 // piped reports whether r is a pipe or a file.
@@ -52,7 +49,7 @@ func fileMode(f any) os.FileMode {
 	return os.ModeIrregular
 }
 
-// clean returns text from a host as the output shows it: a control
+// clean returns a text as the output shows it: a control
 // character, except the tab and the line end, and a Unicode format
 // character show as ?.
 func clean(s string) string {
@@ -145,13 +142,15 @@ func broadcast(stdin io.Reader, ws []io.WriteCloser) {
 // runExec runs the command on every host at once. The output of one host
 // passes as the command wrote it. With several hosts, every line starts
 // with its host, and the hosts print in the order of the project.
-func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o options, stdin io.Reader, stdout, stderr *filter, helpers map[string]remote.Helper) int {
+func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o options, stdin io.Reader, stdout, stderr *stream, helpers map[string]remote.Helper) int {
 	type result struct {
 		out, errOut *hostWriter
 		done        chan struct{}
 		code        int
 		err         error
 	}
+	texts := secretTexts(p.Plaintexts())
+	hideErr := func(s string) string { return hide(texts, s) }
 	if !piped(stdin) {
 		stdin = strings.NewReader("")
 	}
@@ -174,14 +173,14 @@ func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o o
 			defer input.Close() //nolint:errcheck // a pipe close does not fail
 			// The filter comes before the prefixes, so that it finds a
 			// secret of several lines.
-			out, errOut := &filter{w: r.out, texts: stderr.texts}, &filter{w: r.errOut, texts: stderr.texts}
+			out, errOut := &filter{w: r.out, texts: texts}, &filter{w: r.errOut, texts: texts}
 			if r.out.raw {
 				out.texts = nil
 			}
 			if r.errOut.raw {
 				errOut.texts = nil
 			}
-			r.code, r.err = execHost(ctx, target(p, h, o), helpers, strings.Join(o.command, " "), o.timeout, input, out, errOut)
+			r.code, r.err = execHost(ctx, target(p, h, o), helpers, hideErr, strings.Join(o.command, " "), o.timeout, input, out, errOut)
 			out.flush()
 			errOut.flush()
 		}()
@@ -213,8 +212,8 @@ func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o o
 	return code
 }
 
-func execHost(ctx context.Context, t remote.Target, helpers map[string]remote.Helper, script string, limit time.Duration, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	c, err := remote.Dial(ctx, t, helpers, func() {})
+func execHost(ctx context.Context, t remote.Target, helpers map[string]remote.Helper, hide func(string) string, script string, limit time.Duration, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	c, err := remote.Dial(ctx, t, helpers, hide, func() {})
 	if err != nil {
 		return 0, err
 	}
