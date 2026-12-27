@@ -19,7 +19,8 @@ Its keys:
   groups       the values of groups (winch doc hosts)
   vars         values for every host (winch doc values)
   steps        what to do on the hosts (winch doc steps)
-  stages       steps in stages; a project has steps or stages, not both
+  stages       steps in groups that run one after the other, in place
+               of steps (winch doc stages)
   handlers     steps that run after a change (winch doc handlers)
   recipients   the age public keys of the secrets (winch doc secrets)
   ssh_config   an SSH config file that ssh reads instead of
@@ -39,36 +40,6 @@ value. It works for any value:
 A relative path, in !include or anywhere else in a project file, is
 relative to the file that it is written in.
 
-Stages
-
-Each stage finishes on all its hosts before the next one starts. With
-parallelism and a healthcheck, a stage updates a few hosts at a time and
-checks each one before it goes on:
-
-  stages:
-    - steps: !include base.yaml
-    - name: web
-      steps: !include web.yaml
-      parallelism: 1
-      healthcheck: {command: curl -sf http://localhost/, stable: 10s}
-
-  name          optional; messages show it, and --stages selects
-                stages by it
-  steps         required
-  parallelism   how many hosts change at a time. Default: all.
-  healthcheck   a command that must pass on a host after the stage
-                changed it:
-                  command   required; can be !tpl
-                  stable    how long it must keep passing. Default: 0s.
-                  timeout   how long to wait for it. Default: 60s.
-
-winch runs the health check once a second until it passes, and then for
-the time in stable. When it has not passed after timeout, the host
-fails. A failed host stops the hosts of the stage that have not started,
-and the next stage does not start.
-
-Names of stages must be unique and cannot contain commas or spaces.
-
 YAML
 
 Project files are YAML 1.2, so yes, no, on, and off are text, not
@@ -82,6 +53,60 @@ a project for each, and include the files they share:
 
   staging/winch.yaml   steps: !include ../steps.yaml
   prod/winch.yaml      steps: !include ../steps.yaml
+`
+
+const docStages = `stages
+
+Without stages, each host runs all its steps and does not wait for the
+other hosts. Use stages when some hosts must be done before others
+start, such as the database before the web servers. Every host
+finishes a stage before any host starts the next one.
+
+  stages:
+    - steps: !include base.yaml
+    - name: web
+      steps: !include web.yaml
+      parallelism: 1
+
+A project has steps or stages, not both. The keys of a stage:
+
+  name          optional; the plan and the messages show it, and
+                --stages selects stages by it. A stage without a name
+                shows as its number.
+  steps         required
+  parallelism   how many hosts winch changes at one time. Default:
+                all. winch takes the hosts in the order of hosts, and
+                starts the next one when one is done. With 1, winch
+                updates one web server at a time and stops at the
+                first one that fails.
+
+Names of stages must be unique. A name cannot be a number. A name
+cannot contain a comma, white space, a control character, or a Unicode
+format character.
+
+The plan shows the steps of each host by stage:
+
+  web1.shop.com
+    1
+      + file /etc/motd
+    web
+      nginx
+        ~ file /etc/nginx/nginx.conf
+
+winch plan --stages web plans only the stage web, and winch apply
+--stages web applies only it. The stages run in the order of the
+project, whatever the order of the names.
+
+When a host fails
+
+The other hosts that work on the stage finish the stage. In a stage
+with parallelism, no new host starts. Then the run stops: no later
+stage starts. Each host that has a planned change left fails with:
+
+  app1.shop.com: not started: web1.shop.com failed in stage web
+
+winch apply does not undo the stages that are done. Fix the problem and
+run it again.
 `
 
 const docHosts = `hosts
@@ -427,8 +452,9 @@ your hosts.
   3 hosts: 2 to change, 1 unchanged
 
 The plan lists the steps that would change something, by host and by
-recipe. Steps and hosts with nothing to change are left out. A change
-to a file is shown as a diff.
+recipe. In a project with stages, the steps of a host are also listed
+by stage (winch doc stages). Steps and hosts with nothing to change
+are left out. A change to a file is shown as a diff.
 
 Under a step, the plan also shows what apply will run or create for
 it: the whole command of a cmd step with its user and dir, the
@@ -472,8 +498,8 @@ the errors after the plan, so one run shows you all of them:
 
   3 hosts: 1 to change, 1 unchanged, 1 failed
 
-winch plan then exits with 1. winch apply would not change a host
-that has an error.
+winch plan then exits with 1. winch apply does not start while a host
+has an error.
 
 It is an error when two steps on one host manage the same file. Only
 line steps can share a file (winch doc line).
@@ -483,6 +509,26 @@ In scripts
 With --exit-code, winch plan exits with 2 when there is something to
 change. A script can then tell no changes (0) from changes (2) and
 from an error (1). The plan goes to stdout and errors go to stderr.
+
+Progress and colors
+
+While winch works, it shows on stderr what each host does: connecting,
+sending the helper, or a step. When the step runs a command, the last
+line of its output follows. At a terminal, each busy host has one
+status line under the output:
+
+  ⠼ db1.shop.com: postgres: line /etc/postgresql/17/main/pg_hba.conf (0:02)
+
+In a pipe or a file, a host that is at one step for 30 seconds prints
+a line, and again every 30 seconds:
+
+  db1.shop.com: sending the helper: still running (30s)
+
+At a terminal, the output has colors. NO_COLOR=1 turns them off, and
+TERM=dumb turns off the colors and the status lines.
+
+Ctrl-C while winch makes the plan stops it. winch prints "interrupted"
+and no plan, and exits with 1.
 `
 
 const docApply = `apply
@@ -514,10 +560,26 @@ without the question:
 Without a terminal and without --yes, winch prints the plan and stops
 with exit code 3.
 
+When a host has an error in the plan, winch apply changes no host. It
+prints the plan and the errors, and exits with 1. Its last line says
+how many hosts failed:
+
+  apply did not start: 2 hosts failed in the plan
+
+Fix the host, or leave it out with --hosts.
+
 While apply runs
 
 winch works on all hosts at the same time. On each host it runs the
-steps in order and prints a line for each change as it makes it.
+steps in order and prints a line for each change as it makes it. In a
+project with stages, every host finishes a stage before any host
+starts the next one, and each line names the stage (winch doc stages).
+
+winch shows what each host does, as it does for the plan (winch doc
+plan). For a step that runs a command, the last line that the command
+printed follows:
+
+  db1.shop.com: postgres: cmd make install: still running (60s): CC main.o
 
 A host can change between the plan and your answer. So winch checks
 each step again right before it runs it, and does what the host needs
@@ -539,10 +601,15 @@ At the end, winch lists the hosts that did not finish:
   web1.shop.com: failed after 2 changes
   web2.shop.com: failed, no changes
   db1.shop.com: unreachable
+  app1.shop.com: not started
   app2.shop.com: interrupted after 3 changes
 
 winch does not undo the changes it made before a failure. Fix the
 problem and run winch apply again. It skips the steps that are done.
 
-Ctrl-C stops all hosts and the commands that are running on them.
+Ctrl-C stops all hosts and the commands that are running on them. A
+host that waits for its turn or for the next stage does not start. It
+prints interrupted. SIGTERM and SIGHUP do the same, so a cancelled CI
+job ends this way too. Ctrl-C before the question, while winch makes
+the plan, prints "interrupted, nothing changed".
 `

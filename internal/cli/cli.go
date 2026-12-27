@@ -96,7 +96,8 @@ var secretCommands = []command{
 // Run runs winch with args, the command line without the program name.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, version string, helpers func() (map[string]remote.Helper, error)) int {
 	texts := new([]string)
-	out, errOut := &filter{w: stdout, texts: texts}, &filter{w: stderr, texts: texts}
+	out := &filter{w: stdout, texts: texts, color: colors(isTerminal(stdout))}
+	errOut := &filter{w: stderr, texts: texts, color: colors(isTerminal(stderr))}
 	defer out.flush()
 	defer errOut.flush()
 	return runCommand(ctx, args, stdin, out, errOut, version, helpers)
@@ -104,7 +105,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *filter, version string, loadHelpers func() (map[string]remote.Helper, error)) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "winch: missing command; usage: winch <command> [flags] [arguments]")
+		stderr.errorf("winch: missing command; usage: winch <command> [flags] [arguments]")
 		return exitUsage
 	}
 	if isHelp(args[0]) {
@@ -113,12 +114,12 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	}
 	cmd, args, err := findCommand(commands, args, "winch")
 	if err != nil {
-		fmt.Fprintf(stderr, "winch: %v\n", err)
+		stderr.errorf("winch: %v", err)
 		return exitUsage
 	}
 	if cmd.name == "secret" {
 		if len(args) == 0 {
-			fmt.Fprintf(stderr, "winch secret: missing command; usage: winch secret %s\n", cmd.args)
+			stderr.errorf("winch secret: missing command; usage: winch secret %s", cmd.args)
 			return exitUsage
 		}
 		if isHelp(args[0]) {
@@ -127,7 +128,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		cmd, args, err = findCommand(secretCommands, args, "winch secret")
 		if err != nil {
-			fmt.Fprintf(stderr, "winch secret: %v\n", err)
+			stderr.errorf("winch secret: %v", err)
 			return exitUsage
 		}
 	}
@@ -148,7 +149,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 
 	o, err := parse(cmd, args, dash >= 0, cmdline)
 	if err != nil {
-		fmt.Fprintf(stderr, "winch %s: %v\n", cmd.name, err)
+		stderr.errorf("winch %s: %v", cmd.name, err)
 		return exitUsage
 	}
 
@@ -168,35 +169,35 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		}
 		helpers, err := loadHelpers()
 		if err != nil {
-			fmt.Fprintf(stderr, "winch %s: %v\n", cmd.name, err)
+			stderr.errorf("winch %s: %v", cmd.name, err)
 			return exitFailed
 		}
 		if len(helpers) == 0 {
-			fmt.Fprintf(stderr, "winch %s: a winch built with go install cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh\n", cmd.name)
+			stderr.errorf("winch %s: a winch built with go install cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh", cmd.name)
 			return exitFailed
 		}
 		if cmd.name == "exec" {
 			return runExec(ctx, p, hosts, o, stdin, stdout, stderr, helpers)
 		}
 		for _, err := range p.Unbuilt {
-			fmt.Fprintln(stderr, err)
+			stderr.errorf("%v", err)
 		}
 		if len(p.Unbuilt) > 0 {
 			return exitUsage
 		}
 		return runPlan(ctx, cmd.name, p, hosts, o, stdin, stdout, stderr, helpers)
 	}
-	fmt.Fprintf(stderr, "winch %s: not implemented\n", cmd.name)
+	stderr.errorf("winch %s: not implemented", cmd.name)
 	return exitFailed
 }
 
 // loadProject loads the project in the current folder.
-func loadProject(ctx context.Context, name string, o options, stderr io.Writer) (*project.Project, int) {
+func loadProject(ctx context.Context, name string, o options, stderr *filter) (*project.Project, int) {
 	var sets []value.Entry
 	for _, s := range o.set {
 		v, err := value.Parse(s.value, value.Pos{File: "--set vars." + s.name})
 		if err != nil {
-			fmt.Fprintf(stderr, "winch %s: --set vars.%s=%s: %v\n", name, s.name, s.value, err)
+			stderr.errorf("winch %s: --set vars.%s=%s: %v", name, s.name, s.value, err)
 			return nil, exitUsage
 		}
 		sets = append(sets, value.Entry{Key: s.name, Value: v})
@@ -204,9 +205,9 @@ func loadProject(ctx context.Context, name string, o options, stderr io.Writer) 
 	p, errs := project.Load(ctx, ".", sets, modules, name != "exec")
 	for _, err := range errs {
 		if _, ok := errors.AsType[*value.Error](err); ok {
-			fmt.Fprintln(stderr, err)
+			stderr.errorf("%v", err)
 		} else {
-			fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+			stderr.errorf("winch %s: %v", name, err)
 		}
 	}
 	if len(errs) > 0 {
@@ -224,21 +225,21 @@ func checkProject(ctx context.Context, name string, o options, stderr *filter) (
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+		stderr.errorf("winch %s: %v", name, err)
 		return nil, nil, exitFailed
 	}
 	path, shown := project.AgeKey(os.Getenv("WINCH_AGE_KEY"), home)
 	if err := p.ReadSecrets(ctx, path, shown, nil); err != nil {
 		if _, ok := errors.AsType[*value.Error](err); ok {
-			fmt.Fprintln(stderr, err)
+			stderr.errorf("%v", err)
 		} else {
-			fmt.Fprintf(stderr, "winch %s: %v\n", name, err)
+			stderr.errorf("winch %s: %v", name, err)
 		}
 		return nil, nil, exitFailed
 	}
 	stderr.add(p.Plaintexts())
 	if len(p.Hosts) == 0 {
-		fmt.Fprintf(stderr, "winch %s: the project has no hosts\n", name)
+		stderr.errorf("winch %s: the project has no hosts", name)
 		return nil, nil, exitUsage
 	}
 	hosts := p.Hosts
@@ -248,13 +249,13 @@ func checkProject(ctx context.Context, name string, o options, stderr *filter) (
 			if name == "exec" {
 				flag = "hosts"
 			}
-			fmt.Fprintf(stderr, "winch %s: %s %v\n", name, flag, err)
+			stderr.errorf("winch %s: %s %v", name, flag, err)
 			return nil, nil, exitUsage
 		}
 	}
 	if o.stages != nil {
-		if _, err := p.SelectStages(o.stages); err != nil {
-			fmt.Fprintf(stderr, "winch %s: --stages %v\n", name, err)
+		if p.Stages, err = p.SelectStages(o.stages); err != nil {
+			stderr.errorf("winch %s: --stages %v", name, err)
 			return nil, nil, exitUsage
 		}
 	}

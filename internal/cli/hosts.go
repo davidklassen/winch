@@ -214,7 +214,7 @@ func runExec(ctx context.Context, p *project.Project, hosts []*project.Host, o o
 }
 
 func execHost(ctx context.Context, t remote.Target, helpers map[string]remote.Helper, script string, limit time.Duration, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	c, err := remote.Dial(ctx, t, helpers)
+	c, err := remote.Dial(ctx, t, helpers, func() {})
 	if err != nil {
 		return 0, err
 	}

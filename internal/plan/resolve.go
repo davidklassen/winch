@@ -11,16 +11,18 @@ import (
 	"github.com/davidklassen/winch/internal/value"
 )
 
-// Resolve returns the steps that run on a host, in order. It runs the
-// expressions of the steps, so the facts of the hosts must be read.
-func Resolve(s *project.Scope, h *project.Host, steps []*project.Step) ([]*Step, []error) {
-	r := &resolver{host: h}
-	r.list(s, steps, nil)
+// Resolve returns the steps of a stage that run on a host, in order. It
+// runs the expressions of the steps, so the facts of the hosts must be
+// read.
+func Resolve(s *project.Scope, h *project.Host, stage *project.Stage) ([]*Step, []error) {
+	r := &resolver{host: h, stage: stage}
+	r.list(s, stage.Steps, nil)
 	return r.steps, r.errs
 }
 
 type resolver struct {
 	host  *project.Host
+	stage *project.Stage
 	steps []*Step
 	errs  []error
 }
@@ -32,7 +34,7 @@ func (r *resolver) list(s *project.Scope, steps []*project.Step, recipes []*Reci
 		}
 		fail := func(title string, errs ...error) {
 			for _, err := range errs {
-				r.errs = append(r.errs, prefixed(recipes, title, err))
+				r.errs = append(r.errs, prefixed(r.stage, recipes, title, err))
 			}
 		}
 		// The title of a step that fails before its fields have values.
@@ -90,7 +92,7 @@ func (r *resolver) list(s *project.Scope, steps []*project.Step, recipes []*Reci
 				fail(title, errs...)
 				continue
 			}
-			step.Recipes = recipes
+			step.Stage, step.Recipes = r.stage, recipes
 			r.steps = append(r.steps, step)
 		}
 	}

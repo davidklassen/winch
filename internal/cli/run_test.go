@@ -45,14 +45,14 @@ func planned(t *testing.T, name string, steps ...string) *hostRun {
 		if s == "!" {
 			title = "cmd reload"
 		}
-		r.steps = append(r.steps, &plan.Step{Recipes: recipes, Title: title, Step: st})
+		r.steps = append(r.steps, &plan.Step{Stage: &project.Stage{}, Recipes: recipes, Title: title, Step: st})
 	}
 	h := modtest.New()
 	h.Put("/etc/same", "a\n")
 	// The owner of a file is text from the host.
 	h.Put("/etc/owned", "a\n")
 	h.Files["/etc/owned"].Owner = "app\x07\nx"
-	r.plan = plan.Check(t.Context(), h, r.steps)
+	r.plan = plan.Check(t.Context(), h, r.steps, func(*plan.Step) {})
 	return r
 }
 
@@ -160,7 +160,7 @@ app3: interrupted, no changes
 // runs before the cut. Text from a host is cleaned.
 func TestOutput(t *testing.T) {
 	texts := []string{canary}
-	h := &connHost{texts: &texts}
+	h := &connHost{texts: &texts, last: io.Discard}
 	output := func(parts ...string) string {
 		_, out, _ := h.output(func(w io.Writer) (int, error) {
 			for _, p := range parts {
@@ -213,7 +213,7 @@ func TestHostLineHidesSecrets(t *testing.T) {
 	for _, text := range texts {
 		var out bytes.Buffer
 		f := &filter{w: &out, texts: &texts}
-		hostLine(f, "web1", "cmd x: exit status 1: key="+text+"\nmore")
+		fmt.Fprintln(f, hostLine(f, "web1", "cmd x: exit status 1: key="+text+"\nmore"))
 		f.flush()
 		if got := out.String(); got != "web1: cmd x: exit status 1: key=(secret)\n  more\n" {
 			t.Errorf("%q: got %q", text, got)
@@ -222,7 +222,7 @@ func TestHostLineHidesSecrets(t *testing.T) {
 	// The lines of the plan pass the filter in the same order.
 	r := planned(t, "web1", "/etc/a")
 	r.steps[0].Title = "file /etc/bell\x07value"
-	r.plan = plan.Check(t.Context(), modtest.New(), r.steps)
+	r.plan = plan.Check(t.Context(), modtest.New(), r.steps, func(*plan.Step) {})
 	var out bytes.Buffer
 	printPlan(&filter{w: &out, texts: &texts}, &filter{w: io.Discard, texts: &texts}, []*hostRun{r})
 	if got := out.String(); !strings.Contains(got, "    + file /etc/(secret)\n") {
@@ -258,14 +258,14 @@ func TestAsk(t *testing.T) {
 	}
 }
 
-// Steps, Stages: winch loads stages and on_change, and plan and apply
-// cannot run them yet.
+// Steps, Stages: winch loads a healthcheck and on_change, and plan and
+// apply cannot run them yet.
 func TestPlanNotImplemented(t *testing.T) {
 	helpers := func() (map[string]remote.Helper, error) {
 		return map[string]remote.Helper{"amd64": {}, "arm64": {}}, nil
 	}
 	tests := []struct{ yaml, want string }{
-		{"stages:\n  - {name: web, steps: []}\n", "winch.yaml:3:1: stages: not implemented\n"},
+		{"stages:\n  - {name: web, steps: [], healthcheck: {command: \"true\"}}\n", "winch.yaml:4:28: healthcheck: not implemented\n"},
 		{"steps:\n  - cmd: {command: a}\n    on_change: reload\n  - recipe:\n      steps:\n        - cmd: {command: b}\n          on_change: restart\n      handlers: {restart: [{cmd: {command: c}}]}\nhandlers: {reload: [{cmd: {command: c}}]}\n",
 			"winch.yaml:5:16: on_change: not implemented\nwinch.yaml:9:22: on_change: not implemented\n"},
 	}
@@ -297,11 +297,11 @@ func planOf(t *testing.T, h *modtest.Host) (string, *filter) {
 	}
 	r := &hostRun{host: hosts[0]}
 	var errs []error
-	r.steps, errs = plan.Resolve(p.Values(map[string]map[string]any{"h1": {}}).Host(r.host), r.host, p.Stages[0].Steps)
+	r.steps, errs = plan.Resolve(p.Values(map[string]map[string]any{"h1": {}}).Host(r.host), r.host, p.Stages[0])
 	if len(errs) > 0 {
 		t.Fatalf("resolve: %v", errs)
 	}
-	r.plan = plan.Check(t.Context(), h, r.steps)
+	r.plan = plan.Check(t.Context(), h, r.steps, func(*plan.Step) {})
 	printPlan(stdout, stderr, []*hostRun{r})
 	stdout.flush()
 	stderr.flush()
@@ -345,7 +345,7 @@ func TestFilterKnowsOnlyProjectSecrets(t *testing.T) {
 	}
 	var out bytes.Buffer
 	w := &filter{w: &out, texts: stderr.texts}
-	hostLine(w, "h1", "cmd echo root: exit status 1: the user is root, not "+canary)
+	fmt.Fprintln(w, hostLine(w, "h1", "cmd echo root: exit status 1: the user is root, not "+canary))
 	w.flush()
 	if got := out.String(); got != "h1: cmd echo root: exit status 1: the user is root, not (secret)\n" {
 		t.Errorf("the output of a command: %q", got)
@@ -368,20 +368,10 @@ steps:
   - file: {path: /etc/app.conf, content: "port 80\n", validate: app -t}
   - file: {path: /etc/motd, content: "hello\n"}
 `})
-	var out, errOut bytes.Buffer
-	stdout, stderr := &filter{w: &out}, &filter{w: &errOut}
-	p, hosts, code := checkProject(t.Context(), "apply", options{}, stderr)
-	if code != exitOK {
-		t.Fatalf("load: exit %d: %s", code, errOut.String())
-	}
 	web1, web2 := modtest.New(), modtest.New()
 	web1.Put("/etc/app.conf", "port 80\n")
 	web2.Commands["app -t"] = modtest.Result{Code: 1, Output: "bad\n"}
-	all := []*hostRun{{host: hosts[0], conn: memHost{web1}}, {host: hosts[1], conn: memHost{web2}}}
-
-	code = planHosts(t.Context(), "apply", p, all, hosts, options{yes: true}, strings.NewReader(""), stdout, stderr)
-	stdout.flush()
-	stderr.flush()
+	code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, map[string]memHost{"web1": {web1}, "web2": {web2}})
 	wantOut := `web1
   + file /etc/motd
       @@ -0,0 +1 @@
@@ -408,11 +398,11 @@ web2: failed, no changes
 	if code != exitFailed {
 		t.Errorf("the exit code is %d", code)
 	}
-	if out.String() != wantOut {
-		t.Errorf("stdout:\n%s\nwant:\n%s", out.String(), wantOut)
+	if stdout != wantOut {
+		t.Errorf("stdout:\n%s\nwant:\n%s", stdout, wantOut)
 	}
-	if errOut.String() != wantErr {
-		t.Errorf("stderr:\n%s\nwant:\n%s", errOut.String(), wantErr)
+	if stderr != wantErr {
+		t.Errorf("stderr:\n%s\nwant:\n%s", stderr, wantErr)
 	}
 	if got := web2.Paths(); web1.Text("/etc/motd") != "hello\n" || len(got) != 0 {
 		t.Errorf("/etc/motd of web1 is %q, web2 has the files %q", web1.Text("/etc/motd"), got)

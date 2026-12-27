@@ -17,6 +17,10 @@ import (
 	"filippo.io/age"
 )
 
+// didNotStart is the last line of an apply with a host that failed in
+// the plan.
+const didNotStart = "apply did not start: 1 host failed in the plan\n"
+
 // write writes a file of a project.
 func write(t *testing.T, dir, name, text string) {
 	t.Helper()
@@ -40,6 +44,12 @@ func atTerminal(t *testing.T, dir string, args ...string) (plan string, answer f
 // typedAtTerminal is atTerminal with text that a person types before the
 // question shows.
 func typedAtTerminal(t *testing.T, dir, early string, args ...string) (plan string, answer func(string) (string, int)) {
+	t.Helper()
+	// TERM=dumb turns off colors and status lines.
+	return terminal(t, dir, "dumb", early, args...)
+}
+
+func terminal(t *testing.T, dir, term, early string, args ...string) (plan string, answer func(string) (string, int)) {
 	t.Helper()
 	const script = `import os, pty, sys
 pid, fd = pty.fork()
@@ -65,6 +75,7 @@ sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
 `
 	cmd := exec.CommandContext(t.Context(), "python3", append([]string{"-c", script, early, os.Getenv("WINCH_BIN")}, args...)...)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "TERM="+term, "NO_COLOR=")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -397,7 +408,7 @@ steps:
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
 		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n",
 			"pa: tools: line /etc/none: /etc/none does not exist\npa: tools: file /etc: /etc is a directory, not a file\n"+
-				"pa: tools: file /etc/c1: the file step at winch.yaml:5:5 manages /etc/c1 too\n\n")
+				"pa: tools: file /etc/c1: the file step at winch.yaml:5:5 manages /etc/c1 too\n\n"+didNotStart)
 	})
 
 	// Modules: validate runs with the new file in place. When it fails,
@@ -447,7 +458,7 @@ steps:
   - file: {path: /etc/v-none/sub/v.conf, mode: "0600"}
 `)
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
-		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "pa: file /etc/v-none/sub/v.conf: /etc/v-none/sub/v.conf does not exist\n\n")
+		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "pa: file /etc/v-none/sub/v.conf: /etc/v-none/sub/v.conf does not exist\n\n"+didNotStart)
 		if got := host("ls -d /etc/v-none 2>/dev/null || echo none"); got != "none\n" {
 			t.Errorf("the directory: %q", got)
 		}
@@ -839,7 +850,7 @@ echo keep >/srv/l-target/old`)
 					"pa: "+tt.want+"\npa: failed, no changes\n")
 				continue
 			}
-			check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "pa: "+tt.want+"\n\n")
+			check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "pa: "+tt.want+"\n\n"+didNotStart)
 		}
 		if got := host("ls -A /etc | sort; cat /etc/hostname; stat -c '%a %U' /etc/hostname"); got != before {
 			t.Errorf("/etc changed:\n%s\nbefore:\n%s", got, before)
@@ -946,7 +957,8 @@ steps:
 		}
 	})
 
-	// Apply: Ctrl-C while apply builds its plan. Apply asks nothing.
+	// Apply: Ctrl-C while winch makes the plan. winch prints no plan and
+	// no line for a host.
 	t.Run("Ctrl-C in the plan", func(t *testing.T) {
 		dir := project(t, `hosts: {pa: }
 steps:
@@ -964,8 +976,7 @@ steps:
 			t.Fatal(err)
 		}
 		cmd.Wait() //nolint:errcheck // the exit code is read below
-		check(t, cmd.ProcessState.ExitCode(), stdout.String(), stderr.String(), 1,
-			"nothing changed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n", "pa: interrupted\npa: interrupted, no changes\n")
+		check(t, cmd.ProcessState.ExitCode(), stdout.String(), stderr.String(), 1, "", "interrupted, nothing changed\n")
 		if got := host("ls /etc/j1 2>/dev/null; while pgrep -x sleep >/dev/null; do sleep 0.1; done; echo stopped"); got != "stopped\n" {
 			t.Errorf("the host: %q", got)
 		}
@@ -1099,11 +1110,11 @@ sec: + file /etc/app.env
 	// An error of an expression that reads a secret shows no text.
 	code, stdout, stderr = apply(second, "  - cmd: {command: !expr \"vars.key + 1\"}\n")
 	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n",
-		"sec: cmd: winch.yaml:8:36: the expression reads a secret, so its error is not shown\n\n")
+		"sec: cmd: winch.yaml:8:36: the expression reads a secret, so its error is not shown\n\n"+didNotStart)
 
 	// A value computed from a secret is secret in every message.
 	code, stdout, stderr = apply(second, "  - file: {path: !expr '\"/etc/\" + lower(vars.key)', mode: \"0600\"}\n")
-	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "sec: file (secret): (secret) does not exist\n\n")
+	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "sec: file (secret): (secret) does not exist\n\n"+didNotStart)
 
 	// A module prints a value with its secret parts as (secret), also
 	// when winch cleans the value: the filter does not find the clean
@@ -1112,7 +1123,7 @@ sec: + file /etc/app.env
 		"  - cmd: {command: \"true\", unless: \"true\", dir: !tpl \"/etc/{{ vars.key }}\"}\n    name: in a directory\n"+
 		"  - cmd: {command: \"true\", creates: !tpl \"/etc/hostname/{{ vars.key }}\", user: !expr upper(vars.key)}\n    name: as a user\n")
 	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n",
-		"sec: file /etc/(secret): /etc/(secret) does not exist\n\n")
+		"sec: file /etc/(secret): /etc/(secret) does not exist\n\n"+didNotStart)
 	code, _, stderr = apply("CANARY-dir/", "  - cmd: {command: \"true\", unless: \"true\", dir: !tpl \"/etc/{{ vars.key }}\"}\n    name: in a directory\n")
 	if want := "sec: in a directory: the directory /etc/(secret) does not exist\nsec: failed, no changes\n"; code != 1 || stderr != want {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
@@ -1164,7 +1175,7 @@ sec: ~ file /etc/app-plain
 	record := strings.TrimSpace(vm.MustRun(t, "ls "+records+"/*"))
 	vm.MustRun(t, "cp "+record+" /tmp/record; echo '{\"version\": 2, \"hash\": \"x\"}' >"+record)
 	code, stdout, stderr = apply(second, file(`USER=app\n`))
-	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "sec: file /etc/app.env: "+record+" was written by a newer winch; upgrade winch\n\n")
+	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "sec: file /etc/app.env: "+record+" was written by a newer winch; upgrade winch\n\n"+didNotStart)
 	vm.MustRun(t, "cp /tmp/record "+record)
 
 	// A file without a secret has no record. Its removed lines come from
@@ -1233,9 +1244,9 @@ sec: ~ file /etc/app-plain
 	}
 }
 
-// Failures: a failed host does not stop the other hosts. Facts: a host
-// that cannot be read fails the hosts whose expressions read the facts of
-// hosts.
+// Failures: a host that fails in apply does not stop the other hosts of
+// its stage. Facts: a host that cannot be read fails the hosts whose
+// expressions read the facts of hosts.
 func TestApplyHosts(t *testing.T) {
 	t.Parallel()
 	east, west := lab.StartVM(t, "east"), lab.StartVM(t, "west")
@@ -1289,9 +1300,14 @@ west
 	if code != 1 || stdout != "west\n  ! break\n      echo broken; exit 1\n  + file /etc/h2\n      @@ -0,0 +1 @@\n      +x\n\n3 hosts: 1 to change, 1 unchanged, 1 failed\n" || !unreachable.MatchString(stderr) {
 		t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
-	code, stdout, stderr = winch(t, dir, "", "apply", "--yes", "--hosts", "east,down")
-	if code != 1 || stdout != "2 hosts: 0 to change, 1 unchanged, 1 failed\n" || !unreachable.MatchString(stderr) {
+	// Apply: apply starts only when no host failed in the plan.
+	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
+	notStarted := regexp.MustCompile(`^down: unreachable: ssh: [^\n]+\n\napply did not start: 1 host failed in the plan\n$`)
+	if code != 1 || !strings.HasSuffix(stdout, "\n3 hosts: 1 to change, 1 unchanged, 1 failed\n") || !notStarted.MatchString(stderr) {
 		t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if got := west.MustRun(t, "ls /etc/h2 2>/dev/null || true"); got != "" {
+		t.Errorf("apply changed west: %q", got)
 	}
 
 	write(t, dir, "winch.yaml", `name: it
@@ -1306,5 +1322,156 @@ steps:
 	facts := regexp.MustCompile(`^east: file /etc/peers: winch\.yaml:6:39: read the facts of down: unreachable: ssh: [^\n]+\n\n$`)
 	if code != 1 || stdout != "west\n  + file /etc/h3\n      @@ -0,0 +1 @@\n      +west\n\n2 hosts: 1 to change, 0 unchanged, 1 failed\n" || !facts.MatchString(stderr) {
 		t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}
+
+// Stages, Failures, Output: a run of stages on two hosts, with
+// parallelism, a failure, --stages, colors, and progress.
+func TestStages(t *testing.T) {
+	t.Parallel()
+	s1, s2 := lab.StartVM(t, "s1"), lab.StartVM(t, "s2")
+	const stages = `hosts: {s1: , s2: }
+stages:
+  - name: base
+    steps:
+      - file: {path: /etc/s-base, content: "b\n"}
+  - parallelism: 1
+    steps:
+      - cmd: {command: "date +%s%N >/tmp/s-start; sleep 2; date +%s%N >/tmp/s-end", creates: /tmp/s-end}
+        name: deploy
+  - name: last
+    steps:
+      - file: {path: /etc/s-last, content: "l\n"}
+`
+	dir := project(t, stages, "")
+	block := func(host string) string {
+		return host + `
+  base
+    + file /etc/s-base
+        @@ -0,0 +1 @@
+        +b
+  2
+    ! deploy
+        date +%s%N >/tmp/s-start; sleep 2; date +%s%N >/tmp/s-end
+  last
+    + file /etc/s-last
+        @@ -0,0 +1 @@
+        +l
+
+`
+	}
+	const plan = "2 hosts: 2 to change, 0 unchanged\n"
+	code, stdout, stderr := winch(t, dir, "", "plan")
+	check(t, code, stdout, stderr, 0, block("s1")+block("s2")+plan, "")
+
+	// Commands: --stages plans only these stages. A name that matches no
+	// stage is an error.
+	code, stdout, stderr = winch(t, dir, "", "plan", "--stages", "lsat")
+	check(t, code, stdout, stderr, 3, "", "winch plan: --stages lsat matches no stage; did you mean last?\n")
+	code, stdout, stderr = winch(t, dir, "", "plan", "--stages", "last", "--hosts", "s2")
+	check(t, code, stdout, stderr, 0, "s2\n  last\n    + file /etc/s-last\n        @@ -0,0 +1 @@\n        +l\n\n1 host: 1 to change, 0 unchanged\n", "")
+
+	// Stages: every host finishes a stage before any host starts the
+	// next one. With parallelism 1, s2 starts when s1 has finished.
+	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
+	rest, ok := strings.CutPrefix(stdout, block("s1")+block("s2")+plan+"\n")
+	lines := strings.SplitAfter(rest, "\n")
+	if len(lines) == 9 {
+		slices.Sort(lines[:2])
+		slices.Sort(lines[4:6])
+	}
+	if got := strings.Join(lines, ""); !ok || got != "s1: base: + file /etc/s-base\ns2: base: + file /etc/s-base\ns1: 2: ! deploy\ns2: 2: ! deploy\n"+
+		"s1: last: + file /etc/s-last\ns2: last: + file /etc/s-last\n\n2 hosts: 2 changed, 0 unchanged\n" {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+	if code != 0 || stderr != "" {
+		t.Errorf("got exit %d, stderr %q", code, stderr)
+	}
+	if end, start := strings.TrimSpace(s1.MustRun(t, "cat /tmp/s-end")), strings.TrimSpace(s2.MustRun(t, "cat /tmp/s-start")); len(end) != len(start) || end > start {
+		t.Errorf("s1 ended at %s, and s2 started at %s", end, start)
+	}
+	code, stdout, stderr = winch(t, dir, "", "plan", "--exit-code")
+	check(t, code, stdout, stderr, 0, "2 hosts: 0 to change, 2 unchanged\n", "")
+
+	// Failures: a host that failed in a stage stops the run after that
+	// stage. With parallelism, no new host starts.
+	write(t, dir, "winch.yaml", `name: it
+ssh_config: ssh_config
+hosts: {s1: , s2: }
+stages:
+  - name: base
+    steps:
+      - file: {path: /etc/s-base2, content: "b\n"}
+        hosts: s2
+  - name: roll
+    parallelism: 1
+    steps:
+      - cmd: {command: "echo no space left; exit 3", creates: /tmp/s-none}
+        name: deploy
+        hosts: s1
+  - name: last
+    steps:
+      - file: {path: /etc/s-last2, content: "l\n"}
+`)
+	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
+	if !strings.HasSuffix(stdout, "\n2 hosts: 2 to change, 0 unchanged\n\ns2: base: + file /etc/s-base2\n\n2 hosts: 0 changed, 0 unchanged, 2 failed\n") {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+	if code != 1 || stderr != "s1: roll: deploy: exit status 3: no space left\ns2: not started: s1 failed in stage roll\ns1: failed, no changes\ns2: not started after 1 change\n" {
+		t.Errorf("got exit %d, stderr %q", code, stderr)
+	}
+	if got := s1.MustRun(t, "ls /etc/s-last2 2>/dev/null || true") + s2.MustRun(t, "ls /etc/s-base2 /etc/s-last2 2>/dev/null || true"); got != "/etc/s-base2\n" {
+		t.Errorf("the hosts have %q", got)
+	}
+
+	// Output: a host that is at one step for 30 seconds prints a line,
+	// with the last line that the command printed.
+	write(t, dir, "winch.yaml", `name: it
+ssh_config: ssh_config
+hosts: {s1: , s2: }
+stages:
+  - name: slow
+    steps:
+      - cmd: {command: "echo one; echo copying files; sleep 32", creates: /tmp/s-slow}
+        name: copy
+        hosts: s1
+`)
+	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
+	if code != 0 || stderr != "s1: slow: copy: still running (30s): copying files\n" {
+		t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	// Output: at a terminal, the plan has colors, and each busy host has
+	// a status line. Nothing of the status lines stays when the run ends.
+	write(t, dir, "winch.yaml", `name: it
+ssh_config: ssh_config
+hosts: {s1: , s2: }
+stages:
+  - name: web
+    steps:
+      - file: {path: /etc/s-color, content: "c\n"}
+        hosts: s1
+      - cmd: {command: "echo unpacking; sleep 2", creates: /tmp/s-color}
+        name: install
+        hosts: s1
+`)
+	shown, answer := terminal(t, dir, "xterm-256color", "", "apply")
+	const bold, green, cyan, off = "\x1b[1m", "\x1b[32m", "\x1b[36m", "\x1b[m"
+	wantPlan := bold + "s1" + off + "\n  " + bold + "web" + off + "\n    " + green + "+" + off + " file /etc/s-color\n        " +
+		cyan + "@@ -0,0 +1 @@" + off + "\n        " + green + "+c" + off + "\n    " + cyan + "!" + off + " install\n        echo unpacking; sleep 2\n\n" +
+		"2 hosts: 1 to change, 1 unchanged\n\nApply these changes? [y/N] "
+	if !strings.HasSuffix(shown, wantPlan) {
+		t.Errorf("the plan at a terminal: %q", shown)
+	}
+	status := regexp.MustCompile(`\x1b\[[12]A\x1b\[J$`)
+	// A fast plan ends before the first status line.
+	if before := strings.TrimSuffix(shown, wantPlan); before != "" && !status.MatchString(before) {
+		t.Errorf("before the plan at a terminal: %q", before)
+	}
+	rest, code = answer("y")
+	if code != 0 || !strings.Contains(rest, "s1: web: "+green+"+"+off+" file /etc/s-color\n") ||
+		!strings.Contains(rest, " s1: web: install (0:01)  \x1b[2munpacking"+off+"\n") ||
+		!strings.HasSuffix(rest, "\x1b[1A\x1b[J\n2 hosts: 1 changed, 1 unchanged\n") {
+		t.Errorf("apply at a terminal: exit %d, %q", code, rest)
 	}
 }

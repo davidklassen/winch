@@ -148,8 +148,9 @@ type Conn struct {
 }
 
 // Dial connects to a host and starts the helper there. The connection
-// lasts until Close, or until ctx ends.
-func Dial(ctx context.Context, t Target, helpers map[string]Helper) (*Conn, error) {
+// lasts until Close, or until ctx ends. Dial calls sending before it
+// sends the helper to a host that has none.
+func Dial(ctx context.Context, t Target, helpers map[string]Helper, sending func()) (*Conn, error) {
 	// No login prints the marker, so winch's command starts after it.
 	marker := rand.Text()
 	cmd := exec.CommandContext(ctx, "ssh", sshArgs(t, bootstrap(helpers, marker))...)
@@ -217,6 +218,7 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper) (*Conn, erro
 	}
 	line, _ := r.ReadString('\n')
 	if arch, ok := strings.CutPrefix(line, "send "); ok {
+		sending()
 		// A failed write shows as a missing "ready".
 		stdin.Write(helpers[strings.TrimSpace(arch)].Gz) //nolint:errcheck // see above
 		line, _ = r.ReadString('\n')

@@ -291,7 +291,7 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 	if s.validate.Real != "" {
 		c.Under = append(c.Under, module.Labeled("validate", s.validate.Shown)...)
 	}
-	c.Under = append(c.Under, Diff(old, s.content, rec)...)
+	c.Diff = Diff(old, s.content, rec)
 	file := helper.File{Path: s.path.Real, Content: after.Content, Owner: owner.Real, Group: group.Real, Mode: mode.Real,
 		Validate: s.validate.Real, Limit: module.Limit("")}
 	c.Apply = func(ctx context.Context, h module.Host) error {

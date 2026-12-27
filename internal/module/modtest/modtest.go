@@ -28,6 +28,8 @@ type Host struct {
 	Log      []string // each write and remove with its path, in order
 	Private  []string // the paths of the writes with private directories
 	WriteErr error    // when set, every Write of a file of a step fails with it
+	// Hook, when set, is called before a command runs.
+	Hook func(script string)
 }
 
 type Result struct {
@@ -154,12 +156,18 @@ func (h *Host) Remove(_ context.Context, path string) error {
 }
 
 func (h *Host) Run(_ context.Context, c helper.Command) (int, string, error) {
+	if h.Hook != nil {
+		h.Hook(c.Script)
+	}
 	h.Ran = append(h.Ran, c)
 	r := h.Commands[c.Script]
 	return r.Code, r.Output, r.Err
 }
 
 func (h *Host) RunStderr(_ context.Context, c helper.Command) (int, string, error) {
+	if h.Hook != nil {
+		h.Hook(c.Script)
+	}
 	h.Ran = append(h.Ran, c)
 	r := h.Commands[c.Script]
 	return r.Code, r.Stderr, r.Err
@@ -212,5 +220,5 @@ func Plan(t *testing.T, h module.Host, s module.Step) (string, *module.Change) {
 	if c == nil {
 		return "ok", nil
 	}
-	return strings.Join(append([]string{string(c.Mark)}, c.Under...), "\n"), c
+	return strings.Join(slices.Concat([]string{string(c.Mark)}, c.Under, c.Diff), "\n"), c
 }

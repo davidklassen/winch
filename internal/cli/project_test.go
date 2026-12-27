@@ -144,6 +144,10 @@ func TestSelectErrors(t *testing.T) {
 		{[]string{"apply", "--stages", "wbe"}, "winch apply: --stages wbe matches no stage; did you mean web?"},
 		{[]string{"exec", "wbe", "--", "ls"}, "winch exec: hosts wbe matches no host or group; did you mean web?"},
 	})
+	inProject(t, map[string]string{"winch.yaml": "name: a\nhosts: {web1: }\nsteps: []\n"})
+	checkErrors(t, 3, []errCase{
+		{[]string{"plan", "--stages", "x"}, "winch plan: --stages x matches no stage; the project has no stages"},
+	})
 }
 
 // A module of the spec that is not built yet has no reference.
@@ -177,7 +181,7 @@ func TestDocModule(t *testing.T) {
 	}
 	for _, tt := range tests {
 		var out, errOut strings.Builder
-		code := runDoc(tt.topic, []*module.Module{probe}, &out, &errOut)
+		code := runDoc(tt.topic, []*module.Module{probe}, &out, &filter{w: &errOut})
 		got := out.String() + errOut.String()
 		if code != tt.code || got != tt.want {
 			t.Errorf("%s: got %d\n%s\nwant\n%s", tt.topic, code, got, tt.want)

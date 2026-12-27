@@ -18,7 +18,8 @@ var topics = []struct {
 	{"commands", "every command and its arguments", docCommands},
 	{"flags", "every flag and the commands that take it", docFlags},
 	{"exit-codes", "what each exit code means", docExitCodes},
-	{"project", "winch.yaml and its keys, !include, and stages", text(docProject)},
+	{"project", "winch.yaml and its keys, and !include", text(docProject)},
+	{"stages", "steps in order across hosts, and what a failed host stops", text(docStages)},
 	{"hosts", "hosts and groups", text(docHosts)},
 	{"steps", "the fields of a step", text(docSteps)},
 	{"handlers", "steps that run when a step changed something", text(docHandlers)},
@@ -94,7 +95,7 @@ func docExitCodes() string {
 		{exitOK, "success"},
 		{exitFailed, "a host failed or could not be reached"},
 		{exitChange, "winch plan --exit-code: there is something to change"},
-		{exitUsage, "winch did not start: the project or the command line has an\n     error, or apply had no terminal and no --yes"},
+		{exitUsage, "the project or the command line has an error, or apply had no\n     terminal and no --yes"},
 	}
 	var b strings.Builder
 	b.WriteString("exit codes\n\n")
@@ -103,12 +104,12 @@ func docExitCodes() string {
 	}
 	fmt.Fprintf(&b, "\nAfter %d, other hosts may have changed. After %d, no host has changed.\n", exitFailed, exitUsage)
 	fmt.Fprintf(&b, "\nWhen two of these are true, winch exits with %d before %d, and with %d\nbefore %d.\n", exitUsage, exitFailed, exitFailed, exitChange)
-	fmt.Fprintf(&b, "\nAnswering no to winch apply is not an error. winch exits with %d, or\nwith %d when a host failed in the plan.\n", exitOK, exitFailed)
+	fmt.Fprintf(&b, "\nAnswering no to winch apply is not an error: winch exits with %d. When\na host failed in the plan, winch apply does not start, and exits with\n%d. Ctrl-C while winch makes the plan exits with %d too.\n", exitOK, exitFailed, exitFailed)
 	fmt.Fprintf(&b, "\nwinch exec on one host exits with the exit code of the command, or\nwith %d when it could not run it, as ssh does.\n", exitExec)
 	return b.String()
 }
 
-func runDoc(topic string, mods []*module.Module, stdout, stderr io.Writer) int {
+func runDoc(topic string, mods []*module.Module, stdout io.Writer, stderr *filter) int {
 	if topic == "" {
 		fmt.Fprint(stdout, "topics:\n")
 		for _, t := range topics {
@@ -146,9 +147,9 @@ func runDoc(topic string, mods []*module.Module, stdout, stderr io.Writer) int {
 				keys = append(keys, f.Name)
 			}
 			if s := value.Suggest(key, keys); s != "" {
-				fmt.Fprintf(stderr, "winch doc: %s has no key %s; did you mean %s?\n", name, key, s)
+				stderr.errorf("winch doc: %s has no key %s; did you mean %s?", name, key, s)
 			} else {
-				fmt.Fprintf(stderr, "winch doc: %s has no key %s; run winch doc %s to see the keys\n", name, key, name)
+				stderr.errorf("winch doc: %s has no key %s; run winch doc %s to see the keys", name, key, name)
 			}
 			return exitUsage
 		}
@@ -156,13 +157,13 @@ func runDoc(topic string, mods []*module.Module, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	if slices.Contains(module.Names, name) {
-		fmt.Fprintf(stderr, "winch doc: %s: not implemented\n", name)
+		stderr.errorf("winch doc: %s: not implemented", name)
 		return exitFailed
 	}
 	if s := value.Suggest(topic, append(names, module.Names...)); s != "" {
-		fmt.Fprintf(stderr, "winch doc: unknown topic %s; did you mean %s?\n", topic, s)
+		stderr.errorf("winch doc: unknown topic %s; did you mean %s?", topic, s)
 	} else {
-		fmt.Fprintf(stderr, "winch doc: unknown topic %s; run winch doc to see the topics\n", topic)
+		stderr.errorf("winch doc: unknown topic %s; run winch doc to see the topics", topic)
 	}
 	return exitUsage
 }

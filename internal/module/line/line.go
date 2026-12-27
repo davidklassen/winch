@@ -220,7 +220,8 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 	}
 	return &module.Change{
 		Mark:  '~',
-		Under: append(under, file.Diff(old, content, nil)...),
+		Under: under,
+		Diff:  file.Diff(old, content, nil),
 		After: &module.Written{Info: info, Content: f.Content},
 		Apply: func(ctx context.Context, h module.Host) error {
 			return file.Write(ctx, h, f, file.Shown{Path: s.path.Shown})

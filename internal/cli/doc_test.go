@@ -11,7 +11,7 @@ func TestDocIndex(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("got %d, stderr %q", code, stderr)
 	}
-	for _, topic := range []string{"commands", "flags", "exit-codes", "project", "hosts", "recipes",
+	for _, topic := range []string{"commands", "flags", "exit-codes", "project", "stages", "hosts", "recipes",
 		"steps", "values", "expressions", "facts", "handlers", "secrets", "plan", "apply"} {
 		if !strings.Contains(stdout, "  "+topic+" ") {
 			t.Errorf("index has no topic %s:\n%s", topic, stdout)
@@ -40,16 +40,21 @@ func TestDocTopics(t *testing.T) {
 			"--user <name>", "--yes", "--exit-code", "--timeout <duration>",
 			"-h, --help",
 		}},
-		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 ", "with 255", "Answering no", "3 before 1"}},
+		{"exit-codes", []string{"  0 ", "  1 ", "  2 ", "  3 ", "with 255", "Answering no", "3 before 1", "does not start", "Ctrl-C"}},
 		{"plan", []string{"  +  ", "  ~  ", "  -  ", "  ?  ", "  !  ", "known after", "runs every time",
-			"3 hosts: 2 to change, 1 unchanged", "1 failed", "--exit-code", "does not change", "manage the same file"}},
+			"3 hosts: 2 to change, 1 unchanged", "1 failed", "--exit-code", "does not change", "manage the same file",
+			"by stage", "interrupted", "still running (30s)", "connecting", "sending the helper", "NO_COLOR", "TERM=dumb", "status line"}},
 		{"apply", []string{"Apply these changes? [y/N]", "y or yes", "nothing changed", "--yes", "terminal",
 			"already in place", "checks", "64 KiB", "failed after 2 changes", "failed, no changes",
-			"unreachable", "interrupted", "3 hosts: 1 changed, 2 unchanged", "at the same time"}},
+			"unreachable", "interrupted", "3 hosts: 1 changed, 2 unchanged", "at the same time",
+			"apply did not start: 2 hosts failed in the plan", "--hosts", "not started", "interrupted, nothing changed", "names the stage",
+			"still running (60s): CC main.o"}},
 		{"file", []string{"content", "template", "source", "owner", "group", "mode", "validate", "absent", "0644", "Symbolic links"}},
 		{"line", []string{"match", "line", "absent", "validate", "RE2"}},
 		{"cmd", []string{"command", "creates", "unless", "user", "dir", "timeout", "every apply", "sh -e", "10m"}},
-		{"project", []string{"!include", "name", "stages", "parallelism", "healthcheck", "stable", "timeout"}},
+		{"project", []string{"!include", "name", "stages", "winch doc stages"}},
+		{"stages", []string{"parallelism", "A name cannot be a number", "--stages web", "its number", "before any host starts the next",
+			"not started: web1.shop.com failed in stage web", "no new host starts", "steps or stages, not both"}},
 		{"hosts", []string{"address", "user", "groups", "vars", "--user", "amd64 or arm64",
 			"sh, coreutils, and gzip", "sudo without a password", "/var/lib/winch",
 			"ssh asks no questions", "ssh-add", "45 seconds", "ControlMaster", "exec works at any time", "a login that runs commands"}},
@@ -99,5 +104,13 @@ func TestDocCommandsColumn(t *testing.T) {
 	}
 	if len(cols) != 1 {
 		t.Errorf("descriptions start in columns %v:\n%s", cols, stdout)
+	}
+}
+
+// winch doc stages does not show healthcheck while a project with it
+// fails with not implemented.
+func TestDocStagesWithoutHealthcheck(t *testing.T) {
+	if strings.Contains(docStages, "healthcheck") {
+		t.Errorf("winch doc stages shows healthcheck")
 	}
 }
