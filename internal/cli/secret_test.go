@@ -77,7 +77,7 @@ func TestSecretInit(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": "name: a # the project\n"})
 
 	code, stdout, stderr := run(t, "secret", "init")
-	if code != 0 || stderr != "" || stdout != "made the age key ~/.config/winch/age.key\nadded your public key to recipients in winch.yaml\n" {
+	if code != 0 || stderr != "" || stdout != "generated the age key ~/.config/winch/age.key\nadded your public key to recipients in winch.yaml\n" {
 		t.Fatalf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	keyFile := filepath.Join(home, ".config", "winch", "age.key")
@@ -106,7 +106,7 @@ func TestSecretInit(t *testing.T) {
 	// A second run changes nothing.
 	key, yaml := readFile(t, keyFile), readFile(t, "winch.yaml")
 	code, stdout, stderr = run(t, "secret", "init")
-	if code != 0 || stdout != "uses the age key ~/.config/winch/age.key\n" || stderr != "" || readFile(t, keyFile) != key || readFile(t, "winch.yaml") != yaml {
+	if code != 0 || stdout != "using the existing age key ~/.config/winch/age.key\n" || stderr != "" || readFile(t, keyFile) != key || readFile(t, "winch.yaml") != yaml {
 		t.Errorf("the second run: got %d\n%s\n%s", code, stdout, stderr)
 	}
 
@@ -114,8 +114,8 @@ func TestSecretInit(t *testing.T) {
 	_, other := newKey(t)
 	inProject(t, map[string]string{"winch.yaml": "name: b\nrecipients: [" + other + "] # the team\n"})
 	code, stdout, stderr = run(t, "secret", "init")
-	if code != 0 || stderr != "" || stdout != "uses the age key ~/.config/winch/age.key\nadded your public key to recipients in winch.yaml\n"+
-		"ask someone who can read the secrets to run winch secret rekey\n" {
+	if code != 0 || stderr != "" || stdout != "using the existing age key ~/.config/winch/age.key\nadded your public key to recipients in winch.yaml\n"+
+		"ask another recipient to run winch secret rekey, so that your key can decrypt the existing secrets\n" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	if got, want := readFile(t, "winch.yaml"), "name: b\nrecipients: ["+other+", "+public+"] # the team\n"; got != want || readFile(t, keyFile) != key {
@@ -131,7 +131,7 @@ func TestSecretInitKeyFile(t *testing.T) {
 	t.Setenv("WINCH_AGE_KEY", keyFile)
 	inProject(t, map[string]string{"other.yaml": ""})
 	code, stdout, stderr := run(t, "secret", "init")
-	if code != exitUsage || stdout != "" || stderr != "winch secret init: no winch.yaml in the current directory\n" {
+	if code != exitUsage || stdout != "" || stderr != "winch secret init: winch.yaml not found in the current directory\n" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	if _, err := os.Stat(keyFile); err == nil {
@@ -140,7 +140,7 @@ func TestSecretInitKeyFile(t *testing.T) {
 
 	inProject(t, map[string]string{"winch.yaml": "name: a\nrecipients: !include keys.yaml\n", "keys.yaml": "# the team\n[]\n"})
 	code, stdout, stderr = run(t, "secret", "init")
-	if code != 0 || stderr != "" || stdout != "made the age key "+keyFile+"\nadded your public key to recipients in keys.yaml\n" {
+	if code != 0 || stderr != "" || stdout != "generated the age key "+keyFile+"\nadded your public key to recipients in keys.yaml\n" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	ids, err := project.Identities(keyFile, keyFile, nil)
@@ -278,11 +278,11 @@ func TestSecretPathErrors(t *testing.T) {
 		code   int
 		stderr string
 	}{
-		{[]string{"encrypt", "vars.api.key"}, exitUsage, "winch.yaml:14:10: vars.api is a map in braces; write its keys on their own lines, and run the command again"},
-		{[]string{"generate", "vars.api.key"}, exitUsage, "winch.yaml:14:10: vars.api is a map in braces; write its keys on their own lines, and run the command again"},
-		{[]string{"decrypt", "vars.api.key"}, exitUsage, "winch.yaml:14:10: vars.api is a map in braces; write its keys on their own lines, and run the command again"},
-		{[]string{"encrypt", "vars.envfiles.prod.KEY"}, exitUsage, "../common.yaml:3:3: vars.envfiles has no key prod; winch adds only the last key of a path, so add prod to vars.envfiles first"},
-		{[]string{"encrypt", "vars.envfiles"}, exitUsage, "../common.yaml:3:3: vars.envfiles is a map; give the path of one value in it"},
+		{[]string{"encrypt", "vars.api.key"}, exitUsage, "winch.yaml:14:10: vars.api is a map in flow style ({...}). Write each key on its own line, and run the command again."},
+		{[]string{"generate", "vars.api.key"}, exitUsage, "winch.yaml:14:10: vars.api is a map in flow style ({...}). Write each key on its own line, and run the command again."},
+		{[]string{"decrypt", "vars.api.key"}, exitUsage, "winch.yaml:14:10: vars.api is a map in flow style ({...}). Write each key on its own line, and run the command again."},
+		{[]string{"encrypt", "vars.envfiles.prod.KEY"}, exitUsage, "../common.yaml:3:3: vars.envfiles has no key prod. Only the last key of a path is created, so add prod to vars.envfiles first."},
+		{[]string{"encrypt", "vars.envfiles"}, exitUsage, "../common.yaml:3:3: vars.envfiles is a map. Give the path to one value in it."},
 		{[]string{"decrypt", "vars.domain"}, exitUsage, "winch.yaml:13:13: vars.domain is not a !secret"},
 		{[]string{"decrypt", "vars.none"}, exitUsage, "winch.yaml:13:5: vars has no key none"},
 		{[]string{"decrypt", `hosts["db2.shop.com"].vars.pw`}, exitUsage, "winch.yaml:7:3: hosts has no key db2.shop.com"},
@@ -295,7 +295,7 @@ func TestSecretPathErrors(t *testing.T) {
 
 	// bob is in recipients, but the secrets are not encrypted for him yet.
 	t.Setenv("WINCH_AGE_KEY", bob)
-	const cannot = "your age key cannot read the secrets of this project; ask someone who can read them to run winch secret rekey\n"
+	const cannot = "your age key cannot decrypt the secrets of this project. Ask another recipient to run winch secret rekey.\n"
 	code, stdout, stderr := run(t, "secret", "decrypt", "vars.envfiles.conva.DEEPGRAM_API_KEY")
 	if code != exitFailed || stdout != "" || stderr != "winch secret decrypt: "+cannot {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
@@ -307,7 +307,7 @@ func TestSecretPathErrors(t *testing.T) {
 
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WINCH_AGE_KEY", "")
-	const noKey = "there is no age key at ~/.config/winch/age.key; run winch secret init, or set WINCH_AGE_KEY to your key file\n"
+	const noKey = "there is no age key at ~/.config/winch/age.key. Run winch secret init, or set WINCH_AGE_KEY to your key file.\n"
 	for _, args := range [][]string{{"decrypt", "vars.envfiles.conva.DEEPGRAM_API_KEY"}, {"decrypt"}, {"rekey"}} {
 		code, stdout, stderr := runIn(t, "!secret YWdl\n", append([]string{"secret"}, args...)...)
 		if code != exitFailed || stdout != "" || stderr != "winch secret "+args[0]+": "+noKey {
@@ -316,8 +316,8 @@ func TestSecretPathErrors(t *testing.T) {
 	}
 
 	t.Setenv("WINCH_AGE_KEY", alice)
-	const noLine = "winch secret decrypt: stdin is not a !secret line; give a path, or pipe in the text from !secret on\n"
-	const noValue = "winch secret decrypt: this !secret is not an encrypted value; make one with winch secret encrypt\n"
+	const noLine = "winch secret decrypt: expected a !secret line on stdin. Give a path, or pipe in a line that starts with !secret.\n"
+	const noValue = "winch secret decrypt: this !secret is not an encrypted value. Create one with winch secret encrypt.\n"
 	for _, tt := range []struct {
 		in     string
 		code   int
@@ -347,11 +347,11 @@ func TestSecretRecipientsErrors(t *testing.T) {
 	for _, tt := range []struct {
 		yaml, want string
 	}{
-		{"name: a\nvars:\n  pw: x\n", "the project has no recipients; run winch secret init"},
-		{"name: a\nrecipients: []\nvars:\n  pw: x\n", "the project has no recipients; run winch secret init"},
-		{"name: a\nrecipients: [alice]\nvars:\n  pw: x\n", "recipients: alice is not an age public key"},
+		{"name: a\nvars:\n  pw: x\n", "the project has no recipients. Run winch secret init."},
+		{"name: a\nrecipients: []\nvars:\n  pw: x\n", "the project has no recipients. Run winch secret init."},
+		{"name: a\nrecipients: [alice]\nvars:\n  pw: x\n", "recipients: \"alice\" is not an age public key"},
 		{"name: a\nrecipients: [" + public + ", " + classic + "]\nvars:\n  pw: x\n",
-			"recipients mixes post-quantum public keys (age1pq1...) with other public keys; age cannot encrypt a value for both, so keep one kind"},
+			"recipients mixes post-quantum public keys (age1pq1...) with other public keys. A value cannot be encrypted for both, so keep one kind."},
 	} {
 		inProject(t, map[string]string{"winch.yaml": tt.yaml})
 		for _, args := range [][]string{{"encrypt"}, {"encrypt", "vars.pw"}, {"generate"}, {"generate", "vars.pw"}} {
@@ -369,7 +369,7 @@ func TestSecretRecipientsErrors(t *testing.T) {
 	inProject(t, map[string]string{"other.yaml": ""})
 	for _, args := range [][]string{{"encrypt"}, {"encrypt", "vars.pw"}, {"generate"}, {"decrypt", "vars.pw"}, {"rekey"}, {"init"}} {
 		code, stdout, stderr := runIn(t, canary, append([]string{"secret"}, args...)...)
-		if code != exitUsage || stdout != "" || stderr != "winch secret "+args[0]+": no winch.yaml in the current directory\n" {
+		if code != exitUsage || stdout != "" || stderr != "winch secret "+args[0]+": winch.yaml not found in the current directory\n" {
 			t.Errorf("%v: got %d\n%s\n%s", args, code, stdout, stderr)
 		}
 	}
@@ -426,7 +426,7 @@ func TestSecretRekey(t *testing.T) {
 	yaml, common := readFile(t, "winch.yaml"), readFile(t, "../common.yaml")
 
 	code, stdout, stderr := run(t, "secret", "rekey")
-	if code != 0 || stderr != "" || stdout != "replaced 2 secrets in winch.yaml\nreplaced 1 secret in ../common.yaml\n" {
+	if code != 0 || stderr != "" || stdout != "re-encrypted 2 secrets in winch.yaml\nre-encrypted 1 secret in ../common.yaml\n" {
 		t.Fatalf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	newYAML, newCommon := readFile(t, "winch.yaml"), readFile(t, "../common.yaml")
@@ -580,7 +580,7 @@ func TestSecretEncryptAtTerminal(t *testing.T) {
 	const path = `hosts["db1.shop.com"].vars.pw`
 
 	code, stdout, stderr, shown := encryptAtTerminal(t, []string{"typed Value_1\n", "typed Value_1\n"}, path)
-	if code != 0 || stdout != "replaced "+path+" in winch.yaml\n" || stderr != "Value: \nValue again: \n" {
+	if code != 0 || stdout != "replaced "+path+" in winch.yaml\n" || stderr != "Value: \nConfirm value: \n" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	if strings.Contains(shown, "typed") {
@@ -592,7 +592,7 @@ func TestSecretEncryptAtTerminal(t *testing.T) {
 
 	yaml := readFile(t, "winch.yaml")
 	code, stdout, stderr, shown = encryptAtTerminal(t, []string{canary + "\n", canary + "x\n"}, path)
-	if code != exitFailed || stdout != "" || stderr != "Value: \nValue again: \nwinch secret encrypt: the two values differ\n" {
+	if code != exitFailed || stdout != "" || stderr != "Value: \nConfirm value: \nwinch secret encrypt: the values do not match\n" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	if strings.Contains(shown, canary) || readFile(t, "winch.yaml") != yaml {
@@ -661,7 +661,7 @@ func TestSecretPluginKey(t *testing.T) {
 	}
 	yaml := readFile(t, "winch.yaml")
 	code, stdout, stderr = run(t, "secret", "rekey")
-	if code != 0 || stdout != "replaced 2 secrets in winch.yaml\n" || stderr != strings.Repeat("test plugin: touch the key\n", 2) {
+	if code != 0 || stdout != "re-encrypted 2 secrets in winch.yaml\n" || stderr != strings.Repeat("test plugin: touch the key\n", 2) {
 		t.Errorf("rekey: got %d\n%s\n%s", code, stdout, stderr)
 	}
 	if got := readFile(t, "winch.yaml"); got == yaml || layout(got) != layout(yaml) {
@@ -673,23 +673,23 @@ func TestSecretPluginKey(t *testing.T) {
 
 	// plan reads the secrets with the key of the plugin too.
 	code, _, stderr = run(t, "plan")
-	if code != exitFailed || !strings.HasSuffix(stderr, "winch plan: this winch was built with go install and cannot connect to hosts; "+
-		"install winch with curl -fsSL https://winchstack.app/install.sh | sh\n") {
+	if code != exitFailed || !strings.HasSuffix(stderr, "winch plan: this winch was built with go install and cannot connect to hosts. "+
+		"Install winch with: curl -fsSL https://winchstack.app/install.sh | sh\n") {
 		t.Errorf("plan: got %d\n%s", code, stderr)
 	}
 
 	// init cannot know the public key of such a key.
 	yaml = readFile(t, "winch.yaml")
 	code, stdout, stderr = run(t, "secret", "init")
-	if code != exitFailed || stdout != "uses the age key "+keyFile+"\n" || readFile(t, "winch.yaml") != yaml ||
-		stderr != "winch secret init: winch cannot read the public key of an age plugin key; add it to recipients in winch.yaml yourself\n" {
+	if code != exitFailed || stdout != "using the existing age key "+keyFile+"\n" || readFile(t, "winch.yaml") != yaml ||
+		stderr != "winch secret init: cannot read the public key of an age plugin key. Add the public key to recipients in winch.yaml by hand.\n" {
 		t.Errorf("init: got %d\n%s\n%s", code, stdout, stderr)
 	}
 
 	// Without the plugin in PATH, the error names it.
 	t.Setenv("PATH", t.TempDir())
 	code, stdout, stderr = run(t, "secret", "decrypt", "vars.pw")
-	if code != exitFailed || stdout != "" || stderr != "winch.yaml:5:7: !secret: your age key needs age-plugin-test, which is not in PATH\n" {
+	if code != exitFailed || stdout != "" || stderr != "winch.yaml:5:7: !secret: your age key requires age-plugin-test, which was not found in PATH\n" {
 		t.Errorf("decrypt without the plugin: got %d\n%s\n%s", code, stdout, stderr)
 	}
 }
@@ -737,8 +737,8 @@ func TestSecretInitFitsRecipients(t *testing.T) {
 		memberKey := filepath.Join(t.TempDir(), "new.key")
 		t.Setenv("WINCH_AGE_KEY", memberKey)
 		code, stdout, stderr := run(t, "secret", "init")
-		if code != 0 || stderr != "" || stdout != "made the age key "+memberKey+"\nadded your public key to recipients in winch.yaml\n"+
-			"ask someone who can read the secrets to run winch secret rekey\n" {
+		if code != 0 || stderr != "" || stdout != "generated the age key "+memberKey+"\nadded your public key to recipients in winch.yaml\n"+
+			"ask another recipient to run winch secret rekey, so that your key can decrypt the existing secrets\n" {
 			t.Fatalf("init: %d\n%s\n%s", code, stdout, stderr)
 		}
 		if got := strings.Contains(readFile(t, memberKey), "\nAGE-SECRET-KEY-PQ-"); got == classic {
@@ -756,8 +756,8 @@ func TestSecretInitFitsRecipients(t *testing.T) {
 		before := readFile(t, "winch.yaml")
 		t.Setenv("WINCH_AGE_KEY", other)
 		code, stdout, stderr = run(t, "secret", "init")
-		if code != exitUsage || stdout != "uses the age key "+other+"\n" || readFile(t, "winch.yaml") != before ||
-			stderr != "winch secret init: recipients mixes post-quantum public keys (age1pq1...) with other public keys; age cannot encrypt a value for both, so keep one kind\n" {
+		if code != exitUsage || stdout != "using the existing age key "+other+"\n" || readFile(t, "winch.yaml") != before ||
+			stderr != "winch secret init: recipients mixes post-quantum public keys (age1pq1...) with other public keys. A value cannot be encrypted for both, so keep one kind.\n" {
 			t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 		}
 	}
@@ -770,7 +770,7 @@ func TestValidateMixedRecipients(t *testing.T) {
 	_, pq := newKeyOf(t, false)
 	inProject(t, map[string]string{"winch.yaml": "name: a\nrecipients:\n  - " + classic + "\n  - " + pq + "\n"})
 	code, stdout, stderr := run(t, "validate")
-	if code != exitUsage || stdout != "" || stderr != "winch.yaml:4:5: recipients mixes post-quantum public keys (age1pq1...) with other public keys; age cannot encrypt a value for both, so keep one kind\n" {
+	if code != exitUsage || stdout != "" || stderr != "winch.yaml:4:5: recipients mixes post-quantum public keys (age1pq1...) with other public keys. A value cannot be encrypted for both, so keep one kind.\n" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 }
@@ -859,8 +859,8 @@ func TestSecretFirstOfAPlace(t *testing.T) {
 		t.Errorf("the password has %d characters", len(got))
 	}
 	for path, want := range map[string]string{
-		"hosts.web1.vars.x":         "winch.yaml:7:3: hosts.web1 has no key vars; winch adds only the last key of a path, so add vars to hosts.web1 first\n",
-		"hosts.db1.shop.com.vars.x": "winch.yaml:4:3: hosts has a key db1.shop.com; use 'hosts[\"db1.shop.com\"].vars.x'\n",
+		"hosts.web1.vars.x":         "winch.yaml:7:3: hosts.web1 has no key vars. Only the last key of a path is created, so add vars to hosts.web1 first.\n",
+		"hosts.db1.shop.com.vars.x": "winch.yaml:4:3: hosts has the key db1.shop.com. Did you mean 'hosts[\"db1.shop.com\"].vars.x'?\n",
 	} {
 		code, stdout, stderr := run(t, "secret", "generate", path)
 		if code != exitUsage || stdout != "" || stderr != want {
@@ -888,7 +888,7 @@ func TestSecretDecryptInterrupted(t *testing.T) {
 func TestSecretEncryptChecksThePathFirst(t *testing.T) {
 	secretProject(t, map[string]string{"pw": "old"})
 	code, stdout, stderr, _ := encryptAtTerminal(t, nil, "vars.envfiles")
-	if code != exitUsage || stdout != "" || stderr != "../common.yaml:3:3: vars.envfiles is a map; give the path of one value in it\n" {
+	if code != exitUsage || stdout != "" || stderr != "../common.yaml:3:3: vars.envfiles is a map. Give the path to one value in it.\n" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 }

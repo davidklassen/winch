@@ -14,28 +14,30 @@ type flag struct {
 	name   string
 	arg    string
 	text   string
-	more   string // what winch doc flags adds to text
+	more   string // the lines of --help under text
 	cmds   []string
 	repeat bool
 }
 
 var flags = []flag{
-	{name: "--hosts", arg: "<names>", text: "only these hosts, by group or host name, such as web,db1",
+	{name: "--hosts", arg: "<names>", text: "Limit the run to these hosts or groups, such as web,db1",
 		cmds: []string{"plan", "apply"}},
-	{name: "--stages", arg: "<names>", text: "only these stages, by name, such as web,db",
-		more: "The stages run in the order of the project. winch leaves the other\nstages out of the plan and changes nothing in them.",
+	{name: "--stages", arg: "<names>", text: "Limit the run to these stages, such as web,db",
+		more: "Stages are selected by name and run in the order they are listed\nunder the stages key. Stages that are not selected are skipped.",
 		cmds: []string{"plan", "apply"}},
-	{name: "--set", arg: "vars.<name>=<value>", text: "set a variable for this run",
-		more: "The value is read as YAML: --set vars.port=8080 is a number. For\ntext that looks like a number, put the argument in single quotes:\n--set 'vars.version=\"8.0\"'. A value given with --set is not a\nsecret, and winch shows it in output.",
+	{name: "--set", arg: "vars.<name>=<value>", text: "Set a variable for this run",
+		more: "The value is parsed as YAML, so --set vars.port=8080 sets a\nnumber. To pass a string that looks like a number, quote it, and\nsingle-quote the argument so that the shell keeps the quotes:\n--set 'vars.version=\"8.0\"'. A value set with --set is not a\nsecret and is not masked in output.",
 		cmds: []string{"plan", "apply", "validate"}, repeat: true},
-	{name: "--user", arg: "<name>", text: "log in as this user on all hosts",
-		more: "for a new host that has only root: --user root",
+	{name: "--user", arg: "<name>", text: "Log in as this user on all hosts",
+		more: "Overrides the user of a host in winch.yaml and in the SSH config.\nFor a new host that only has a root login: --user root",
 		cmds: []string{"plan", "apply", "exec"}},
-	{name: "--yes", text: "apply without asking",
+	{name: "--yes", text: "Apply without prompting for confirmation",
 		cmds: []string{"apply"}},
-	{name: "--exit-code", text: "exit with 2 when there is something to change",
+	{name: "--exit-code", text: "Exit with code 2 instead of 0 if the plan has changes",
+		more: "A failure takes precedence: winch plan exits with code 1 if a host\nfailed.",
 		cmds: []string{"plan"}},
-	{name: "--timeout", arg: "<duration>", text: "stop the command after this time, such as 90s or 1h30m (default 10m)",
+	{name: "--timeout", arg: "<duration>", text: "Time limit for the command, such as 90s or 1h30m (default 10m)",
+		more: "A command that is still running after this time is killed.",
 		cmds: []string{"exec"}},
 }
 
@@ -73,18 +75,18 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 				}
 			}
 			if s := value.Suggest(name, names); s != "" {
-				return o, nil, fmt.Errorf("unknown flag %s; did you mean %s?", name, s)
+				return o, nil, fmt.Errorf("unknown flag %s. Did you mean %s?", name, s)
 			}
 			if len(names) == 0 {
-				return o, nil, fmt.Errorf("unknown flag %s; %s takes no flags", name, cmd.name)
+				return o, nil, fmt.Errorf("unknown flag %s. winch %s takes no flags.", name, cmd.name)
 			}
-			return o, nil, fmt.Errorf("unknown flag %s; run winch %s --help to see the flags", name, cmd.name)
+			return o, nil, fmt.Errorf("unknown flag %s. Run winch %s --help for usage.", name, cmd.name)
 		}
 		if !slices.Contains(f.cmds, cmd.name) {
 			return o, nil, fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 		}
 		if slices.Contains(seen, name) && !f.repeat {
-			return o, nil, fmt.Errorf("%s is given twice", name)
+			return o, nil, fmt.Errorf("%s cannot be repeated", name)
 		}
 		seen = append(seen, name)
 
@@ -93,13 +95,13 @@ func parseFlags(cmd command, args []string) (options, []string, error) {
 			return o, nil, fmt.Errorf("%s takes no value", name)
 		case f.arg != "" && !hasValue:
 			if i+1 == len(args) || strings.HasPrefix(args[i+1], "--") {
-				return o, nil, fmt.Errorf("%s needs a value", name)
+				return o, nil, fmt.Errorf("%s requires a value", name)
 			}
 			i++
 			v = args[i]
 		}
 		if f.arg != "" && v == "" {
-			return o, nil, fmt.Errorf("%s needs a value", name)
+			return o, nil, fmt.Errorf("%s requires a value", name)
 		}
 		var err error
 		switch name {
@@ -131,7 +133,7 @@ func parseSetting(v string) (setting, error) {
 	name, value, ok := strings.Cut(v, "=")
 	name, isVar := strings.CutPrefix(name, "vars.")
 	if !ok || !isVar || name == "" {
-		return setting{}, fmt.Errorf("must be vars.<name>=<value>, not %s", v)
+		return setting{}, fmt.Errorf("must be vars.<name>=<value>, not %q", v)
 	}
 	if err := project.CheckName(name); err != nil {
 		return setting{}, fmt.Errorf("%s: %w", v, err)
@@ -142,10 +144,10 @@ func parseSetting(v string) (setting, error) {
 func parseTimeout(v string) (time.Duration, error) {
 	d, err := time.ParseDuration(v)
 	if err != nil {
-		return 0, fmt.Errorf("must be a duration, such as 90s or 10m, not %s", v)
+		return 0, fmt.Errorf("must be a duration, such as 90s or 10m, not %q", v)
 	}
 	if d <= 0 {
-		return 0, fmt.Errorf("must be more than 0, not %s", v)
+		return 0, fmt.Errorf("must be greater than 0, not %q", v)
 	}
 	return d, nil
 }

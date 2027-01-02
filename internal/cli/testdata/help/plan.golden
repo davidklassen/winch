@@ -1,12 +1,26 @@
 usage: winch plan [flags]
 
-Show what winch apply would change. The hosts are not changed.
+Show the changes that winch apply would make, without making any
+changes on the hosts.
 
 flags:
-  --hosts <names>            only these hosts, by group or host name, such as web,db1
-  --stages <names>           only these stages, by name, such as web,db
-  --set vars.<name>=<value>  set a variable for this run
-  --user <name>              log in as this user on all hosts
-  --exit-code                exit with 2 when there is something to change
+  --hosts <names>            Limit the run to these hosts or groups, such as web,db1
+  --stages <names>           Limit the run to these stages, such as web,db
+      Stages are selected by name and run in the order they are listed
+      under the stages key. Stages that are not selected are skipped.
+  --set vars.<name>=<value>  Set a variable for this run
+      The value is parsed as YAML, so --set vars.port=8080 sets a
+      number. To pass a string that looks like a number, quote it, and
+      single-quote the argument so that the shell keeps the quotes:
+      --set 'vars.version="8.0"'. A value set with --set is not a
+      secret and is not masked in output.
+  --user <name>              Log in as this user on all hosts
+      Overrides the user of a host in winch.yaml and in the SSH config.
+      For a new host that only has a root login: --user root
+  --exit-code                Exit with code 2 instead of 0 if the plan has changes
+      A failure takes precedence: winch plan exits with code 1 if a host
+      failed.
 
-Run winch doc plan for how to read the plan.
+If winch plan is interrupted with Ctrl-C, it exits with code 1.
+
+Run winch doc plan for details on the output.

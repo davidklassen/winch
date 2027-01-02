@@ -414,7 +414,7 @@ func TestPendingHandlerGone(t *testing.T) {
 	hosts := map[string]memHost{"web1": web1}
 	code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true, stages: []string{"web"}}, hosts)
 	want := `web1
-  handler restart waits for stage base, which this run leaves out
+  handler restart waits for stage base, which is not selected
   ! handler old will not run: it is no longer in the project
   ! handler restart will not run: stage db is no longer in the project
   ! handler reload will not run: recipe apache no longer runs on this host
@@ -489,7 +489,7 @@ func TestPendingHandlerWaitsForStage(t *testing.T) {
 	web1.Put(pendingPath, record)
 	hosts := map[string]memHost{"web1": web1}
 	want := `web1
-  handler reload waits for stage web, which this run leaves out
+  handler reload waits for stage web, which is not selected
 
 1 host: 0 to change, 1 unchanged
 `
@@ -578,7 +578,7 @@ func TestPendingRecordFile(t *testing.T) {
 	web1.Put(pendingPath, `{"version":2,"pending":[{"stage":"","recipes":["nginx"],"handler":"reload","at":"end"}]}`)
 	for _, cmd := range []string{"plan", "apply"} {
 		code, stdout, stderr := memRun(t.Context(), t, cmd, options{yes: true}, hosts)
-		wantErr := "web1: " + pendingPath + " was written by a newer winch; upgrade winch\n\n"
+		wantErr := "web1: " + pendingPath + " was written by a newer version of winch. Upgrade winch.\n\n"
 		if cmd == "apply" {
 			wantErr += "apply did not start: 1 host failed in the plan\n"
 		}
@@ -588,13 +588,13 @@ func TestPendingRecordFile(t *testing.T) {
 	}
 	// A newer record can have a different format.
 	web1.Put(pendingPath, `{"version":2,"pending":{"reload":{}}}`)
-	if code, _, stderr := memRun(t.Context(), t, "plan", options{}, hosts); code != exitFailed || !strings.Contains(stderr, "upgrade winch") {
+	if code, _, stderr := memRun(t.Context(), t, "plan", options{}, hosts); code != exitFailed || !strings.Contains(stderr, "Upgrade winch.") {
 		t.Errorf("a newer record in another form: got %d\n%s", code, stderr)
 	}
 	for _, text := range []string{"", "{\"version\":1,\"pending\":[{\"stage\"", "hello\n", `{"version":1,"pending":{}}`} {
 		web1.Put(pendingPath, text)
 		code, stdout, stderr := memRun(t.Context(), t, "plan", options{}, hosts)
-		wantErr := "web1: winch cannot read " + pendingPath + "; delete it to go on (its pending handlers and health checks are lost)\n\n"
+		wantErr := "web1: cannot parse " + pendingPath + ". Delete it to continue. Its pending handlers and health checks will be lost.\n\n"
 		if code != exitFailed || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || stderr != wantErr {
 			t.Errorf("the record %q: got %d\n%s\n%s", text, code, stdout, stderr)
 		}

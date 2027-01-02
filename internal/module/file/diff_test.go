@@ -228,7 +228,7 @@ func TestWriteRecord(t *testing.T) {
 	newer, _ := json.Marshal(record{Version: 2})
 	saved := h.Files[path].Content
 	h.Files[path].Content = newer
-	if _, err := readRecord(t.Context(), h, "/etc/app.env"); err == nil || err.Error() != path+" was written by a newer winch; upgrade winch" {
+	if _, err := readRecord(t.Context(), h, "/etc/app.env"); err == nil || err.Error() != path+" was written by a newer version of winch. Upgrade winch." {
 		t.Errorf("a newer record: got %v", err)
 	}
 	h.Files[path].Content = saved
@@ -310,7 +310,7 @@ func TestWriteValidateFails(t *testing.T) {
 	// A command that timed out.
 	h.Commands["app -t"] = modtest.Result{Err: helper.ErrLimit, Output: "waiting\n"}
 	err = write(t, h, helper.File{Path: "/etc/app.conf", Validate: "app -t"}, pieces("KEY=1\n"), nil)
-	if err == nil || err.Error() != "validate: the command timed out after 10m: waiting" {
+	if err == nil || err.Error() != "validate: timed out after 10m: waiting" {
 		t.Errorf("got %v", err)
 	}
 	// An error of the write is not an error of validate. Its message
@@ -318,8 +318,8 @@ func TestWriteValidateFails(t *testing.T) {
 	shown := shownFile{path: "/etc/(secret)", owner: "(secret)", group: "g(secret)"}
 	file := helper.File{Path: "/etc/hunter2", Owner: "hunter3", Group: "ghunter4", Validate: "app -t"}
 	for cause, want := range map[error]string{
-		helper.ErrNoUser:                "user (secret) does not exist on the host",
-		helper.ErrNoGroup:               "group g(secret) does not exist on the host",
+		helper.ErrNoUser:                "user \"(secret)\" does not exist on the host",
+		helper.ErrNoGroup:               "group \"g(secret)\" does not exist on the host",
 		errors.New("permission denied"): "write /etc/(secret): permission denied",
 	} {
 		h.WriteErr = cause

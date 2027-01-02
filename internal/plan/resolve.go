@@ -42,7 +42,7 @@ func Resolve(s *project.Scope, h *project.Host, p *project.Project, stages []*pr
 		}
 		titled := func(st *project.Stage) bool { return st.Title == rec.Stage }
 		if slices.ContainsFunc(p.Stages, titled) && !slices.ContainsFunc(stages, titled) {
-			pending.waits = append(pending.waits, name+" waits for stage "+pending.host.Hide(rec.Stage)+", which this run leaves out")
+			pending.waits = append(pending.waits, name+" waits for stage "+pending.host.Hide(rec.Stage)+", which is not selected")
 		} else if why := r.gone(rec, p.Stages); why != "" {
 			pending.gone = append(pending.gone, gone{Record: rec, name: name, why: why})
 		}
@@ -269,7 +269,7 @@ func stepName(s *project.Scope, st *project.Step, item *eval.Value, title string
 		return title, err
 	}
 	if _, ok := v.Reveal().(string); !ok {
-		return title, value.Errorf(st.Name.Pos, "name must be text, not %s", eval.Describe(v))
+		return title, value.Errorf(st.Name.Pos, "name must be a string, not %s", eval.Describe(v))
 	}
 	return firstLine(v.String()), nil
 }

@@ -70,7 +70,7 @@ func readRecord(ctx context.Context, h module.Host, file string) (*record, error
 		return &record{}, nil
 	}
 	if r.Version > recordVersion {
-		return nil, fmt.Errorf("%s was written by a newer winch; upgrade winch", p)
+		return nil, fmt.Errorf("%s was written by a newer version of winch. Upgrade winch.", p)
 	}
 	return &r, nil
 }

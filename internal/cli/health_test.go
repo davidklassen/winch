@@ -303,7 +303,7 @@ func TestOnlyPendingHealthcheck(t *testing.T) {
 			t.Errorf("the plan: got %d\n%s\n%s", code, stdout, stderr)
 		}
 		code, stdout, stderr = memRun(t.Context(), t, "apply", options{}, hosts)
-		if code != exitUsage || stdout != plan || !strings.Contains(stderr, "no terminal to ask in") {
+		if code != exitUsage || stdout != plan || !strings.Contains(stderr, "a terminal is required to confirm the plan") {
 			t.Errorf("apply without --yes: got %d\n%s\n%s", code, stdout, stderr)
 		}
 		code, stdout, stderr = memRun(t.Context(), t, "apply", options{yes: true}, hosts)
@@ -410,7 +410,7 @@ func TestPendingHealthcheckGone(t *testing.T) {
 			`{"stage":"db","recipes":null,"healthcheck":true},{"stage":"base","recipes":null,"healthcheck":true}]}`)
 		hosts := map[string]memHost{"web1": web1}
 		plan := `web1
-  health check waits for stage web, which this run leaves out
+  health check waits for stage web, which is not selected
   ! health check will not run: stage db is no longer in the project
   ! health check will not run: stage base no longer has a health check
 
@@ -429,7 +429,7 @@ func TestPendingHealthcheckGone(t *testing.T) {
 		}
 
 		// The note is not a change: apply does not ask because of it.
-		note := "web1\n  health check waits for stage web, which this run leaves out\n\n1 host: 0 to change, 1 unchanged\n"
+		note := "web1\n  health check waits for stage web, which is not selected\n\n1 host: 0 to change, 1 unchanged\n"
 		code, stdout, stderr = memRun(t.Context(), t, "apply", options{stages: []string{"base"}}, hosts)
 		if code != exitOK || stdout != note || stderr != "" {
 			t.Errorf("apply with only the note: got %d\n%s\n%s", code, stdout, stderr)
@@ -649,7 +649,7 @@ func TestHealthcheckTemplateErrorWithSecret(t *testing.T) {
     healthcheck: {command: !tpl "probe {{ int(vars.pw) }}"}
 `)
 	code, _, stderr := memRun(t.Context(), t, "plan", options{}, map[string]memHost{"h1": {Host: modtest.New()}})
-	if code != exitFailed || stderr != "h1: web: health check: winch.yaml:10:43: the expression reads a secret, so its error is not shown\n\n" {
+	if code != exitFailed || stderr != "h1: web: health check: winch.yaml:10:43: the error is hidden because the expression references a secret\n\n" {
 		t.Errorf("got %d\n%s", code, stderr)
 	}
 }

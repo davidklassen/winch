@@ -49,14 +49,14 @@ var (
 	ErrNoGroup = errors.New("the host has no such group")
 	ErrNoDir   = errors.New("the directory does not exist")
 	ErrNotDir  = errors.New("not a directory")
-	ErrLimit   = errors.New("the command timed out")
-	ErrEnded   = errors.New("stopped, because someone killed winch's helper on the host")
-	ErrLink    = errors.New("the path goes through a symbolic link that a user other than root can change")
+	ErrLimit   = errors.New("timed out")
+	ErrEnded   = errors.New("stopped because the winch helper on the host was killed")
+	ErrLink    = errors.New("the path contains a symbolic link that a non-root user can change")
 )
 
 var (
-	errDangling = errors.New("a symbolic link in the path points to a path that does not exist")
-	errChanged  = errors.New("the path changed while winch read it")
+	errDangling = errors.New("dangling symbolic link in the path")
+	errChanged  = errors.New("the path changed while it was being read")
 )
 
 // known lists the errors that a reply carries as their index in this
@@ -161,7 +161,7 @@ func openParent(path string, dirMode uint32) (*parent, error) {
 		parts, must = target.parts, target.must
 	}
 	p.close()
-	return nil, errors.New("the path has too many symbolic links")
+	return nil, errors.New("too many levels of symbolic links")
 }
 
 // link is the path that the walk continues with after it meets a symbolic link.
@@ -332,7 +332,7 @@ func (p *parent) open() (*os.File, error) {
 		return nil, cause(err)
 	}
 	if !fi.Mode().IsRegular() {
-		return nil, errors.New("not a file")
+		return nil, errors.New("not a regular file")
 	}
 	// A pipe that took the place of the file must not block the helper.
 	f, err := p.dir.OpenFile(p.name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -421,7 +421,7 @@ func setAttrs(file *os.File, f File) error {
 	mode := uint64(fi.Sys().(*syscall.Stat_t).Mode & 0o7777)
 	if f.Mode != "" {
 		if mode, err = strconv.ParseUint(f.Mode, 8, 12); err != nil {
-			return fmt.Errorf("the mode is not an octal number up to 7777")
+			return fmt.Errorf("mode must be an octal number up to 7777")
 		}
 	}
 	if uid >= 0 || gid >= 0 {
@@ -526,7 +526,7 @@ func place(f File) (finish func(passed bool) error, err error) {
 			err = p.dir.Remove(p.name)
 		}
 		if err != nil {
-			return fmt.Errorf("put the old file back: %w", cause(err))
+			return fmt.Errorf("restore the old file: %w", cause(err))
 		}
 		return nil
 	}, nil

@@ -49,14 +49,14 @@ func (vs *Values) unreadFacts(uses *eval.Uses, h *Host, pos value.Pos) error {
 		return nil
 	}
 	if err := vs.unread[h.Name]; err != nil {
-		return value.Errorf(pos, "read the facts of %s: %v", h.Name, err)
+		return value.Errorf(pos, "gather the facts of %s: %v", h.Name, err)
 	}
 	if !vs.p.PeerFacts || !uses.Hosts && len(uses.Vars) == 0 && !uses.AnyHostVars && len(uses.Item) == 0 {
 		return nil
 	}
 	for _, h := range vs.p.Hosts {
 		if err := vs.unread[h.Name]; err != nil {
-			return value.Errorf(pos, "read the facts of %s: %v", h.Name, err)
+			return value.Errorf(pos, "gather the facts of %s: %v", h.Name, err)
 		}
 	}
 	return nil
@@ -155,13 +155,13 @@ func (s *Scope) hostValue(name string) *value.Value {
 func (s *Scope) Var(name string) (eval.Value, error) {
 	b, ok := s.lookup(name)
 	if !ok {
-		return eval.Value{}, fmt.Errorf("vars.%s has no value on %s", name, s.host.Name)
+		return eval.Value{}, fmt.Errorf("vars.%s is not set on %s", name, s.host.Name)
 	}
 	if v, ok := b.s.memo[b.v]; ok {
 		return v, nil
 	}
 	if slices.Contains(b.s.busy, b.v) {
-		return eval.Value{}, value.Errorf(b.v.Pos, "vars.%s reads itself", name)
+		return eval.Value{}, value.Errorf(b.v.Pos, "vars.%s refers to itself", name)
 	}
 	b.s.busy = append(b.s.busy, b.v)
 	v, err := b.s.Eval(b.v, nil)
@@ -199,7 +199,7 @@ func (s *Scope) Eval(v *value.Value, item *eval.Value) (eval.Value, error) {
 	case value.Secret:
 		text, ok := s.vs.p.secrets[v]
 		if !ok {
-			return eval.Value{}, value.Errorf(v.Pos, "the secrets of the project are not read")
+			return eval.Value{}, value.Errorf(v.Pos, "the secrets of the project have not been decrypted")
 		}
 		return eval.NewValue(text.Reveal(), eval.SecretLabel()), nil
 	case value.List:
@@ -326,7 +326,7 @@ func (s *Scope) When(step *Step) (bool, error) {
 	}
 	b, ok := v.Reveal().(bool)
 	if !ok {
-		return false, value.Errorf(step.When.Pos, "when returns %s, not true or false", eval.Describe(v))
+		return false, value.Errorf(step.When.Pos, "when must evaluate to true or false, not %s", eval.Describe(v))
 	}
 	return b, nil
 }
@@ -342,7 +342,7 @@ func (s *Scope) Loop(step *Step) ([]eval.Value, error) {
 	}
 	items, ok := v.Elems()
 	if !ok {
-		return nil, value.Errorf(step.Loop.Pos, "loop returns %s, not a list", eval.Describe(v))
+		return nil, value.Errorf(step.Loop.Pos, "loop must evaluate to a list, not %s", eval.Describe(v))
 	}
 	return items, nil
 }
@@ -364,7 +364,7 @@ func (s *Scope) Content(step *Step, field string, item *eval.Value) (eval.Value,
 		}
 		text, ok := pv.Reveal().(string)
 		if !ok {
-			return eval.Value{}, value.Errorf(v.Pos, "%s must be the path of a file, not %s", field, eval.Describe(pv))
+			return eval.Value{}, value.Errorf(v.Pos, "%s must be a path to a file, not %s", field, eval.Describe(pv))
 		}
 		path, shown = v.Pos.Join(text), pv.String()
 		if pv.L.HasSecret() {
@@ -392,7 +392,7 @@ func (s *Scope) Content(step *Step, field string, item *eval.Value) (eval.Value,
 		for _, r := range t.Vars {
 			if _, ok := s.lookup(r.Name); !ok {
 				return fail(s.fileError(path, t.Text(),
-					&eval.Error{Off: r.Off, Msg: fmt.Sprintf("vars.%s has no value on %s", r.Name, s.host.Name)}))
+					&eval.Error{Off: r.Off, Msg: fmt.Sprintf("vars.%s is not set on %s", r.Name, s.host.Name)}))
 			}
 		}
 	}

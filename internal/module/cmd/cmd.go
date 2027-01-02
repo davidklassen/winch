@@ -15,41 +15,45 @@ import (
 
 var Module = &module.Module{
 	Name: "cmd",
-	Text: "run a shell command",
-	Doc: `Runs a shell command on the host.
+	Text: "Run a shell command",
+	Doc: `Runs a command on the host through a shell (sh -e).
 
   - cmd: {command: "createdb app", unless: "psql -lqt | cut -d'|' -f1 | grep -qw app", user: postgres}
   - cmd: {command: "make install", dir: /usr/local/src/app, creates: /usr/local/bin/app}
 
-A command runs on every apply, unless you tell winch how to check
-that it is not needed:
+A command is not idempotent by itself: it runs on every apply. To run
+it only when it is needed, set creates or unless:
 
-  creates   a path. The command runs only when the path does not
-            exist. winch does not create the path; the command should.
-  unless    a second command. The main command runs only when this
-            one fails.
+  creates   A path. The command is not run if the path exists. winch
+            does not create the path. The command must create it.
+  unless    A test command. The main command is not run if the test
+            command exits with status 0.
 
-A step has creates or unless, not both.
+The creates and unless fields are mutually exclusive.
 
-winch plan runs the unless command to see whether the main command
-would run. So the unless command must not change anything.
+winch plan runs the unless command to determine whether the main
+command would run, so the unless command must have no side effects.
 
-The plan shows a command that will run with !. It cannot show what
-the command will change (winch doc plan).
+In the plan, a command that would run is marked with !. The plan
+cannot show what the command would change. See winch doc plan.
 
-The command runs through sh -e, as root, in /. Set user and dir to
-change that. It gets no input and a small environment: PATH with the
-sbin directories, HOME, USER, LOGNAME, and LC_ALL=C.UTF-8. When the
-command fails, the step fails and winch prints its output.
+The command is passed to sh -e, so a script stops at the first
+command that fails. By default it runs as root with / as the working
+directory. Set user and dir to change that. Stdin is empty. The
+command runs in a minimal environment: PATH, which includes the sbin
+directories, HOME, USER, LOGNAME, and LC_ALL=C.UTF-8. If the command
+exits with a non-zero status, the step fails and the output of the
+command is printed. A command that is still running after the
+timeout is killed, and the step fails.
 `,
 	Main: "command",
 	Fields: []module.Field{
-		{Name: "command", Type: module.Command, Required: true, Shown: "required", Doc: "the shell script to run"},
-		{Name: "creates", Type: module.Path, Shown: "a path", Doc: "run the command only when this path does not exist"},
-		{Name: "unless", Type: module.Command, Shown: "a command", Doc: "run the main command only when this one fails"},
-		{Name: "user", Type: module.Text, Shown: "a user name", Doc: "the user that runs command and unless. Default: root."},
-		{Name: "dir", Type: module.Path, Shown: "a path", Doc: "the directory to run in. Default: /."},
-		{Name: "timeout", Type: module.Duration, Shown: "a duration, such as 90s", Doc: "stop command or unless after this time. Default: 10m."},
+		{Name: "command", Type: module.Command, Required: true, Shown: "command, required", Doc: "The command to run. Can be a shell script of several lines."},
+		{Name: "creates", Type: module.Path, Shown: "absolute path", Doc: "A path that the command creates. If it exists, the command is not run."},
+		{Name: "unless", Type: module.Command, Shown: "command", Doc: "A test command. If it exits with status 0, the main command is not run."},
+		{Name: "user", Type: module.Text, Shown: "user name", Doc: "The user to run command and unless as. Defaults to root."},
+		{Name: "dir", Type: module.Path, Shown: "absolute path", Doc: "The working directory of command and unless. Defaults to /."},
+		{Name: "timeout", Type: module.Duration, Shown: "duration, such as 90s", Doc: "The maximum time that command or unless can run. Defaults to 10m."},
 	},
 	Check: check,
 	Step:  newStep,
@@ -57,7 +61,7 @@ command fails, the step fails and winch prints its output.
 
 func check(v *value.Value) []error {
 	if v.Get("creates") != nil && v.Get("unless") != nil {
-		return []error{value.Errorf(v.Pos, "set creates or unless, not both")}
+		return []error{value.Errorf(v.Pos, "creates and unless are mutually exclusive")}
 	}
 	return nil
 }
@@ -78,7 +82,7 @@ func newStep(f module.Fields) (module.Step, error) {
 	s := &step{creates: f.Path("creates"), unless: f.Text("unless"), user: f.Value("user"), dir: f.Path("dir"), limit: f.Value("timeout").Shown}
 	s.command = helper.Command{Script: f.Text("command"), Limit: module.Limit(f.Text("timeout")), User: s.user.Real, Dir: s.dir.Real}
 	if s.command.Limit <= 0 {
-		return nil, fmt.Errorf("timeout must be more than 0, not %s", s.limit)
+		return nil, fmt.Errorf("timeout must be greater than 0, not %s", s.limit)
 	}
 	lines := strings.Split(strings.TrimRight(f.Value("command").Shown, "\n"), "\n")
 	if f.Named() || len(lines) > 1 {
@@ -106,13 +110,13 @@ func starts(err error) bool {
 func (s *step) explain(err error) error {
 	switch {
 	case errors.Is(err, helper.ErrNoUser):
-		return fmt.Errorf("user %s does not exist on the host", s.user.Shown)
+		return fmt.Errorf("user %q does not exist on the host", s.user.Shown)
 	case errors.Is(err, helper.ErrNoDir):
-		return fmt.Errorf("the directory %s does not exist", s.dir.Shown)
+		return fmt.Errorf("cannot change to directory %s: no such file or directory", s.dir.Shown)
 	case errors.Is(err, helper.ErrNotDir):
-		return fmt.Errorf("%s is not a directory", s.dir.Shown)
+		return fmt.Errorf("cannot change to directory %s: not a directory", s.dir.Shown)
 	case errors.Is(err, helper.ErrLink):
-		return fmt.Errorf("dir %s: %w", s.dir.Shown, err)
+		return fmt.Errorf("cannot change to directory %s: %w", s.dir.Shown, err)
 	}
 	return module.LimitError(err, s.limit)
 }

@@ -172,7 +172,7 @@ steps:
 
 		// Apply: without a terminal, apply prints the plan and stops.
 		code, stdout, stderr = winch(t, dir, "y\n", "apply")
-		check(t, code, stdout, stderr, 3, plan, "winch apply: no terminal to ask in; pass --yes to apply without asking\n")
+		check(t, code, stdout, stderr, 3, plan, "winch apply: a terminal is required to confirm the plan. Pass --yes to apply without prompting.\n")
 		unchanged()
 
 		// Apply: any answer but y and yes changes nothing, and is no error.
@@ -243,7 +243,7 @@ pa: app: ~ file /etc/app/app.conf
 		// Commands: a wrong project exits with 3.
 		write(t, dir, "recipes/app.conf", "port={{ vars.port }}\nhost={{ vars.hots }}\n")
 		code, stdout, stderr = winch(t, dir, "", "plan")
-		check(t, code, stdout, stderr, 3, "", "recipes/app.conf:2:9: vars.hots has no value on pa; set it in vars, or limit the step with hosts\n")
+		check(t, code, stdout, stderr, 3, "", "recipes/app.conf:2:9: vars.hots is not set on pa. Set it in vars, or limit the step with hosts.\n")
 	})
 
 	// Apply: right before it changes a step, apply checks the step again.
@@ -391,7 +391,7 @@ steps:
 		// says so, and the cut falls at the start of a line.
 		write(t, dir, "tools.yaml", "steps:\n  - cmd: {command: \"seq 100001 120000; exit 1\"}\n    name: build\n")
 		code, _, stderr = winch(t, dir, "", "apply", "--yes")
-		const start = "pa: tools: build: exit status 1: (output cut to the last 64 KiB)\n  "
+		const start = "pa: tools: build: exit status 1: (output truncated to the last 64 KiB)\n  "
 		// 9362 lines of 7 bytes fit in 64 KiB.
 		var want strings.Builder
 		for i := 120000 - 9362 + 1; i <= 120000; i++ {
@@ -407,7 +407,7 @@ steps:
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
 		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n",
 			"pa: tools: file /etc/none: /etc/none does not exist\npa: tools: file /etc: /etc is a directory, not a file\n"+
-				"pa: tools: file /etc/c1: the file step at winch.yaml:5:5 manages /etc/c1 too\n\n"+didNotStart)
+				"pa: tools: file /etc/c1: /etc/c1 is already managed by the file step at winch.yaml:5:5\n\n"+didNotStart)
 	})
 
 	// Modules: validate runs with the new file in place. When it fails,
@@ -525,13 +525,13 @@ steps:
 		check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "pa: file /etc/m-link: /etc/m-link is a symbolic link, not a file\n\n")
 		host("rm /etc/m-link")
 		code, _, stderr = winch(t, dir, "", "apply", "--yes")
-		if want := "pa: file /etc/m/one: user nobody-here does not exist on the host\npa: failed after 1 change\n"; code != 1 || stderr != want {
+		if want := "pa: file /etc/m/one: user \"nobody-here\" does not exist on the host\npa: failed after 1 change\n"; code != 1 || stderr != want {
 			t.Errorf("got exit %d, stderr %q", code, stderr)
 		}
 		for _, tt := range []struct{ hosts, want string }{
-			{"3", "pa: cmd true: user nobody-here does not exist on the host\npa: failed, no changes\n"},
-			{"4", "pa: cmd true: the directory /etc/m-none does not exist\npa: failed, no changes\n"},
-			{"5", "pa: slow: the command timed out after 1s\npa: failed, no changes\n"},
+			{"3", "pa: cmd true: user \"nobody-here\" does not exist on the host\npa: failed, no changes\n"},
+			{"4", "pa: cmd true: cannot change to directory /etc/m-none: no such file or directory\npa: failed, no changes\n"},
+			{"5", "pa: slow: timed out after 1s\npa: failed, no changes\n"},
 		} {
 			lines := strings.SplitAfter(`name: it
 ssh_config: ssh_config
@@ -757,7 +757,7 @@ steps:
 `)
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
 		check(t, code, stdout, stderr, 1, "pa\n  ! as a user that does not exist\n      user: u-ghost\n      touch /tmp/u-ghost\n\n1 host: 1 to change, 0 unchanged\n\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
-			"pa: as a user that does not exist: user u-ghost does not exist on the host\npa: failed, no changes\n")
+			"pa: as a user that does not exist: user \"u-ghost\" does not exist on the host\npa: failed, no changes\n")
 		// At apply, a dir that still does not exist fails the step.
 		write(t, dir, "winch.yaml", `name: it
 ssh_config: ssh_config
@@ -767,7 +767,7 @@ steps:
 `)
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
 		check(t, code, stdout, stderr, 1, "pa\n  ! cmd touch ran\n      dir: /srv/u-none\n\n1 host: 1 to change, 0 unchanged\n\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
-			"pa: cmd touch ran: the directory /srv/u-none does not exist\npa: failed, no changes\n")
+			"pa: cmd touch ran: cannot change to directory /srv/u-none: no such file or directory\npa: failed, no changes\n")
 	})
 
 	// Security: as root, winch does not follow a symbolic link in a
@@ -786,7 +786,7 @@ echo keep >/srv/l-target/old`)
 			dir := project(t, "hosts: {pa: }\nsteps:\n"+steps, "")
 			return winch(t, dir, "", "apply", "--yes")
 		}
-		const refused = "the path goes through a symbolic link that a user other than root can change"
+		const refused = "the path contains a symbolic link that a non-root user can change"
 		for _, tt := range []struct{ step, want string }{
 			{`file: {path: /srv/l-app/conf/l-new, content: "x\n"}`, "file /srv/l-app/conf/l-new: read /srv/l-app/conf/l-new: " + refused},
 			{`file: {path: /srv/l-app/conf/l-dir/deep/l-new, content: "x\n"}`, "file /srv/l-app/conf/l-dir/deep/l-new: read /srv/l-app/conf/l-dir/deep/l-new: " + refused},
@@ -796,14 +796,14 @@ echo keep >/srv/l-target/old`)
 			{`cmd: {command: "true", creates: /srv/l-app/conf/hostname}`, "cmd true: read /srv/l-app/conf/hostname: " + refused},
 			{`file: {path: /srv/l-group/conf/hostname, absent: true}`, "file /srv/l-group/conf/hostname: read /srv/l-group/conf/hostname: " + refused},
 			// The dir of a command, and of its unless.
-			{`cmd: {command: "touch l-made", dir: /srv/l-app/conf, unless: "touch l-unless; false"}`, "cmd touch l-made: unless: dir /srv/l-app/conf: " + refused},
-			{`cmd: {command: "touch l-made", dir: /srv/l-app/conf/default, creates: /srv/l-none}`, "cmd touch l-made: dir /srv/l-app/conf/default: " + refused},
+			{`cmd: {command: "touch l-made", dir: /srv/l-app/conf, unless: "touch l-unless; false"}`, "cmd touch l-made: unless: cannot change to directory /srv/l-app/conf: " + refused},
+			{`cmd: {command: "touch l-made", dir: /srv/l-app/conf/default, creates: /srv/l-none}`, "cmd touch l-made: cannot change to directory /srv/l-app/conf/default: " + refused},
 			// The link is the last part of the path.
 			{`file: {path: /srv/l-app/last, content: "x\n"}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			{`file: {path: /srv/l-app/last, mode: "0600"}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			{`file: {path: /srv/l-app/last, absent: true}`, "file /srv/l-app/last: /srv/l-app/last is a symbolic link, not a file"},
 			// A dangling link in the middle of the path fails in the plan.
-			{`file: {path: /srv/l-root/dangling/new, content: "x\n"}`, "file /srv/l-root/dangling/new: read /srv/l-root/dangling/new: a symbolic link in the path points to a path that does not exist"},
+			{`file: {path: /srv/l-root/dangling/new, content: "x\n"}`, "file /srv/l-root/dangling/new: read /srv/l-root/dangling/new: dangling symbolic link in the path"},
 		} {
 			code, stdout, stderr := steps("  - " + tt.step + "\n")
 			if strings.Contains(tt.step, "creates: /srv/l-none") {
@@ -959,7 +959,7 @@ steps:
 		}
 		host("until test -e /tmp/e-started; do sleep 0.1; done; kill $(cut -d' ' -f1 /var/lib/winch/lock)")
 		cmd.Wait() //nolint:errcheck // the exit code is read below
-		if code := cmd.ProcessState.ExitCode(); code != 1 || stderr.String() != "pa: wait: stopped, because someone killed winch's helper on the host\npa: failed, no changes\n" {
+		if code := cmd.ProcessState.ExitCode(); code != 1 || stderr.String() != "pa: wait: stopped because the winch helper on the host was killed\npa: failed, no changes\n" {
 			t.Errorf("got exit %d, stderr %q", code, stderr.String())
 		}
 	})
@@ -1056,12 +1056,12 @@ sec: + file /etc/app.env
 	check(t, code, stdout, stderr, 0, `sec
   ~ file /etc/app.env
       @@ -1,2 +1,2 @@
-      -(line hidden: may hold a secret)
+      -(line hidden: may contain a secret)
       -API_KEY=(secret)
       +USER=app
       +API_KEY=(secret) (secret value changed)
       @@ -4 +3,0 @@
-      -(line hidden: may hold a secret)
+      -(line hidden: may contain a secret)
 `+applied, "")
 
 	// Secrets in output: a secret part of the name of a step, and a
@@ -1073,7 +1073,7 @@ sec: + file /etc/app.env
 	// An error of an expression that reads a secret shows no text.
 	code, stdout, stderr = apply(second, "  - cmd: {command: !expr \"vars.key + 1\"}\n")
 	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n",
-		"sec: cmd: winch.yaml:8:36: the expression reads a secret, so its error is not shown\n\n"+didNotStart)
+		"sec: cmd: winch.yaml:8:36: the error is hidden because the expression references a secret\n\n"+didNotStart)
 
 	// A value computed from a secret is secret in every message.
 	code, stdout, stderr = apply(second, "  - file: {path: !expr '\"/etc/\" + lower(vars.key)', mode: \"0600\"}\n")
@@ -1088,15 +1088,15 @@ sec: + file /etc/app.env
 	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n",
 		"sec: file /etc/(secret): /etc/(secret) does not exist\n\n"+didNotStart)
 	code, _, stderr = apply("CANARY-dir/", "  - cmd: {command: \"true\", unless: \"true\", dir: !tpl \"/etc/{{ vars.key }}\"}\n    name: in a directory\n")
-	if want := "sec: in a directory: the directory /etc/(secret) does not exist\nsec: failed, no changes\n"; code != 1 || stderr != want {
+	if want := "sec: in a directory: cannot change to directory /etc/(secret): no such file or directory\nsec: failed, no changes\n"; code != 1 || stderr != want {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
 	code, _, stderr = apply("CANARY-dir/", "  - cmd: {command: \"true\", user: !expr upper(vars.key)}\n    name: as a user\n")
-	if want := "sec: as a user: user (secret) does not exist on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
+	if want := "sec: as a user: user \"(secret)\" does not exist on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
 	code, _, stderr = apply("CANARY-dir/", "  - file: {path: /etc/app-owned, content: a, owner: !expr upper(vars.key), group: !tpl \"g{{ upper(vars.key) }}\"}\n")
-	if want := "sec: file /etc/app-owned: user (secret) does not exist on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
+	if want := "sec: file /etc/app-owned: user \"(secret)\" does not exist on the host\nsec: failed, no changes\n"; code != 1 || stderr != want {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
 
@@ -1161,7 +1161,7 @@ sec: ~ file /etc/app-old
 	record := strings.TrimSpace(vm.MustRun(t, "ls "+records+"/*"))
 	vm.MustRun(t, "cp "+record+" /tmp/record; echo '{\"version\": 2, \"hash\": \"x\"}' >"+record)
 	code, stdout, stderr = apply(second, file(`USER=app\n`))
-	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "sec: file /etc/app.env: "+record+" was written by a newer winch; upgrade winch\n\n"+didNotStart)
+	check(t, code, stdout, stderr, 1, "1 host: 0 to change, 0 unchanged, 1 failed\n", "sec: file /etc/app.env: "+record+" was written by a newer version of winch. Upgrade winch.\n\n"+didNotStart)
 	vm.MustRun(t, "cp /tmp/record "+record)
 
 	// A file without a secret has no record. Its removed lines come from
@@ -1305,7 +1305,7 @@ steps:
     hosts: east
 `)
 	code, stdout, stderr = winch(t, dir, "", "plan", "--hosts", "east,west")
-	facts := regexp.MustCompile(`^east: file /etc/peers: winch\.yaml:6:39: read the facts of down: unreachable: ssh: [^\n]+\n\n$`)
+	facts := regexp.MustCompile(`^east: file /etc/peers: winch\.yaml:6:39: gather the facts of down: unreachable: ssh: [^\n]+\n\n$`)
 	if code != 1 || stdout != "west\n  + file /etc/h3\n      @@ -0,0 +1 @@\n      +west\n\n2 hosts: 1 to change, 0 unchanged, 1 failed\n" || !facts.MatchString(stderr) {
 		t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
@@ -1353,7 +1353,7 @@ stages:
 	// Commands: --stages plans only these stages. A name that matches no
 	// stage is an error.
 	code, stdout, stderr = winch(t, dir, "", "plan", "--stages", "lsat")
-	check(t, code, stdout, stderr, 3, "", "winch plan: --stages lsat matches no stage; did you mean last?\n")
+	check(t, code, stdout, stderr, 3, "", "winch plan: --stages \"lsat\" matches no stage. Did you mean \"last\"?\n")
 	code, stdout, stderr = winch(t, dir, "", "plan", "--stages", "last", "--hosts", "s2")
 	check(t, code, stdout, stderr, 0, "s2\n  last\n    + file /etc/s-last\n        @@ -0,0 +1 @@\n        +l\n\n1 host: 1 to change, 0 unchanged\n", "")
 

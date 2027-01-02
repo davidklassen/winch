@@ -12,7 +12,7 @@ import (
 
 // hidden is the text that the plan shows in place of a removed line that
 // can hold a secret.
-const hidden = "(line hidden: may hold a secret)"
+const hidden = "(line hidden: may contain a secret)"
 
 const noNewline = `\ No newline at end of file`
 

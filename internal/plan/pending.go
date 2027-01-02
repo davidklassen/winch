@@ -73,11 +73,11 @@ func ReadPending(ctx context.Context, h module.Host) (*Pending, error) {
 		Version int `json:"version"`
 	}
 	if json.Unmarshal(data, &v) == nil && v.Version > recordVersion {
-		return nil, fmt.Errorf("%s was written by a newer winch; upgrade winch", p.path)
+		return nil, fmt.Errorf("%s was written by a newer version of winch. Upgrade winch.", p.path)
 	}
 	var f recordFile
 	if json.Unmarshal(data, &f) != nil {
-		return nil, fmt.Errorf("winch cannot read %s; delete it to go on (its pending handlers and health checks are lost)", p.path)
+		return nil, fmt.Errorf("cannot parse %s. Delete it to continue. Its pending handlers and health checks will be lost.", p.path)
 	}
 	p.records = f.Pending
 	return p, nil

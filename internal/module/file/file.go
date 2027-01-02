@@ -18,51 +18,62 @@ import (
 
 var Module = &module.Module{
 	Name: "file",
-	Text: "manage a file: its content, owner, group, and mode",
+	Text: "Manage a file's content, owner, group, and mode",
 	Doc: `Manages a file on the host: its content, owner, group, and mode.
 
   - file: {path: /etc/nginx/nginx.conf, template: nginx.conf, validate: nginx -t}
   - file: {path: /etc/app/env, content: !tpl "KEY={{ vars.api_key }}\n", owner: app, mode: "0600"}
   - file: {path: /etc/nginx/conf.d/default.conf, absent: true}
 
-Give the content with content, template, or source. winch writes it
-as it is and creates the parent directories when they are missing.
-Without owner, group, and mode, the file belongs to root and has the
-mode 0644.
+The content of the file comes from the content, template, or source
+field. The three are mutually exclusive. The content is written
+verbatim, and no trailing newline is added. Missing parent
+directories are created. If omitted, the owner and group default to
+root and the mode to 0644, including for a file that already exists.
 
-Without content, the step sets only the owner, group, and mode that
-you give. The file must exist.
+If none of the three is set, the content is not managed: only the
+owner, group, and mode that the step specifies are set, and the file
+must already exist.
 
-Put the mode in quotes. YAML reads 0644 without quotes as the number
+A relative path in template or source is resolved relative to the
+YAML file that contains the step. A template file is rendered, and
+the result is written to the file. See winch doc expressions.
+
+The mode has 3 or 4 octal digits: "644" is the same as "0644". It
+must be quoted, because YAML parses an unquoted 0644 as the number
 644.
 
 validate
 
-validate is a command that checks the new file, such as nginx -t.
-winch puts the new file in place and runs the command. When the
-command fails, winch puts the old file back and the step fails. The
-command does not run when only the owner, group, or mode changes.
+A command that checks the new file, such as nginx -t. It runs with
+the new file already in place. If it exits with a non-zero status,
+the old file is restored and the step fails. The command is not run
+when the content is unchanged and only the owner, group, or mode
+changes.
 
 Symbolic links
 
-winch does not write through a symbolic link that sits in a directory
-that a user other than root can write. The step fails.
+A symbolic link in a directory of the path is followed only if the
+link is in a directory that only root can write to. Otherwise the
+step fails. The step also fails if the path itself is a symbolic
+link.
 
 Secrets
 
-The plan shows a secret in the content as (secret) (winch doc secrets).
+A secret in the content is masked in the plan: it is shown as
+(secret). See winch doc secrets.
 `,
 	Main: "path",
 	Fields: []module.Field{
-		{Name: "path", Type: module.Path, Required: true, Shown: "required", Doc: "the file on the host, as an absolute path"},
-		{Name: "content", Type: module.Text, Shown: "text", Doc: "the content of the file"},
-		{Name: "template", Type: module.Template, Shown: "a path in the project", Doc: "a template file; its result is the content"},
-		{Name: "source", Type: module.File, Shown: "a path in the project", Doc: "a file that is copied as it is"},
-		{Name: "owner", Type: module.ID, Shown: "a user name or ID", Doc: "the owner of the file. Default: root, when the step gives the content."},
-		{Name: "group", Type: module.ID, Shown: "a group name or ID", Doc: "the group of the file. Default: root, when the step gives the content."},
-		{Name: "mode", Type: module.Mode, Shown: `3 or 4 octal digits in quotes, such as "0644"`, Doc: `the mode of the file. Default: "0644", when the step gives the content.`},
-		{Name: "validate", Type: module.Command, Shown: "a command", Doc: "a command that checks the new file; when it fails, winch puts the old file back"},
-		{Name: "absent", Type: module.Bool, Shown: "true or false", Doc: "true removes the file"},
+		{Name: "path", Type: module.Path, Required: true, Shown: "absolute path, required", Doc: "The file to manage."},
+		{Name: "content", Type: module.Text, Shown: "string", Doc: "The content of the file."},
+		{Name: "template", Type: module.Template, Shown: "local path", Doc: "A template file, rendered to the content of the file."},
+		{Name: "source", Type: module.File, Shown: "local path", Doc: "A file that is copied to the host verbatim."},
+		{Name: "owner", Type: module.ID, Shown: "user name or UID", Doc: "The owner of the file. Defaults to root when the content is managed."},
+		{Name: "group", Type: module.ID, Shown: "group name or GID", Doc: "The group of the file. Defaults to root when the content is managed."},
+		{Name: "mode", Type: module.Mode, Shown: `quoted octal string, such as "0644"`, Doc: `The mode of the file. Defaults to "0644" when the content is managed.`},
+		{Name: "validate", Type: module.Command, Shown: "command", Doc: "A command to check the new file. If it fails, the old file is restored."},
+		{Name: "absent", Type: module.Bool, Shown: "boolean", Doc: "If true, the file is removed. Only path can be set with it."},
 	},
 	Check: check,
 	Step:  newStep,
@@ -91,14 +102,14 @@ func rules(has func(string) bool, absent, plain bool) error {
 	case len(given) == 0 && !has("path"):
 		return nil
 	case len(given) == 0:
-		return errors.New("the step has only a path; set content, template, source, owner, group, mode, or absent: true")
+		return errors.New("the step has only path. Set content, template, source, owner, group, mode, or absent: true.")
 	case len(content) > 1:
-		return fmt.Errorf("set only one of %s", value.And(sources))
+		return fmt.Errorf("%s are mutually exclusive", value.And(sources))
 	case absent && len(given) > 1:
 		given = slices.DeleteFunc(given, func(name string) bool { return name == "absent" })
 		return fmt.Errorf("absent: true cannot be used with %s", value.And(given))
 	case has("validate") && len(content) == 0:
-		return errors.New("validate needs content, template, or source")
+		return errors.New("validate requires content, template, or source")
 	}
 	return nil
 }
@@ -202,7 +213,7 @@ func (s *step) Check(ctx context.Context, h module.Host) (*module.Change, error)
 	case info.Kind == "link":
 		return nil, fmt.Errorf("%s is a symbolic link, not a file", s.path.Shown)
 	case info.Kind != "" && info.Kind != "file":
-		return nil, fmt.Errorf("%s is not a file", s.path.Shown)
+		return nil, fmt.Errorf("%s is not a regular file", s.path.Shown)
 	}
 	owner, group, mode := s.owner, s.group, s.mode
 	if s.content != nil {

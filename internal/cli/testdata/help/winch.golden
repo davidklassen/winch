@@ -1,15 +1,39 @@
 usage: winch <command> [flags] [arguments]
 
-winch configures Linux servers over SSH
+winch is a server configuration tool. It describes the desired state
+of your servers in declarative YAML and provides commands to manage
+that state.
+
+  winch validate
+  winch plan
+  winch apply
 
 commands:
-  plan       show what apply would change
-  apply      show the plan, ask you to confirm it, and change the hosts
-  exec       run a command on hosts, with no plan
-  validate   check the project, without SSH or the age key
-  secret     manage the project's secrets
-  doc        show documentation for a topic or a module
-  version    show the version
+  plan       Show the changes that apply would make
+  apply      Apply the changes to the hosts
+  exec       Run a command on one or more hosts
+  validate   Check whether the project is valid
+  secret     Manage the secrets of the project
+  doc        Show documentation for a topic or a module
+  version    Show the version of winch
 
-Run winch <command> --help for the flags of a command, and winch doc
-for the documentation.
+Flags go after the command. A flag and its value are separated by a
+space or by =:
+
+  winch plan --hosts web,db1 --set vars.nginx_port=8080
+  winch plan --hosts=web,db1
+
+--set can be repeated. Any other flag can be given only once. Every
+command accepts -h and --help.
+
+exit codes:
+  0  Success
+  1  At least one host failed or was unreachable
+  3  Usage error: the command line or the project is invalid, or
+     winch apply was run non-interactively without --yes
+
+If winch exits with code 3, no host was changed. If it exits with
+code 1, some hosts may have been changed.
+
+Run winch <command> --help for more information about a command.
+Run winch doc for a list of documentation topics.

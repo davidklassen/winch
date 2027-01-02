@@ -117,12 +117,12 @@ func (r *secretRun) init() int {
 			err = writeKey(path, key)
 		}
 		if err != nil {
-			return r.fail(fmt.Errorf("make the age key %s: %w", shown, err))
+			return r.fail(fmt.Errorf("write the age key %s: %w", shown, err))
 		}
-		fmt.Fprintf(r.stdout, "made the age key %s\n", shown)
+		fmt.Fprintf(r.stdout, "generated the age key %s\n", shown)
 		ids, err = project.Identities(path, shown, r.ui)
 	} else if err == nil {
-		fmt.Fprintf(r.stdout, "uses the age key %s\n", shown)
+		fmt.Fprintf(r.stdout, "using the existing age key %s\n", shown)
 	}
 	if err != nil {
 		return r.fail(err)
@@ -131,7 +131,7 @@ func (r *secretRun) init() int {
 	for _, id := range ids {
 		public, ok := project.PublicKey(id)
 		if !ok {
-			return r.fail(fmt.Errorf("winch cannot read the public key of an age plugin key; add it to recipients in %s yourself",
+			return r.fail(fmt.Errorf("cannot read the public key of an age plugin key. Add the public key to recipients in %s by hand.",
 				recipients.File.Display))
 		}
 		if !slices.Contains(have, public) {
@@ -158,7 +158,7 @@ func (r *secretRun) init() int {
 		fmt.Fprintf(r.stdout, "added your public key to recipients in %s\n", recipients.File.Display)
 	}
 	if len(missing) > 0 && len(have) > 0 {
-		fmt.Fprintln(r.stdout, "ask someone who can read the secrets to run winch secret rekey")
+		fmt.Fprintln(r.stdout, "ask another recipient to run winch secret rekey, so that your key can decrypt the existing secrets")
 	}
 	return exitOK
 }
@@ -195,7 +195,7 @@ func (r *secretRun) recipients() ([]age.Recipient, int) {
 		return nil, r.fail(err)
 	}
 	if len(keys) == 0 {
-		return nil, r.usage(errors.New("the project has no recipients; run winch secret init"))
+		return nil, r.usage(errors.New("the project has no recipients. Run winch secret init."))
 	}
 	to, err := project.ParseRecipients(keys, r.ui)
 	if err != nil {
@@ -273,12 +273,12 @@ func readValue(ctx context.Context, stdin io.Reader, stderr io.Writer) (string, 
 	if err != nil {
 		return "", err
 	}
-	second, err := readHidden(ctx, f, stderr, "Value again: ")
+	second, err := readHidden(ctx, f, stderr, "Confirm value: ")
 	if err != nil {
 		return "", err
 	}
 	if first != second {
-		return "", errors.New("the two values differ")
+		return "", errors.New("the values do not match")
 	}
 	if first == "" {
 		return "", errEmptyValue
@@ -358,7 +358,7 @@ func (r *secretRun) decrypt(ctx context.Context, o options, stdin io.Reader) int
 		}
 		rest, ok := strings.CutPrefix(strings.TrimSpace(text), "!secret")
 		if !ok || strings.TrimLeft(rest, " \t\r\n") == rest {
-			return r.usage(errors.New("stdin is not a !secret line; give a path, or pipe in the text from !secret on"))
+			return r.usage(errors.New("expected a !secret line on stdin. Give a path, or pipe in a line that starts with !secret."))
 		}
 		file = rest
 	}
@@ -445,7 +445,7 @@ func (r *secretRun) rekey(ctx context.Context) int {
 		if n := len(f.Secrets()); n != 1 {
 			what = fmt.Sprintf("%d secrets", n)
 		}
-		fmt.Fprintf(r.stdout, "replaced %s in %s\n", what, f.Display)
+		fmt.Fprintf(r.stdout, "re-encrypted %s in %s\n", what, f.Display)
 	}
 	return exitOK
 }

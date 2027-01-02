@@ -80,7 +80,7 @@ func bootstrap(helpers map[string]Helper, marker string) string {
 	root := `set -e
 arch=$(uname -m)
 case $arch in
-` + arches.String() + `*) echo "winch has no helper for $arch; a host needs amd64 (x86_64) or arm64 (aarch64)" >&2; exit 1 ;;
+` + arches.String() + `*) echo "unsupported architecture $arch. A host must be amd64 (x86_64) or arm64 (aarch64)." >&2; exit 1 ;;
 esac
 bin=` + helper.Dir + `/bin/$sum
 if ! echo "$sum  $bin" | sha256sum -c >/dev/null 2>&1; then
@@ -98,7 +98,7 @@ exec $bin`
 	return "sh -c " + quote(`echo `+marker+`
 s=`+quote(root)+`
 [ "$(id -u)" = 0 ] && exec sh -c "$s"
-out=$(sudo -n true 2>&1) || { echo "the user $(id -un) cannot use sudo without a password: $out" >&2; exit 1; }
+out=$(sudo -n true 2>&1) || { echo "passwordless sudo is required for the user $(id -un): $out" >&2; exit 1; }
 exec sudo -n sh -c "$s"`)
 }
 
@@ -185,9 +185,9 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(st
 		case exit != nil && exit.ExitCode() == 255:
 			switch {
 			case strings.Contains(raw, "Host key verification failed") && !strings.Contains(raw, "HAS CHANGED"):
-				text = "ssh does not know the host key; accept it with ssh " + strings.Join(append(login(t), t.Name), " ")
+				text = "unknown host key. To accept it, run: ssh " + strings.Join(append(login(t), t.Name), " ")
 			case strings.Contains(raw, "Permission denied ("):
-				text = strings.TrimSuffix(text, ".") + "; if your key has a passphrase, run ssh-add"
+				text = strings.TrimSuffix(text, ".") + ". If your key has a passphrase, run ssh-add."
 			}
 			if text == "" {
 				return ErrUnreachable
@@ -196,11 +196,11 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(st
 		case text != "":
 			return errors.New(text)
 		case exit != nil && exit.ExitCode() > 0:
-			return fmt.Errorf("winch's helper on the host exited with status %d; run winch again", exit.ExitCode())
+			return fmt.Errorf("the winch helper on the host exited with status %d. Run the command again.", exit.ExitCode())
 		case err != nil:
-			return fmt.Errorf("winch's helper on the host was stopped: %w; run winch again", err)
+			return fmt.Errorf("the winch helper on the host exited unexpectedly: %w. Run the command again.", err)
 		}
-		return errors.New("winch's helper on the host was stopped; run winch again")
+		return errors.New("the winch helper on the host exited unexpectedly. Run the command again.")
 	})
 	// Text before the marker comes from the login. A piece of a long line
 	// can end inside the marker, so tail keeps the end of the text.
@@ -219,7 +219,7 @@ func Dial(ctx context.Context, t Target, helpers map[string]Helper, hide func(st
 			stdin.Close() //nolint:errcheck // wait reports the error
 			err := c.wait()
 			if text, _, _ := bytes.Cut(login, []byte("\n")); len(text) > 0 {
-				err = fmt.Errorf("ssh logged in, but the host did not run winch's command; it printed: %.200s", hide(string(text)))
+				err = fmt.Errorf("ssh logged in, but the host did not run winch's command. Output: %.200s", hide(string(text)))
 			}
 			return nil, err
 		}

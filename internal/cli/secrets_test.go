@@ -111,7 +111,7 @@ func secretHost(rng *rand.Rand, pw string) memHost {
 	}
 	results := []modtest.Result{
 		{}, {}, {}, {Code: 1}, {Code: 3, Output: "boom\nmore\n", Stderr: "warn\ntwice\n"}, {Err: helper.ErrLimit}, {Err: helper.ErrNoUser},
-		{Err: helper.ErrNoDir}, {Err: helper.ErrNotDir}, {Err: helper.ErrLink}, {Err: errors.New("winch's helper on the host was stopped; run winch again")},
+		{Err: helper.ErrNoDir}, {Err: helper.ErrNotDir}, {Err: helper.ErrLink}, {Err: errors.New("the winch helper on the host exited unexpectedly. Run the command again.")},
 	}
 	for _, script := range []string{"check " + pw, "deploy " + pw, "init " + pw + "\nsecond line", "reload", "test " + pw,
 		"true", "echo " + pw, "echo b", "in " + pw, "plain", "probe " + pw} {

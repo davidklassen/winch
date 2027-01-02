@@ -273,7 +273,7 @@ func TestRunUnreadStdin(t *testing.T) {
 func TestRunSignal(t *testing.T) {
 	c := serve(t, t.TempDir())
 	_, err := c.Run(t.Context(), "kill -9 $$", time.Minute, strings.NewReader(""), io.Discard, io.Discard)
-	if err == nil || err.Error() != "the command was killed by signal 9" {
+	if err == nil || err.Error() != "killed by signal 9" {
 		t.Errorf("got %v", err)
 	}
 }
@@ -314,7 +314,7 @@ func TestLock(t *testing.T) {
 	}
 	second := serve(t, dir)
 	err := second.Lock(t.Context(), "winch plan by bob")
-	want := fmt.Sprintf("another winch is running on this host: winch apply by alice; if that run has ended, run sudo kill %d on the host", os.Getpid())
+	want := fmt.Sprintf("another run holds the lock: winch apply by alice. If that run has ended, run sudo kill %d on the host.", os.Getpid())
 	if err == nil || err.Error() != want {
 		t.Errorf("the second run: got %v, want %s", err, want)
 	}
@@ -379,7 +379,7 @@ func TestLockRace(t *testing.T) {
 		if first == nil {
 			first = second
 		}
-		if first == nil || !strings.HasPrefix(first.Error(), "another winch is running on this host: a;") && !strings.HasPrefix(first.Error(), "another winch is running on this host: b;") {
+		if first == nil || !strings.HasPrefix(first.Error(), "another run holds the lock: a.") && !strings.HasPrefix(first.Error(), "another run holds the lock: b.") {
 			t.Fatalf("got %v, %v", first, second)
 		}
 	}
@@ -664,7 +664,7 @@ func TestLinkInUserDirectory(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(dir, "conf")); err != nil {
 		t.Fatal(err)
 	}
-	const want = "the path goes through a symbolic link that a user other than root can change"
+	const want = "the path contains a symbolic link that a non-root user can change"
 	bad := func(what string, err error) {
 		t.Helper()
 		if err == nil || err.Error() != want {
@@ -707,10 +707,10 @@ func TestLinkInUserDirectory(t *testing.T) {
 	if info, err := c.Stat(t.Context(), last); err != nil || info.Kind != "link" {
 		t.Errorf("stat of a link: got %+v, %v", info, err)
 	}
-	if _, err := c.Read(t.Context(), last); err == nil || err.Error() != "not a file" {
+	if _, err := c.Read(t.Context(), last); err == nil || err.Error() != "not a regular file" {
 		t.Errorf("read of a link: got %v", err)
 	}
-	if _, err := c.Write(t.Context(), helper.File{Path: last, Attrs: true, Mode: "0600"}, io.Discard); err == nil || err.Error() != "not a file" {
+	if _, err := c.Write(t.Context(), helper.File{Path: last, Attrs: true, Mode: "0600"}, io.Discard); err == nil || err.Error() != "not a regular file" {
 		t.Errorf("attributes of a link: got %v", err)
 	}
 	// A write puts a file in the place of the link.
@@ -853,7 +853,7 @@ func TestErrorsPassHide(t *testing.T) {
 	second := serve(t, dir)
 	second.hide = hide
 	err := second.Lock(t.Context(), "winch plan")
-	want := fmt.Sprintf("another winch is running on this host: winch apply of (secret); if that run has ended, run sudo kill %d on the host", os.Getpid())
+	want := fmt.Sprintf("another run holds the lock: winch apply of (secret). If that run has ended, run sudo kill %d on the host.", os.Getpid())
 	if err == nil || err.Error() != want {
 		t.Errorf("an error of the host: got %v, want %s", err, want)
 	}
@@ -875,10 +875,10 @@ func TestErrorsPassHide(t *testing.T) {
 		"echo 'ssh: connect to host hunter2 port 22: Connection refused' >&2; exit 255": "unreachable: ssh: connect to host (secret) port 22: Connection refused",
 		// winch matches ssh's raw text, not the filtered text, to pick the
 		// hint. The filter runs before winch trims the text.
-		"echo 'web1: Permission denied (publickey).' >&2; exit 255": "unreachable: web1: Permission (secret) (publickey); if your key has a passphrase, run ssh-add",
+		"echo 'web1: Permission denied (publickey).' >&2; exit 255": "unreachable: web1: Permission (secret) (publickey). If your key has a passphrase, run ssh-add.",
 		"echo 'bad key tail ' >&2; exit 255":                        "unreachable: bad key (secret)",
 		"echo 'sudo: hunter2' >&2; exit 1":                          "sudo: (secret)",
-		"echo " + strings.Repeat("x", 195) + "hunter2":              "ssh logged in, but the host did not run winch's command; it printed: " + strings.Repeat("x", 195) + "(secr",
+		"echo " + strings.Repeat("x", 195) + "hunter2":              "ssh logged in, but the host did not run winch's command. Output: " + strings.Repeat("x", 195) + "(secr",
 	} {
 		if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 			t.Fatal(err)
