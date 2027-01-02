@@ -13,25 +13,33 @@ import (
 
 // Resolve returns the steps of the stages that run on a host, in order.
 // The list has a place for each handler that can run: one that a step
-// names in on_change, or one that is pending. Resolve evaluates the
-// expressions of the steps, so the facts of the hosts must have been
-// read.
+// names in on_change, or one that is pending. It has a place for the
+// health check of a stage when a step of the stage runs on the host,
+// or when the check is pending. Resolve evaluates the expressions of
+// the steps, so the facts of the hosts must have been read.
 //
-// Resolve also fills pending: the handlers that are due, a note for
-// each record whose stage this run leaves out, and the records whose
-// handler cannot run.
+// Resolve also fills pending: the handlers and health checks that are
+// due, a note for each record whose stage this run leaves out, and the
+// records whose handler or health check cannot run.
 func Resolve(s *project.Scope, h *project.Host, p *project.Project, stages []*project.Stage, pending *Pending) ([]*Step, []error) {
 	r := &resolver{host: h, pending: pending}
 	var steps []*Step
 	for _, st := range stages {
 		r.stage = st
 		r.project = r.handlers(p.Handlers, nil)
-		steps = append(steps, r.list(s, st.Steps, nil, r.project)...)
-		steps = append(steps, r.places(s, p.Handlers, nil, r.project)...)
+		in := r.list(s, st.Steps, nil, r.project)
+		in = append(in, r.places(s, p.Handlers, nil, r.project)...)
+		steps = append(steps, in...)
+		if hs := r.health(s, len(in) > 0); hs != nil {
+			steps = append(steps, hs)
+		}
 	}
 	for _, rec := range pending.records {
 		// A record comes from the host, so its names pass through Hide.
-		name := "handler " + pending.host.Hide(rec.Handler)
+		name := healthTitle
+		if !rec.Healthcheck {
+			name = "handler " + pending.host.Hide(rec.Handler)
+		}
 		titled := func(st *project.Stage) bool { return st.Title == rec.Stage }
 		if slices.ContainsFunc(p.Stages, titled) && !slices.ContainsFunc(stages, titled) {
 			pending.waits = append(pending.waits, name+" waits for stage "+pending.host.Hide(rec.Stage)+", which this run leaves out")
@@ -49,12 +57,15 @@ type resolver struct {
 	errs    []error
 	project map[*project.Handler]*Handler // the handlers of the project in the stage
 	uses    []Record                      // the uses of recipes on the host
-	known   []*Handler                    // the handlers of these uses and of the stages
+	// known are the handlers of these uses and of the stages, and the
+	// health checks of the stages.
+	known []*Handler
 }
 
-// gone returns the reason why the handler of a record cannot run: its
-// stage is gone, its recipe no longer runs on the host, or the handler
-// itself is gone. It returns "" for a handler that can run.
+// gone returns the reason why the handler or the health check of a
+// record cannot run: its stage is gone, its recipe no longer runs on
+// the host, or the handler or the health check itself is gone. It
+// returns "" for one that can run.
 func (r *resolver) gone(rec Record, all []*project.Stage) string {
 	titled := func(st *project.Stage) bool { return st.Title == rec.Stage }
 	if !slices.ContainsFunc(all, titled) {
@@ -66,6 +77,9 @@ func (r *resolver) gone(rec Record, all []*project.Stage) string {
 	}
 	if slices.ContainsFunc(r.known, func(hd *Handler) bool { return hd.record.equal(rec) }) {
 		return ""
+	}
+	if rec.Healthcheck {
+		return "stage " + r.pending.host.Hide(rec.Stage) + " no longer has a health check"
 	}
 	for i, name := range rec.Recipes {
 		use := Record{Stage: rec.Stage, Recipes: rec.Recipes[:i+1]}
@@ -95,6 +109,34 @@ func (r *resolver) handlers(list []*project.Handler, blocks []*Block) map[*proje
 		r.known = append(r.known, hd)
 	}
 	return hs
+}
+
+// health returns the place of the stage's health check, or nil when the
+// check does not run on the host: the stage has no step there (runs is
+// false) and the check is not pending.
+func (r *resolver) health(s *project.Scope, runs bool) *Step {
+	hc := r.stage.Healthcheck
+	if hc == nil {
+		return nil
+	}
+	hd := &Handler{record: Record{Stage: r.stage.Title, Healthcheck: true}}
+	r.known = append(r.known, hd)
+	if r.pending.has(hd.record) {
+		r.pending.due = append(r.pending.due, hd)
+	} else if !runs {
+		return nil
+	}
+	v, err := s.Eval(hc.Command, nil)
+	if err == nil {
+		err = checkType(&module.Field{Name: "command", Type: module.Command}, v, hc.Command.Pos)
+	}
+	if err != nil {
+		r.errs = append(r.errs, prefixed(r.stage, nil, healthTitle, err))
+		return nil
+	}
+	hd.command, _ = v.Reveal().(string)
+	hd.shown = strings.Split(strings.TrimRight(v.String(), "\n"), "\n")
+	return &Step{Stage: r.stage, Title: healthTitle, Handler: hd}
 }
 
 // places returns, for the end of a recipe or a stage, the place of each

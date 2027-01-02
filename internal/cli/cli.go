@@ -225,12 +225,6 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 		if cmd.name == "exec" {
 			return runExec(ctx, p, hosts, o, stdin, stdout, stderr, helpers)
 		}
-		for _, err := range p.Unbuilt {
-			stderr.errorf("%v", err)
-		}
-		if len(p.Unbuilt) > 0 {
-			return exitUsage
-		}
 		return runPlan(ctx, cmd.name, p, hosts, stages, o, stdin, stdout, stderr, helpers)
 	}
 	return runSecret(ctx, cmd, o, stdin, stdout, stderr)

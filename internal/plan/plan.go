@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/davidklassen/winch/internal/helper"
 	"github.com/davidklassen/winch/internal/module"
@@ -16,7 +17,8 @@ import (
 	"github.com/davidklassen/winch/internal/value"
 )
 
-// Step is a step of a module, or the place where a handler runs.
+// Step is a step of a module, or the place where a handler or a health
+// check runs.
 type Step struct {
 	Stage  *project.Stage
 	Blocks []*Block // the enclosing recipes and handlers, outermost first
@@ -25,8 +27,8 @@ type Step struct {
 	Pos    value.Pos
 	module.Step
 	OnChange *Handler // the handler that the step triggers, or nil
-	// Handler is the handler that runs at this place. Such a step has no
-	// module.
+	// Handler is the handler or the health check that runs at this
+	// place. Such a step has no module.
 	Handler *Handler
 	in      *Handler // the handler that the step belongs to, or nil
 }
@@ -38,13 +40,24 @@ type Block struct {
 }
 
 // Handler is a handler of one use of a recipe, or of the project in one
-// stage.
+// stage. The health check of a stage is a Handler too: winch records it
+// before a change and runs it at its place, like a handler. It has a
+// command and no steps.
 type Handler struct {
 	Steps  []*Step
 	record Record
 	block  *Block
 	named  bool // a step that runs on the host has it as on_change
+	// command is the command of a health check, with the real values of
+	// its secrets. shown are its lines as the plan shows them.
+	command string
+	shown   []string
 }
+
+const healthTitle = "health check"
+
+// Health reports whether the step is the place of a health check.
+func (s *Step) Health() bool { return s.Handler != nil && s.Handler.record.Healthcheck }
 
 func (hd *Handler) ofProject() bool { return len(hd.record.Recipes) == 0 }
 
@@ -71,8 +84,8 @@ func prefixed(stage *project.Stage, blocks []*Block, title string, err error) er
 }
 
 // Line is a line of the plan of a host: a step that is not ok, a handler
-// that will run, a pending handler that cannot run, or a note. The step
-// of the last two has only a title.
+// or a health check that will run, a pending one that cannot run, or a
+// note. The step of the last two has only a title.
 type Line struct {
 	Step  *Step
 	Mark  byte // +, ~, -, ?, or !; 0 for a note
@@ -177,7 +190,7 @@ func (c *checker) list(steps []*Step) {
 			c.step(s)
 		case c.due[s.Handler]:
 			c.at(s)
-			c.add(s, Line{Mark: '!'})
+			c.add(s, Line{Mark: '!', Under: s.Handler.shown})
 			c.list(s.Handler.Steps)
 		}
 	}
@@ -271,7 +284,7 @@ func (p *Plan) Text(name func(indent, name string), line func(indent string, l L
 		}
 		open = s.Blocks
 		line(indent(open, depth), l)
-		if s.Handler != nil {
+		if s.Handler != nil && s.Handler.block != nil {
 			// The line of a handler is also the heading of its block, so
 			// name is not called for it.
 			open = append(slices.Clip(open), s.Handler.block)
@@ -280,8 +293,8 @@ func (p *Plan) Text(name func(indent, name string), line func(indent string, l L
 }
 
 // Changes reports whether the plan has a change. Every line is one,
-// except a command that runs every time, a handler that cannot run,
-// or a note.
+// except a command that runs every time, a handler or a health check
+// that cannot run, or a note.
 func (p *Plan) Changes() bool {
 	for _, l := range p.Lines {
 		if !l.Every && l.Step.Stage != nil {
@@ -305,18 +318,20 @@ type applier struct {
 	ctx     context.Context
 	p       *Plan
 	h       module.Host
+	health  *Handler // the health check of the stage, or nil
 	changes int
 }
 
-// Apply runs the steps of one stage on the host, and the handlers that
-// are due in it. It checks each step again right before it changes it.
-// It calls at before it checks a step, and line for each line of
-// output. line gets the step and its change. The change is nil for a
-// planned step that is already in place.
+// Apply runs the steps of one stage on the host, then the handlers that
+// are due in it, and then its health check when that is due. It checks
+// each step again right before it changes it. It calls at before it
+// checks a step, and line for each line of output. line gets the step
+// and its change. The change is nil for a planned step that is already
+// in place, and for a health check that passed.
 //
-// Apply first removes the records of the pending handlers that cannot
-// run. It calls line with a nil change for each of them; the step of
-// such a line has only a title.
+// Apply first removes the records of the pending handlers and health
+// checks that cannot run. It calls line with a nil change for each of
+// them; the step of such a line has only a title.
 //
 // Apply returns the number of changes and the error that stopped the host.
 func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, at func(*Step), line func(*Step, *module.Change)) (int, error) {
@@ -334,6 +349,11 @@ func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, a
 	}
 	a := &applier{ctx: ctx, p: p, h: h}
 	for _, s := range p.steps {
+		if s.Stage == stage && s.Health() {
+			a.health = s.Handler
+		}
+	}
+	for _, s := range p.steps {
 		if s.Stage != stage || s.Handler != nil && !p.due[s.Handler] {
 			continue
 		}
@@ -346,17 +366,25 @@ func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, a
 					return a.changes, err
 				}
 			}
-			if err := a.ran(hd); err != nil {
+			var err error
+			if s.Health() {
+				err = a.wait(stage.Healthcheck, hd.command)
+			} else {
+				c = &module.Change{Mark: '!'}
+			}
+			if err == nil {
+				err = a.ran(hd)
+			}
+			if err != nil {
 				return a.changes, prefixed(s.Stage, s.Blocks, s.Title, err)
 			}
-			c = &module.Change{Mark: '!'}
 		} else {
 			var err error
 			if c, err = a.step(s); err != nil {
 				return a.changes, err
 			}
 		}
-		if c != nil || p.planned[s] {
+		if c != nil || p.planned[s] || s.Health() {
 			line(s, c)
 		}
 		if c != nil && !c.Every {
@@ -367,12 +395,12 @@ func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, a
 }
 
 // step checks a module step again and applies its change, after it
-// records the handler that the step triggers. It returns a nil change
-// when the step is already in place.
+// records the handler that the step triggers and the health check of
+// the stage. It returns a nil change when the step is already in place.
 func (a *applier) step(s *Step) (*module.Change, error) {
 	c, err := s.Check(a.ctx, a.h)
-	if err == nil && c != nil && s.OnChange != nil {
-		err = a.trigger(s.OnChange)
+	if err == nil && c != nil {
+		err = a.trigger(s.OnChange, a.health)
 	}
 	if err == nil && c != nil {
 		err = c.Apply(a.ctx, a.h)
@@ -383,20 +411,77 @@ func (a *applier) step(s *Step) (*module.Change, error) {
 	return c, nil
 }
 
-// trigger records a handler as pending, before the change of the step
-// that triggers it.
-func (a *applier) trigger(hd *Handler) error {
-	a.p.due[hd] = true
-	if a.p.pending.has(hd.record) {
+// trigger records handlers and health checks as pending, before the
+// change of the step that triggers them. It skips a nil one.
+func (a *applier) trigger(hds ...*Handler) error {
+	write := false
+	for _, hd := range hds {
+		if hd == nil {
+			continue
+		}
+		a.p.due[hd] = true
+		if !a.p.pending.has(hd.record) {
+			a.p.pending.records = append(a.p.pending.records, hd.record)
+			write = true
+		}
+	}
+	if !write {
 		return nil
 	}
-	a.p.pending.records = append(a.p.pending.records, hd.record)
 	return a.p.pending.write(a.ctx)
 }
 
-// ran removes the record of a handler that ran. Two uses of a recipe
-// with the same name share a record: it stays until the handlers of
-// both ran.
+// wait runs the command of a health check, with one second between
+// the end of a run and the start of the next. It returns when the
+// command has passed for the time in stable, at once when the shell
+// cannot run the command, and with an error when the timeout ends. The
+// timeout also stops a run of the command. The error then shows the
+// last run that ended.
+func (a *applier) wait(hc *project.Healthcheck, command string) error {
+	deadline := time.Now().Add(hc.Timeout)
+	var passing time.Time // when the command first passed after its last failure
+	// last says how the last run ended.
+	last := errors.New("the command did not finish")
+	late := func() error {
+		if last == nil {
+			return fmt.Errorf("passed, but not for %s within %s", hc.StableText, hc.TimeoutText)
+		}
+		return fmt.Errorf("did not pass within %s: %w", hc.TimeoutText, last)
+	}
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return late()
+		}
+		code, output, err := a.h.Run(a.ctx, helper.Command{Script: command, Limit: left})
+		now := time.Now()
+		switch {
+		case errors.Is(err, helper.ErrLimit):
+			return late()
+		case err != nil || code == 126 || code == 127:
+			return module.CommandError("", code, output, err)
+		case code != 0:
+			passing, last = time.Time{}, module.CommandError("", code, output, nil)
+		default:
+			last = nil
+			if passing.IsZero() {
+				passing = now
+			}
+		}
+		if !passing.IsZero() && now.Sub(passing) >= hc.Stable {
+			return nil
+		}
+		select {
+		case <-a.ctx.Done():
+			return a.ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// ran removes the record of a handler that ran, or of a health check
+// that passed. Two uses of a recipe with the same name share a record:
+// it stays until the handlers of both ran.
 func (a *applier) ran(hd *Handler) error {
 	delete(a.p.due, hd)
 	for o := range a.p.due {

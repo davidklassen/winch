@@ -318,6 +318,8 @@ func TestLoadErrors(t *testing.T) {
 		// Stages: healthcheck
 		{"stable not shorter", map[string]string{"winch.yaml": "name: a\nstages:\n  - steps: []\n    healthcheck: {command: x, stable: 60s}\n"},
 			nil, []string{"winch.yaml:4:39: stable 60s is not shorter than timeout 60s"}},
+		{"stable not shorter than a given timeout", map[string]string{"winch.yaml": "name: a\nstages:\n  - steps: []\n    healthcheck: {command: \"\", stable: 2m, timeout: 90s}\n"},
+			nil, []string{"winch.yaml:4:28: command is empty", "winch.yaml:4:40: stable 2m is not shorter than timeout 90s"}},
 		{"healthcheck reads", map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\nstages:\n  - steps: [{probe: {path: /a}}]\n    healthcheck: {command: !tpl 'nc {{ vars.port }}'}\n"},
 			nil, []string{"winch.yaml:5:40: vars.port has no value on h1; set it in vars, or limit the step with hosts"}},
 
@@ -405,7 +407,7 @@ handlers:
 	}
 	st := p.Stages[1]
 	if st.Parallelism != 1 || st.Healthcheck.Command.Str != "curl -sf http://localhost/" ||
-		st.Healthcheck.Stable.String() != "10s" || st.Healthcheck.Timeout.String() != "1m0s" {
+		st.Healthcheck.Stable.String() != "10s" || st.Healthcheck.Timeout.String() != "1m0s" || st.Healthcheck.TimeoutText != "60s" {
 		t.Errorf("stage %+v %+v", st, st.Healthcheck)
 	}
 	step := p.Stages[0].Steps[0]
@@ -480,22 +482,6 @@ func TestStageTitle(t *testing.T) {
 	p = mustLoad(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - {steps: []}\n"})
 	if p.Stages[0].Title != "1" {
 		t.Errorf("got %q", p.Stages[0].Title)
-	}
-	if len(p.Unbuilt) != 0 {
-		t.Errorf("unbuilt %v", p.Unbuilt)
-	}
-}
-
-// Stages: winch loads a healthcheck, and plan and apply cannot run it yet.
-func TestHealthcheckNotBuilt(t *testing.T) {
-	p := mustLoad(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - steps: []\n    healthcheck: {command: x}\n  - {steps: [], healthcheck: {command: y}}\n"})
-	var got []string
-	for _, err := range p.Unbuilt {
-		got = append(got, err.Error())
-	}
-	want := "winch.yaml:4:5: healthcheck: not implemented|winch.yaml:5:17: healthcheck: not implemented"
-	if strings.Join(got, "|") != want {
-		t.Errorf("got %q", got)
 	}
 }
 

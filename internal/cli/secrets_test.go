@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"filippo.io/age"
 
@@ -113,7 +114,7 @@ func secretHost(rng *rand.Rand, pw string) memHost {
 		{Err: helper.ErrNoDir}, {Err: helper.ErrNotDir}, {Err: helper.ErrLink}, {Err: errors.New("winch's helper on the host was stopped; run winch again")},
 	}
 	for _, script := range []string{"check " + pw, "deploy " + pw, "init " + pw + "\nsecond line", "reload", "test " + pw,
-		"true", "echo " + pw, "echo b", "in " + pw, "plain"} {
+		"true", "echo " + pw, "echo b", "in " + pw, "plain", "probe " + pw} {
 		h.Commands[script] = results[rng.IntN(len(results))]
 	}
 	h.WriteErr = []error{nil, nil, nil, helper.ErrNoUser, helper.ErrNoGroup, errors.New("read-only file system")}[rng.IntN(6)]
@@ -126,6 +127,11 @@ func secretHost(rng *rand.Rand, pw string) memHost {
 // has nothing to hide: a message that winch builds from the real value
 // of a secret shows in the output and fails the test.
 func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
+	// The wait for a health check that fails takes no real time.
+	synctest.Test(t, outputIsTheSameForEachSecretValue)
+}
+
+func outputIsTheSameForEachSecretValue(t *testing.T) {
 	id, err := age.GenerateHybridIdentity()
 	if err != nil {
 		t.Fatal(err)
@@ -135,6 +141,7 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 	encrypted := []string{encrypt(t, id, secrets[0]), encrypt(t, id, secrets[1])}
 	failed := 0  // the runs with a host that failed in apply
 	handled := 0 // the runs with a handler in the plan, in a line of apply, or in an error
+	checked := 0 // the runs with a health check in the plan, in a line of apply, or in an error
 	for seed := range uint64(300) {
 		var outputs []string
 		var stages string
@@ -153,6 +160,9 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 				for range rng.IntN(4) {
 					step := secretSteps[rng.IntN(len(secretSteps))]
 					b.WriteString("      - " + strings.ReplaceAll(step, "\n", "\n      ") + "\n")
+				}
+				if rng.IntN(2) == 0 {
+					b.WriteString("    healthcheck: {command: !tpl \"probe {{ vars.pw }}\", timeout: 3s}\n")
 				}
 			}
 			stages = b.String()
@@ -180,6 +190,9 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 		if strings.Contains(outputs[0], "handler ") {
 			handled++
 		}
+		if strings.Contains(outputs[0], "health check") {
+			checked++
+		}
 		if outputs[0] != outputs[1] {
 			t.Fatalf("seed %d: the output depends on the value of the secret:\n%s\n%s\nwith the other value:\n%s", seed, stages, outputs[0], outputs[1])
 		}
@@ -190,5 +203,8 @@ func TestOutputIsTheSameForEachSecretValue(t *testing.T) {
 	}
 	if handled < 30 {
 		t.Errorf("the output has a handler in %d runs of 300", handled)
+	}
+	if checked < 30 {
+		t.Errorf("the output has a health check in %d runs of 300", checked)
 	}
 }

@@ -80,6 +80,8 @@ A project has steps or stages, not both. The keys of a stage:
                 written under hosts, and starts the next one when one
                 is done. With 1, winch updates one web server at a
                 time and stops at the first one that fails.
+  healthcheck   a command that must pass on a host after the stage
+                changed it. See "Health checks" below.
 
 Each stage needs its own name. A name cannot be a number, and it
 cannot contain commas or spaces.
@@ -96,6 +98,83 @@ The plan shows the steps of each host by stage:
 With --stages web, winch plan and winch apply work on the stage web
 only. With several names, such as --stages web,db, the stages still
 run in the order of the project.
+
+Health checks
+
+A health check tells winch whether a host still works after a stage
+changed it: whether the web server answers, or the database takes
+connections. Together with parallelism, it stops a bad change at the
+first host.
+
+  stages:
+    - name: web
+      steps: !include web.yaml
+      parallelism: 1
+      healthcheck: {command: curl -sf http://localhost/, stable: 10s}
+
+winch runs the command on the host once a second until it exits
+with 0. The command runs like the command of a cmd step: through
+sh -e, as root. The keys of healthcheck:
+
+  command   required; text or !tpl
+  stable    how long the command must keep passing. winch keeps
+            running it once a second for this long. If it fails, the
+            time starts over. Default: 0s, so one pass is enough.
+  timeout   how long the whole check can take, stable included.
+            After that the host fails. Default: 60s. stable must be
+            shorter than timeout.
+
+The check runs on a host only after the stage changed something
+there. A cmd step without creates or unless runs on every apply, and
+so does its stage's health check. The plan does not show the check.
+apply prints one line when it has passed. With parallelism, the next
+host starts only after that:
+
+  web1.shop.com: web: health check passed
+
+When the check does not pass in time, the host fails. The error ends
+with the exit status of the last run, and with what the command
+printed:
+
+  web1.shop.com: web: health check: did not pass within 60s: exit status 7
+
+When the command passes, but has not kept passing for the time in
+stable when the timeout ends:
+
+  web1.shop.com: web: health check: passed, but not for 10s within 60s
+
+When the shell cannot find or run the command, the host fails at
+once. winch does not wait for the timeout:
+
+  web1.shop.com: web: health check: exit status 127: /dev/fd/3: 1: curll: not found
+
+When winch apply stops on a host after a change and before the check
+has passed, the check stays pending on that host. The next plan shows
+it with its command, even when no step changes:
+
+  web1.shop.com
+    web
+      ! health check
+          curl -sf http://localhost/
+
+Fix what was wrong and run winch apply again. apply runs the check
+after the steps of its stage. With parallelism, the hosts with a
+pending check start first.
+
+A pending check belongs to its stage. When you leave that stage out
+with --stages, the check does not run, and the plan reminds you of it:
+
+  health check waits for stage web, which this run leaves out
+
+When the project no longer has the stage or its healthcheck, the
+pending check cannot run. The plan says which of the two is gone:
+
+  ! health check will not run: stage web is no longer in the project
+  ! health check will not run: stage web no longer has a health check
+
+apply then forgets the pending check and says so:
+
+  web1.shop.com: pending health check removed
 
 When a host fails
 
@@ -154,7 +233,7 @@ A host needs:
 winch does its work on a host as root, through a helper that it sends
 there. It keeps the helper and its state in /var/lib/winch, which only
 root can read. To remove winch from a host, delete /var/lib/winch.
-Handlers that are still pending are lost.
+Handlers and health checks that are still pending are lost.
 
 Only one plan or apply can run on a host at a time. A second one fails
 on that host and says who runs the first. exec works at any time.
@@ -576,7 +655,7 @@ The mark in front of a step says what apply would do:
   +  create
   ~  change
   -  remove
-  !  run a command or a handler
+  !  run a command, a handler, or a pending health check
   ?  not known yet; see below
 
 Handlers
@@ -605,6 +684,10 @@ apply removes the handler from the host.
 
 You gave --stages, and the handler belongs to a stage that is not in
 the list. The handler runs when you apply that stage.
+
+A health check that has not passed yet is pending too. The plan shows
+it like a pending handler, with the same two lines when it cannot run
+or has to wait (winch doc stages).
 
 Commands
 
@@ -734,6 +817,11 @@ doc handlers). When the project no longer has the handler, apply
 prints:
 
   web1.shop.com: pending handler reload removed
+
+In a stage with a health check, winch prints a line when the check
+has passed (winch doc stages):
+
+  web1.shop.com: web: health check passed
 
 When a step fails
 
