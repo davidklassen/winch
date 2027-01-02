@@ -208,7 +208,7 @@ func (c *checker) step(s *Step) {
 			// are not two steps that manage one path: after the first
 			// one, the path is as the step wants it.
 			if s.in == nil || !s.in.ofProject() || o.in == s.in || o.Pos != s.Pos {
-				fail(fmt.Errorf("the %s step at %s manages %s too", o.Module, o.Pos, path.Shown))
+				fail(fmt.Errorf("%s is already managed by the %s step at %s", path.Shown, o.Module, o.Pos))
 			}
 			return
 		}

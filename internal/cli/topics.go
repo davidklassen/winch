@@ -2,55 +2,70 @@ package cli
 
 const docProject = `project
 
-The project is winch.yaml in the directory where you run winch. For
-example:
+A project is a directory with a winch.yaml file. winch loads the
+project from the working directory. This winch.yaml is a complete
+project:
 
   name: shop
   hosts:
-    web1.shop.com: {groups: [web]}
-  vars: {domain: shop.com}
-  steps: !include steps.yaml
-  handlers: !include handlers.yaml
+    web1.shop.com:
+  steps:
+    - file: {path: /etc/motd, content: "Welcome to shop.com\n"}
 
-Its keys:
+To check the project, see the changes, and apply them, run:
 
-  name         the name of the project; required
-  hosts        the hosts and their groups (winch doc hosts)
-  groups       variables for the hosts of a group (winch doc hosts)
-  vars         variables for every host (winch doc values)
-  steps        what to do on the hosts (winch doc steps)
-  stages       steps split into stages that run one after the other;
-               use it in place of steps (winch doc stages)
-  handlers     steps that run after a change (winch doc handlers)
-  recipients   the age public keys that can decrypt the secrets (winch
-               doc secrets)
-  ssh_config   an SSH config file that ssh reads instead of
-               ~/.ssh/config; it can Include ~/.ssh/config
+  winch validate
+  winch plan
+  winch apply
 
-name can only contain letters, digits, ".", "_", and "-", and cannot
-start with ".". Two projects that change the same host need different
+Top-level keys:
+
+  name         The name of the project. Required.
+  hosts        The hosts to configure, and the groups each host is
+               in. See winch doc hosts.
+  groups       Variables for the hosts of a group. See winch doc
+               hosts.
+  vars         Variables for every host. See winch doc values.
+  steps        The steps to run on each host. See winch doc steps.
+  stages       Steps split into stages that run one after the other.
+               The steps and stages keys are mutually exclusive. See
+               winch doc stages.
+  handlers     Steps that run only when a step notifies them. See
+               winch doc handlers.
+  recipients   The age public keys that can decrypt the secrets of
+               the project. See winch doc secrets.
+  ssh_config   An SSH configuration file to use instead of
+               ~/.ssh/config. It can Include ~/.ssh/config.
+
+The name must contain only letters, digits, ".", "_", and "-", and
+cannot begin with ".". State on a host is stored under the project
+name, so two projects that manage the same host must have different
 names.
 
-!include <path> puts the content of another YAML file in place of a
-value. It works for any value:
+Use !include <path> to include another YAML file. It can be used in
+place of any value, and works as if the content of the file had been
+written there:
 
   steps:
     - recipe: !include recipes/nginx.yaml
       vars: {nginx_port: 8080}
 
-A relative path, in !include or anywhere else in a project file, is
-relative to the file that it is written in.
+Relative paths are resolved relative to the directory of the file
+that contains them, not to the working directory. This applies to
+!include and to every other path in a project file.
 
 YAML
 
-Project files are YAML 1.2, so yes, no, on, and off are text, not
-booleans. Unknown keys, duplicate keys, and merge keys (<<) are errors.
-A duration is written as 90s, 10m, or 1h30m.
+Project files are YAML 1.2. The only booleans are true and false:
+yes, no, on, and off are strings. Unknown keys, duplicate keys, and
+merge keys (<<) are errors. A duration is a number with a unit, such
+as 90s or 10m. Units can be combined, as in 1h30m.
 
-Tip: staging and production
+Staging and production
 
-A project has one set of hosts. To manage staging and production, make
-a project for each, and include the files they share:
+A project has one set of hosts. To keep staging and production
+separate, use one project for each environment and include the files
+they have in common:
 
   staging/winch.yaml   steps: !include ../steps.yaml
   prod/winch.yaml      steps: !include ../steps.yaml
@@ -58,10 +73,10 @@ a project for each, and include the files they share:
 
 const docStages = `stages
 
-Without stages, each host runs all its steps and does not wait for the
-other hosts. Use stages when some hosts must be done before others
-start, such as the database before the web servers. Every host
-finishes a stage before any host starts the next one.
+By default, each host runs all its steps, and the hosts run in
+parallel. Use stages when some hosts must finish before others start,
+for example the database before the web servers. A stage must
+complete on every host before the next stage begins.
 
   stages:
     - steps: !include base.yaml
@@ -69,24 +84,31 @@ finishes a stage before any host starts the next one.
       steps: !include web.yaml
       parallelism: 1
 
-A project has steps or stages, not both. The keys of a stage:
+In this example, every host runs the steps of base.yaml first. The
+stage web then runs on one host at a time.
 
-  name          optional; the plan and the messages show it, and
-                --stages selects stages by it. A stage without a name
-                shows as its number.
-  steps         required
-  parallelism   how many hosts winch changes at one time. Default:
-                all. winch takes the hosts in the order they are
-                written under hosts, and starts the next one when one
-                is done. With 1, winch updates one web server at a
-                time and stops at the first one that fails.
-  healthcheck   a command that must pass on a host after the stage
-                changed it. See "Health checks" below.
+The steps and stages keys are mutually exclusive in a project. A
+stage has these keys:
 
-Each stage needs its own name. A name cannot be a number, and it
-cannot contain commas or spaces.
+  name          Optional. The name of the stage, shown in the plan
+                and in messages. --stages selects stages by name. A
+                stage without a name is shown as its number.
+  steps         Required. The list of steps. See winch doc steps.
+  parallelism   The maximum number of hosts that run the stage in
+                parallel. Must be at least 1. Defaults to all hosts.
+                The next host starts as soon as a host finishes.
+                Hosts with a pending health check for the stage start
+                first, then the rest, each in the order they are
+                listed under hosts. With 1, the web servers are
+                updated one at a time, and no further host starts
+                after one fails.
+  healthcheck   A command that must succeed on a host after the stage
+                has changed it. See "Health checks" below.
 
-The plan shows the steps of each host by stage:
+Stage names must be unique. A name cannot be a number and cannot
+contain spaces or commas.
+
+The plan groups the steps of each host by stage:
 
   web1.shop.com
     1
@@ -95,16 +117,17 @@ The plan shows the steps of each host by stage:
       nginx
         ~ file /etc/nginx/nginx.conf
 
-With --stages web, winch plan and winch apply work on the stage web
-only. With several names, such as --stages web,db, the stages still
-run in the order of the project.
+To plan or apply only some stages, pass --stages with a
+comma-separated list of names, such as --stages web,db. The selected
+stages run in the order they are defined in the project, not in the
+order given on the command line.
 
 Health checks
 
-A health check tells winch whether a host still works after a stage
-changed it: whether the web server answers, or the database takes
-connections. Together with parallelism, it stops a bad change at the
-first host.
+A health check tells winch how to test that a host still works after
+a stage has changed it: that the web server responds, or that the
+database accepts connections. Combined with parallelism, it stops a
+bad change at the first host.
 
   stages:
     - name: web
@@ -112,86 +135,89 @@ first host.
       parallelism: 1
       healthcheck: {command: curl -sf http://localhost/, stable: 10s}
 
-winch runs the command on the host once a second until it exits
-with 0. The command runs like the command of a cmd step: through
-sh -e, as root. The keys of healthcheck:
+The command is run on the host repeatedly, with one second between
+attempts, until it exits with status 0. In this example, it must then
+keep succeeding for 10 seconds. It runs like the command of a cmd
+step: through sh -e, as root. A health check has these keys:
 
-  command   required; text or !tpl
-  stable    how long the command must keep passing. winch keeps
-            running it once a second for this long. If it fails, the
-            time starts over. Default: 0s, so one pass is enough.
-  timeout   how long the whole check can take, stable included.
-            After that the host fails. Default: 60s. stable must be
-            shorter than timeout.
+  command   Required. The command to run, as a string or a !tpl.
+  stable    The minimum time, such as 10s or 2m, that the command
+            must keep succeeding before the check passes. A failure
+            resets the timer. Defaults to 0s (one success is enough).
+  timeout   The maximum time for the whole check, including stable.
+            A command that is still running at that point is killed.
+            Must be greater than stable. Defaults to 60s.
 
-The check runs on a host only after the stage changed something
-there. A cmd step without creates or unless runs on every apply, and
-so does its stage's health check. The plan does not show the check.
-apply prints one line when it has passed. With parallelism, the next
-host starts only after that:
+The check runs on a host only if the stage has changed something on
+it. A cmd step without creates or unless runs on every apply, and so
+does the health check of its stage. The check is not shown in the
+plan. When it passes, winch apply prints one line. With parallelism,
+the next host starts only after that:
 
   web1.shop.com: web: health check passed
 
-When the check does not pass in time, the host fails. The error ends
-with the exit status of the last run, and with what the command
-printed:
+If the check does not pass within the timeout, the host fails. The
+error ends with the exit status of the last attempt, followed by its
+output:
 
   web1.shop.com: web: health check: did not pass within 60s: exit status 7
 
-When the command passes, but has not kept passing for the time in
-stable when the timeout ends:
+If the last attempt succeeded, but the command has not kept
+succeeding for the stable time, the error is:
 
   web1.shop.com: web: health check: passed, but not for 10s within 60s
 
-When the shell cannot find or run the command, the host fails at
-once. winch does not wait for the timeout:
+If the shell cannot find or execute the command (exit status 127 or
+126), the host fails immediately, without waiting for the timeout:
 
   web1.shop.com: web: health check: exit status 127: /dev/fd/3: 1: curll: not found
 
-When winch apply stops on a host after a change and before the check
-has passed, the check stays pending on that host. The next plan shows
-it with its command, even when no step changes:
+If winch apply stops on a host after a change but before the check
+has passed, the check is left pending on that host. The next plan
+shows it with its command, even if no step has changes:
 
   web1.shop.com
     web
       ! health check
           curl -sf http://localhost/
 
-Fix what was wrong and run winch apply again. apply runs the check
-after the steps of its stage. With parallelism, the hosts with a
-pending check start first.
+Fix the problem and run winch apply again. The pending check runs
+after the steps and handlers of its stage. With parallelism, the
+hosts with a pending check for the stage start first.
 
-A pending check belongs to its stage. When you leave that stage out
-with --stages, the check does not run, and the plan reminds you of it:
+A pending check belongs to its stage. If --stages excludes that
+stage, the check does not run, and the plan prints a note:
 
-  health check waits for stage web, which this run leaves out
+  health check waits for stage web, which is not selected
 
-When the project no longer has the stage or its healthcheck, the
-pending check cannot run. The plan says which of the two is gone:
+If the stage or its healthcheck has been removed from the project,
+the pending check cannot run. The plan shows which one is missing:
 
   ! health check will not run: stage web is no longer in the project
   ! health check will not run: stage web no longer has a health check
 
-apply then forgets the pending check and says so:
+winch apply then discards the pending check and prints:
 
   web1.shop.com: pending health check removed
 
 When a host fails
 
-The hosts that already work on the stage finish it. In a stage with
-parallelism, no new host starts. No later stage starts either. winch
-reports every host that still had changes to make:
+The other hosts that are already running the stage finish it. In a
+stage with parallelism, the remaining hosts are not started. Later
+stages do not run. Every host that still has steps to run is reported
+as not started:
 
   app1.shop.com: not started: web1.shop.com failed in stage web
 
-winch does not undo the stages that are done. Fix the problem and run
-winch apply again.
+winch does not roll back the stages that have completed. Fix the
+problem and run winch apply again.
 `
 
 const docHosts = `hosts
 
-hosts lists the servers that winch configures. A group is a name for
-several hosts.
+The hosts key in winch.yaml lists the servers that winch manages.
+Groups let you select several hosts by one name and set variables for
+all of them.
 
   hosts:
     web1.shop.com: {groups: [web]}
@@ -201,59 +227,79 @@ several hosts.
   groups:
     web: {vars: {worker_count: 8}}
 
-A host can have:
+Each key under hosts is the name of a host. A host accepts these
+keys, all optional:
 
-  address   where to connect. Default: the name of the host.
-  user      the login user. Default: from the SSH config.
-  groups    the groups it is in
-  vars      variables for this host only (winch doc values)
+  address   The DNS name or IP address to connect to. Defaults to the
+            name of the host.
+  user      The user to log in as. Defaults to the user that ssh
+            chooses: User in your SSH config, or your local user
+            name.
+  groups    A list of the groups the host is in.
+  vars      Variables for this host only. See winch doc values.
 
-winch uses your ssh and your SSH config: ~/.ssh/config, or the file in
-ssh_config. It looks up the name of the host there, so the port, the
-key, and the other settings go in the SSH config. --user sets the login
-user for all hosts of one run.
+Groups
 
-ssh asks no questions during a run. Before the first run:
+A host is put in a group by naming the group in its groups list. This
+is the reverse of an Ansible inventory, where each group lists its
+hosts. A group exists as soon as one host names it. Groups are not
+declared anywhere else.
 
-  - accept the key of each host: run ssh <host> once
-  - add a key that has a passphrase to the agent: run ssh-add
+The top-level groups key does not define groups or their members. It
+only sets variables for the hosts of a group, so a group without
+variables needs no entry there. In the example above, web1.shop.com
+and mail.shop.com are in the group web and get worker_count. The
+groups db and mail have no variables and no entry.
 
-winch gives up on a host that does not answer within 45 seconds. winch
-ignores ControlMaster, forwarding, and RemoteCommand in your SSH
-config.
+A host and a group cannot have the same name. Names cannot contain
+spaces, commas, or control characters.
 
-A host needs:
+--hosts and the hosts field of a step accept a comma-separated list
+of host and group names, such as web,db1. A group name selects every
+host in the group.
+
+SSH
+
+winch connects with the ssh on your machine, and uses your SSH config
+(~/.ssh/config, or the file set in ssh_config), your keys, and your
+agent. The name of the host is matched against the SSH config, so set
+the port, the identity file, and other options there. --user
+overrides the login user for all hosts of a run.
+
+ssh runs in batch mode: it never prompts for a password, a
+passphrase, or host key confirmation. Before the first run:
+
+  - add the host key of each host to known_hosts: run ssh <host> once
+  - add a key that has a passphrase to the SSH agent: run ssh-add
+
+Connecting to a host times out after 15 seconds. A connection that
+stops responding is closed after 45 seconds. ControlMaster,
+forwarding, and RemoteCommand in your SSH config are ignored.
+
+Host requirements
 
   - Linux on amd64 (x86_64) or arm64 (aarch64)
   - sh, coreutils, and gzip
-  - sudo without a password, when the login user is not root
-  - a login that runs commands: no command= in authorized_keys, and no
-    nologin shell
+  - passwordless sudo (NOPASSWD) for the login user, unless it is root
+  - shell access for the login user: no command= in authorized_keys,
+    and no nologin shell
 
-winch does its work on a host as root, through a helper that it sends
-there. It keeps the helper and its state in /var/lib/winch, which only
-root can read. To remove winch from a host, delete /var/lib/winch.
-Handlers and health checks that are still pending are lost.
+winch runs on a host as root, through a helper that it copies to the
+host. The helper and winch's state are stored in /var/lib/winch,
+which is readable only by root. To remove winch from a host, delete
+/var/lib/winch. Pending handlers and health checks are lost with it.
 
-Only one plan or apply can run on a host at a time. A second one fails
-on that host and says who runs the first. exec works at any time.
-
-A host joins a group through its groups list. The top-level groups key
-only sets variables for a group, so a group without variables needs no
-entry there.
-
-A host and a group cannot have the same name. A name cannot contain
-commas or spaces.
-
---hosts and the hosts field of a step take a list of host and group
-names, such as web,db1. A group name selects every host in the group.
+winch plan and winch apply lock each host they run on, so only one
+of them can run on a host at a time. If another run holds the lock,
+the second run fails on that host and reports who holds it. winch
+exec does not take the lock and can run at any time.
 `
 
 const docSteps = `steps
 
-steps is a list. winch runs it on each host from top to bottom. A
-step uses one module, such as file or cmd, or one recipe (winch doc
-recipes).
+The steps key in winch.yaml is a list of steps. On each host they run
+in order, from top to bottom. A step uses one module, such as file or
+cmd, or one recipe. See winch doc recipes.
 
   steps:
     - file: {path: /etc/motd, content: "Welcome\n"}
@@ -261,41 +307,46 @@ recipes).
       cmd: {command: systemctl reload nginx}
       hosts: web
 
-Next to its module, a step can have:
+In addition to its module, a step accepts these fields:
 
-  name        shown in the plan. Default: the module and its main
-              field, such as file /etc/motd.
-  hosts       the hosts it runs on, such as web,db1. Default: all.
-  when        an !expr; the step runs only when it is true
-  loop        a list, or an !expr that returns one; the step runs once
-              for each element, and reads it as item
-  on_change   the handler to run when the step changes something
-              (winch doc handlers)
-  vars        variables for the recipe, in a recipe step
+  name        A label for the step, shown in the plan. Defaults to
+              the module and its main field, such as file /etc/motd.
+  hosts       A comma-separated list of host and group names, such as
+              web,db1. The step runs only on these hosts. Defaults to
+              all hosts.
+  when        An !expr. The step runs only if it evaluates to true.
+  loop        A list, or an !expr that returns one. The step runs
+              once for each element, which is available as item.
+  on_change   The handler to notify when the step changes something.
+              See winch doc handlers.
+  vars        Variables to pass to the recipe. Only valid in a recipe
+              step.
 
-For example, on hosts in the group admin, add two users:
+For example, to add two users on the hosts of the group admin:
 
   - user: {name: !expr item, groups: [sudo]}
     when: !expr '"admin" in host.groups'
     loop: [alice, bob]
 
-when is checked once, before loop, so it cannot read item. This differs
-from Ansible. To skip some elements, filter the list:
+The when expression is evaluated once, before the loop, so it cannot
+reference item. In Ansible, when is evaluated for each item. To skip
+some elements, filter the list instead:
 
   loop: !expr 'filter(vars.users, .active)'
 
-With loop, the handler runs once, even when several elements changed
-something.
+With loop, the handler runs only once, regardless of how many
+elements changed something.
 
-A recipe step can have name, hosts, when, and vars, but not loop or
-on_change. Its when and vars cannot read the defaults of the recipe.
+A recipe step accepts name, hosts, when, and vars, but not loop or
+on_change. Its when and vars cannot reference the defaults of the
+recipe.
 `
 
 const docHandlers = `handlers
 
-Use a handler for work that must follow a change, such as a reload
-after a new config. A handler runs once at the end, however many steps
-changed.
+A handler is a list of steps that runs only after a change, for
+example a reload after a config file changes. A handler runs once,
+regardless of how many steps notify it.
 
   steps:
     - file: {path: /etc/nginx/sites-available/app, template: app.conf}
@@ -304,68 +355,74 @@ changed.
     reload:
       - cmd: {command: systemctl reload nginx}
 
-on_change names a handler. winch looks for it in the step's recipe
-first, then in the project. A cmd step without creates or unless runs
-on every apply, and so does its handler.
+In this example, nginx is reloaded at the end of the run if the step
+changes the file.
 
-A recipe's handler runs when the recipe is done. A project's handler
-runs at the end of the stage, even when a step inside a recipe
-triggered it. Without stages, that is the end of the run.
+A step notifies a handler with on_change, which takes the name of
+the handler. The name is looked up in the recipe of the step first,
+then in the project. A cmd step without creates or unless runs on
+every apply, and so does its handler.
 
-Handlers run in the order they are written, whichever step changed
-first. When one must come before another, such as daemon-reload before
-restart, write it first.
+A handler of a recipe runs when the recipe has finished. A handler of
+the project runs at the end of the stage, even if a step inside a
+recipe notified it. Without stages, that is the end of the run.
 
-A handler step cannot use a recipe or have on_change. To do two things
-in a row, put both steps in one handler.
+Handlers run in the order they are defined, not in the order they are
+notified. If one must run before another, such as daemon-reload
+before restart, define it first.
 
-A recipe step has no on_change. Put on_change on the steps inside the
-recipe.
+A step of a handler cannot use a recipe and cannot have on_change. To
+run several commands one after the other, put the steps in the same
+handler.
 
-The plan shows a handler that will run, with its steps. apply prints
-one line when the handler has run:
+A recipe step cannot have on_change. Set on_change on the individual
+steps inside the recipe.
+
+The plan shows each handler that will run, with its steps. winch
+apply prints one line after the handler has run:
 
   web1.shop.com: nginx: ! handler reload
 
 When a run stops
 
-When a run stops after a step changed something and before its handler
-ran, winch remembers the handler on the host. The next apply runs it,
-and the plan shows it even when nothing else changes.
+If a run stops after a step has changed something but before its
+handler has run, the config is changed but the service is not
+reloaded. The handler is left pending on the host. The next apply
+runs it, and the plan shows it even if nothing else changes.
 
-winch runs the handler as it is written in the project now, not as it
-was when the run stopped. So you can fix a handler that failed and
-run winch apply again. The handler still runs after the steps, so a
-step that you add to repair the host runs before it.
+A pending handler runs as it is defined in the project now, not as it
+was defined when the run stopped. If a handler failed, fix it and run
+winch apply again. The handler still runs after the steps, so a step
+that you add to repair the host runs before it.
 
-A pending handler belongs to the stage that triggered it. When you
-leave that stage out with --stages, the handler does not run, and the
-plan reminds you of it:
+A pending handler belongs to the stage in which it was notified. If
+--stages excludes that stage, the handler does not run, and the plan
+prints a note:
 
-  handler reload waits for stage web, which this run leaves out
+  handler reload waits for stage web, which is not selected
 
-It runs the next time you apply that stage.
+The handler runs the next time that stage is applied.
 
-After a stop, a handler can run once more than needed. Write handlers
-that are safe to run twice.
+After a run that stopped, a handler may run once more than necessary,
+so handlers must be idempotent.
 
-When the project no longer has the handler, its recipe, or its stage,
-a pending handler cannot run. The plan says why, and apply removes the
-handler from the host:
+If the handler or its stage is no longer in the project, or its
+recipe no longer runs on the host, a pending handler cannot run. The
+plan shows the reason, and winch apply discards the pending handler:
 
   ! handler reload will not run: it is no longer in the project
   ! handler reload will not run: stage web is no longer in the project
   ! handler reload will not run: recipe nginx no longer runs on this host
 
-To run the work anyway, run its command with winch exec.
+To run its command anyway, use winch exec.
 `
 
 const docRecipes = `recipes
 
-A recipe is a group of steps that you can use many times, each time
-with its own values. It usually has its own file, with its steps, its
-handlers, and the defaults of its variables. For example, an nginx
-site:
+A recipe (a role in Ansible) is a reusable list of steps that takes
+variables. It is usually kept in its own file, together with its
+handlers and the defaults of its variables. For example, a recipe for
+an nginx site:
 
   # recipes/site.yaml
   vars:
@@ -377,7 +434,7 @@ site:
     reload:
       - cmd: {command: systemctl reload nginx}
 
-A step uses it with recipe:
+A step uses the recipe with the recipe key and passes values in vars:
 
   steps:
     - recipe: !include recipes/site.yaml
@@ -385,243 +442,288 @@ A step uses it with recipe:
     - recipe: !include recipes/site.yaml
       vars: {site: blog.shop.com, port: 8080}
 
-The plan shows the steps of a recipe under the name of its file, here
-site. Give the recipe step a name to tell two uses apart: name: blog
-shows as site: blog.
+In the plan, the steps of a recipe are shown under the name of its
+file, here site. To tell two uses of a recipe apart, give the recipe
+step a name: with name: blog, it is shown as site: blog.
 
-Unlike an Ansible role, a recipe runs each time you use it, even twice
-on one host. Its handlers run each time too, when the recipe is done
-(winch doc handlers).
+Unlike an Ansible role, a recipe runs every time it is used, even
+twice on the same host. Its handlers also run each time, at the end
+of the recipe. See winch doc handlers.
 `
 
 const docValues = `values
 
-A variable can be set in six places. A later place wins:
+A variable can be set in six places. They are listed in order of
+precedence, from lowest to highest. A later one overrides an earlier
+one:
 
   1. the vars of a recipe: its defaults
   2. the vars of the project
-  3. the vars of a group; for a host in two groups, the group later in
-     its groups list wins
+  3. the vars of a group. For a host in several groups, a group later
+     in its groups list takes precedence.
   4. the vars of a host
-  5. the vars of a recipe step, for that one use
-  6. --set vars.<name>=<value>, read as YAML
+  5. the vars of a recipe step, for that one use of the recipe
+  6. --set vars.<name>=<value>. The value is parsed as YAML.
 
-A later value replaces the whole value: maps and lists do not merge.
+The value with the highest precedence replaces the others whole: maps
+and lists are not merged.
 
-vars can also be a list of maps, applied in order:
+The vars key can also be a list of maps. The maps are processed in
+order, and a later map overrides an earlier one:
 
   vars:
     - !include ../common.yaml
     - {domain: staging.shop.com}
 
-You do not declare variables. Set one, and read it as vars.<name>. A name
-can only contain lowercase letters, digits, and _, and cannot start
-with a digit.
+Variables are not declared. Set a variable in any of these places and
+reference it as vars.<name>. A variable name can only contain
+lowercase letters, digits, and underscores, and cannot begin with a
+digit.
 
-Only the steps and handlers of a recipe see its defaults.
+The defaults of a recipe are visible only to the steps and handlers
+of that recipe.
 
-A variable can be an !expr or a !tpl that reads other variables:
+The value of a variable can be an !expr or a !tpl that references
+other variables:
 
   vars:
     domain: shop.com
     url: !tpl https://{{ vars.domain }}/
 
-Write the name after vars in full: vars.users works, and vars[item] and
-keys(vars) are errors. Keys inside a value can be computed:
-vars.users[item].
+The name after vars must be written literally: vars.users is valid,
+but vars[item] and keys(vars) are errors. A key inside a value can be
+dynamic, as in vars.users[item].
 
-winch validate reports a variable that a step reads and that has no
-value on a host, and a variable that nothing reads:
+winch validate reports a variable that a step references but that is
+not set on a host, and a variable that is set but unused:
 
-  recipes/nginx.yaml:12:9: vars.nginx_port has no value on web1.shop.com; set it in vars, or limit the step with hosts
-  winch.yaml:8:5: nothing reads vars.ngnix_port; did you mean nginx_port?
+  recipes/nginx.yaml:12:9: vars.nginx_port is not set on web1.shop.com. Set it in vars, or limit the step with hosts.
+  winch.yaml:8:5: vars.ngnix_port is unused. Did you mean nginx_port?
 `
 
 const docExpressions = `expressions
 
-!expr <expression> returns a value of any type. !tpl <template> returns
-text. Without a tag, {{ }} is plain text.
+A value tagged !expr is an expression and evaluates to a value of any
+type. A value tagged !tpl is a template and is rendered to a string.
+An untagged string is used verbatim, so {{ }} in it is not rendered.
 
   when: !expr host.facts.os.version == "13"
   path: !tpl /etc/nginx/sites-available/{{ vars.nginx_site }}
   peers: !expr 'filter(hosts, "web" in .groups && .name != host.name)'
 
-Expressions are written in expr (https://expr-lang.org). Templates, in
-!tpl and in template files, are text with {{ }} blocks, as in
-expr-template. They are not Jinja2. {{ expression }} prints a value.
-{{ if x }}, {{ else }}, {{ for x in list }}, and {{ end }} control the
-text.
+Expressions are written in expr (https://expr-lang.org). Templates,
+both !tpl values and template files, use the syntax of expr-template,
+not Jinja2. Text outside {{ }} is copied to the output unchanged. A
+{{ expression }} block is replaced with the value of the expression.
+The control structures are {{ if x }}, {{ else }},
+{{ for x in list }}, and {{ end }}.
 
-Expressions read:
+The following names are available in an expression:
 
-  vars    the variables for this host and this use of a recipe
-  host    the current host: name, address, groups, vars, facts
-  hosts   every host of the project, in order, each like host
-  item    the current element of a loop
+  vars    The variables in scope: those of the current host and,
+          inside a recipe, those of the recipe.
+  host    The current host: name, address, groups, vars, facts.
+  hosts   A list of all hosts of the project, in the order they are
+          listed under hosts. Each element has the same keys as host.
+  item    The current element, in a step with loop.
 
-host.vars has the variables of the project, the groups, the host, and
---set, without the variables of any recipe.
+The host.vars map contains the variables set for the project, for the
+groups of the host, for the host, and with --set. Variables of a
+recipe are not included.
 
-A missing map key reads as nil. A template prints nil as <nil>, a list
-as [a 2], and a map as map[a:x b:1]. keys, values, and toPairs return
-the entries of a map sorted by key.
+A key that is not present in a map evaluates to nil. In a template,
+nil is printed as <nil>, a list as [a 2], and a map as map[a:x b:1].
+The functions keys, values, and toPairs return the entries of a map
+sorted by key, so the result is the same on every run.
 
-An error in an expression fails that host. The other hosts go on.
+When an expression returns an error, the host fails and the run
+continues on the other hosts.
 
-winch adds these functions:
+In addition to the built-in functions of expr, winch provides:
 
-  quote(s)        s quoted for sh
-  pgquote(s)      s as a PostgreSQL string: E'...'
-  mysqlquote(s)   s as a MySQL or MariaDB string: '...'. It is wrong
-                  when the SQL mode has NO_BACKSLASH_ESCAPES.
-  json(v)         v as JSON; it does not escape <, >, and &
+  quote(s)        Returns s quoted as one word for a POSIX shell.
+  pgquote(s)      Returns s as a PostgreSQL string literal: E'...'.
+  mysqlquote(s)   Returns s as a MySQL or MariaDB string literal:
+                  '...'. Backslashes are doubled, which is wrong when
+                  the SQL mode includes NO_BACKSLASH_ESCAPES.
+  json(v)         Returns v encoded as JSON. <, >, and & are not
+                  escaped.
 
-now() and $env are not available.
+The expr built-ins now() and $env are not available.
 `
 
 const docFacts = `facts
 
-Expressions read the facts of a host as host.facts.<name>:
+Facts are properties of a host that winch gathers from the host
+itself. In an expression, reference a fact as host.facts.<name>:
 
-  os.id, os.version, os.codename   "debian", "13", "trixie"
-                                   or "ubuntu", "24.04", "noble"
-  os.arch                          "amd64"
-  reboot_required                  false
-  ssh.ed25519, ssh.ecdsa, ssh.rsa  the host's public key, or ""
-  net.ipv4, net.ipv6               the address of the default route, or ""
+  os.id                            OS identifier: "debian", "ubuntu"
+  os.version                       OS version: "13", "24.04"
+  os.codename                      Release code name: "trixie", "noble"
+  os.arch                          Architecture: "amd64" or "arm64"
+  reboot_required                  true if the host has the file
+                                   /var/run/reboot-required
+  ssh.ed25519, ssh.ecdsa, ssh.rsa  The host's public SSH key of that
+                                   type, or "" if it has none
+  net.ipv4, net.ipv6               The host's address on its default
+                                   route, or "" if it has none
 
-There are no other facts. os.version is text: compare it with "13",
-not 13.
+This is the complete list. The os.version fact is a string, so
+compare it with "13", not 13.
 
-winch reads the facts of each host once, when the run starts. When an
-expression reads the facts of other hosts, winch connects to every host
-of the project, even with --hosts, so every host must be reachable.
+Facts are gathered once per host, at the start of the run. If an
+expression references the facts of other hosts, winch connects to
+every host of the project, including the hosts that --hosts excludes,
+and all of them must be reachable.
 `
 
 const docSecrets = `secrets
 
-To add a secret:
+A secret is a value in winch.yaml that is encrypted with age
+(https://age-encryption.org). To add one:
 
-  winch secret init                       make your age key and add its
-                                          public key to recipients
-  winch secret encrypt vars.db_password   type the value; winch writes it
-                                          into winch.yaml
+  winch secret init                       generate your age key and add
+                                          its public key to recipients
+  winch secret encrypt vars.db_password   enter the value, which is
+                                          stored encrypted in winch.yaml
   winch plan                              the plan shows it as (secret)
 
-A secret is a value encrypted with age (https://age-encryption.org) for
-each public key in recipients:
+A secret is encrypted to every public key listed under the
+recipients key, and every recipient can decrypt it:
 
   recipients: [age1...]
   vars:
     db_password: !secret YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSB...
 
-winch decrypts secrets with the age key in ~/.config/winch/age.key, or
-in the file that WINCH_AGE_KEY names. A key of an age plugin, such as
-age-plugin-yubikey, works too. Keep a copy of your age key. When every
-age key is lost, nobody can decrypt the secrets.
+The age key
 
-To give a colleague access, ask them to run winch secret init. Then
-someone who can already read the secrets runs winch secret rekey.
-Until then, the colleague's runs fail with:
+Secrets are decrypted with your age key. The default key file is
+~/.config/winch/age.key. Set WINCH_AGE_KEY to use another file. A
+plugin key, such as a key of age-plugin-yubikey, can be used if the
+plugin is in PATH.
 
-  your age key cannot read the secrets of this project;
-  ask someone who can read them to run winch secret rekey
+Back up your age key. There is no way to recover a lost key, and once
+every recipient's key is lost, the secrets cannot be decrypted.
 
-rekey encrypts every secret again, in winch.yaml and in the files that
-it includes, for the public keys that are in recipients now.
+winch plan, winch apply, and winch exec decrypt the secrets, so they
+require the age key when the project has secrets. winch validate does
+not.
 
-To take access away, delete the public key from recipients and run
-winch secret rekey.
-
-plan, apply, and exec need the key when the project has secrets.
-validate does not.
-
-A YubiKey asks for a touch for each secret when a run starts. To touch
-it once, make the key with:
+With a YubiKey, a touch is required for each secret when a run
+starts. To touch it only once, generate the key with the cached touch
+policy:
 
   age-plugin-yubikey --generate --touch-policy cached
+
+Adding and removing recipients
+
+To add a recipient, ask them to run winch secret init, which adds
+their public key to recipients. Then an existing recipient runs winch
+secret rekey. Until then, the new recipient's runs fail with:
+
+  your age key cannot decrypt the secrets of this project. Ask another
+  recipient to run winch secret rekey.
+
+winch secret rekey re-encrypts every secret, in winch.yaml and in the
+files it includes, for the current recipients.
+
+To remove a recipient, delete their public key from recipients and
+run winch secret rekey.
+
+A removed recipient can still decrypt the old versions of the secrets
+in git history. Re-encrypting is not a substitute for rotating the
+secrets: change the passwords and keys themselves, then encrypt the
+new values.
 
 Changing and reading a secret
 
   winch secret encrypt vars.api_key < key.txt   encrypt a value from a
-                                                 file or a pipe
-  winch secret generate vars.db_password        encrypt a new random
-                                                 password
-  winch secret decrypt vars.db_password         print the value
+                                                file or a pipe
+  winch secret generate vars.db_password        generate and encrypt a
+                                                random password
+  winch secret decrypt vars.db_password         decrypt and print the
+                                                value
 
-The path is the keys that lead to the value, from the top of
-winch.yaml, joined by dots:
+<path> is a dot-separated list of keys, starting at the top level of
+winch.yaml:
 
   winch secret encrypt vars.envfiles.app.API_KEY
   winch secret encrypt 'hosts["db1.shop.com"].vars.db_password'
 
-A key that has a dot goes in brackets and quotes, and the path in
-single quotes.
+A key that contains a dot must be written in brackets and double
+quotes, as in the second example. Put the whole path in single quotes
+so that the shell passes it unchanged.
 
-winch replaces the value at the path. If the last key is not in the
-file yet, winch adds it; the keys before it must be there. The file
-keeps its comments and its layout.
+The value at the path is replaced. If the last key does not exist, it
+is added, but the keys before it must exist. Comments and formatting
+in the rest of the file are preserved.
 
-When a key on the path is an !include, the path goes on in the
-included file, and winch writes that file. The output says which:
+If a key on the path is an !include, the path continues in the
+included file, and the secret is written to that file. The output
+names the file that was changed:
 
   $ winch secret encrypt vars.smtp_password
   replaced vars.smtp_password in ../common.yaml
 
-When vars is a list of maps, winch changes the last map that sets the
-variable, because that map wins. A new variable goes into the last
-map.
+If the vars key is a list of maps, the variable is replaced in the
+last map that sets it, because the last value takes precedence. A new
+variable is added to the last map.
 
-A path cannot go into a map in braces, such as app: {API_KEY: x}.
-Write its keys on their own lines first:
+A path cannot go into a map in flow style, such as app: {API_KEY: x}.
+Write each key on its own line first:
 
   app:
     API_KEY: x
 
-Without a path, encrypt and generate print the !secret line, and
-decrypt reads such a line from stdin.
+If <path> is omitted, the encrypt and generate commands print the
+!secret line instead of storing it, and the decrypt command reads a
+!secret line from standard input.
 
 Secrets in output
 
-winch prints (secret) in place of each secret: in the plan, in the
-output of apply, in errors, and in the output of commands. It looks
-for the exact value, so it does not hide a secret that a command
-prints in another form, such as base64.
+Secrets are masked in the plan, in the output of apply, in error
+messages, and in the output of commands. Each one is shown as
+(secret). Only exact matches are masked: a transformed copy that a
+command prints, such as the base64-encoded value, is not.
 
-A value made from a secret is also a secret: a template that includes
-one, or the result of an if that tests one. A value of --set is not a
-secret.
+A value derived from a secret is also a secret: a template that
+includes one, or the result of an if that tests one. A value given
+with --set is never a secret.
 
-winch exec on one host does not hide secrets when its output goes to a
-pipe or a file.
+winch exec on a single host does not mask secrets when its output is
+piped or redirected to a file. The output of the command is passed
+through unchanged.
 
-When an expression that reads a secret fails, winch shows only the
-file, line, and column:
+If an expression that references a secret fails, its error message is
+not shown, because the message could contain the value. Only the
+file, line, and column are reported:
 
-  winch.yaml:5:12: the expression reads a secret, so its error is not shown
+  winch.yaml:5:12: the error is hidden because the expression references a secret
 
-In a diff, a line looks the same before and after when only its
-secret changed. winch marks the new line:
+In a diff, a line in which only the secret changed looks the same
+before and after, so the new line is marked:
 
   ~ file /etc/app/env
       @@ -2 +2 @@
       -API_KEY=(secret)
       +API_KEY=(secret) (secret value changed)
 
-To show such a diff, winch keeps a copy of each file that has
-secrets, with the secrets taken out, in /var/lib/winch on the host.
-When someone edited the file by hand, winch cannot tell whether a
-changed line holds a secret, and shows:
+To produce such a diff, a copy of each file that contains secrets is
+kept in /var/lib/winch on the host, with the secrets removed. If the
+file was edited by hand, winch cannot tell whether a changed line
+contains a secret, and the line is shown as:
 
-  -(line hidden: may hold a secret)
+  -(line hidden: may contain a secret)
 
-winch cannot hide a secret that is no longer in the project. An old
-password in a file that winch did not write shows in the diff.
+Only the secrets that are in the project can be masked. An old
+password in a file that winch did not write appears in the diff in
+plain text.
 `
+
 const docPlan = `plan
 
-winch plan shows what winch apply would change. It does not change
-your hosts.
+winch plan shows the changes that winch apply would make. It does not
+make any changes to your hosts.
 
   $ winch plan
   web1.shop.com
@@ -641,125 +743,136 @@ your hosts.
 
   3 hosts: 2 to change, 1 unchanged
 
-The plan lists the steps that would change something, by host and by
-recipe, and by stage when the project has stages (winch doc stages).
-Steps and hosts with nothing to change are left out. A change to a
-file is shown as a diff.
+The plan lists the steps that would make a change, grouped by host
+and recipe, and by stage if the project has stages. See winch doc
+stages. Unchanged steps and hosts are not shown. A change to the
+content of a file is shown as a unified diff. The last line is a
+summary of all hosts.
 
-Under a step, the plan shows the details that apply will use: the
-user and dir of a command, the validate command of a file, and the
-owner, group, mode, and new directories of a new file.
+The lines under a step show the settings that apply will use: the
+user and working directory of a command, the validate command of a
+file, the owner, group, and mode that will be set, and the
+directories that will be created for a new file.
 
-The mark in front of a step says what apply would do:
+Each step is preceded by a symbol that indicates what apply would do:
 
   +  create
   ~  change
   -  remove
   !  run a command, a handler, or a pending health check
-  ?  not known yet; see below
+  ?  unknown until apply; see Commands
 
 Handlers
 
-When a step with on_change will change something, the plan shows its
-handler too, at the place where the handler will run:
+If a step with on_change would make a change, the handler that it
+notifies is shown too, at the point where it will run:
 
   ~ file /etc/nginx/nginx.conf
       ...
   ! handler reload
       ! cmd systemctl reload nginx
 
-A handler that an earlier run triggered and did not run is still
-pending (winch doc handlers). The plan shows it in the same way, even
-when no step changes, and counts its host as "to change".
+A handler that was notified in an earlier run but has not run yet is
+still pending. See winch doc handlers. The plan shows it the same
+way, even if no step changes, and counts its host as "to change".
 
-The plan can show two other lines for a pending handler, at the top
-of its host. Neither of them makes the host "to change".
+Two other lines can appear for a pending handler, at the top of its
+host. Neither of them counts the host as "to change".
 
   ! handler reload will not run: it is no longer in the project
 
-The project no longer has the handler, its recipe, or its stage.
-apply removes the handler from the host.
+The handler or its stage is no longer in the project, or its recipe
+no longer runs on the host. winch apply discards the pending handler.
 
-  handler reload waits for stage web, which this run leaves out
+  handler reload waits for stage web, which is not selected
 
-You gave --stages, and the handler belongs to a stage that is not in
-the list. The handler runs when you apply that stage.
+The run is limited with --stages, and the handler belongs to a stage
+that is not selected. It runs the next time that stage is applied.
 
-A health check that has not passed yet is pending too. The plan shows
-it like a pending handler, with the same two lines when it cannot run
-or has to wait (winch doc stages).
+A health check that has not passed yet is also pending. It is shown
+like a pending handler, with the same two lines if it cannot run or
+must wait. See winch doc stages.
 
 Commands
 
-winch cannot tell what a command will change. This has two effects on
-the plan.
+winch cannot predict what a command will change, because a command
+can do anything.
 
-A cmd step without creates or unless runs on every apply. The plan
-shows it with "runs every time" and does not count it as a change, so
-a host that has only such steps is unchanged.
+A cmd step without creates or unless runs on every apply. It is shown
+with "runs every time" and is not counted as a change, so a host with
+only such steps is unchanged.
 
-A cmd step with creates or unless runs once, when it is needed, and
-can change a file that a later step looks at. When such a command
-will run, the plan cannot say what the later step will do, and shows
-it with ? and "known after" the command. apply works it out when it
-gets there. This affects file steps without content and cmd steps
-with creates or unless.
+A cmd step with creates or unless runs only when it is needed. When
+it does run, it may change a file that a later step depends on, so
+the result of that later step is unknown until apply. The later step
+is shown as ? with "known after" and the command. This applies to
+file steps without content and to cmd steps with creates or unless.
 
-A cmd step with unless also shows ? after an earlier step that has a
-change, because winch cannot run the unless command on a host that
-does not have that change yet.
+A cmd step with unless is also shown as ? if an earlier step has a
+change, because its unless command would run against a host that does
+not have that change yet.
 
-Every other step is compared with the host as it is now. So after a
-command that will run, the plan can be wrong about a later step: its
-diff can be out of date, and so can the handlers that the plan shows.
-apply checks each step again before it changes anything, and runs the
-handlers of the steps that really change.
+All other steps are compared with the current state of the host.
+After a command that will run, the plan can therefore be wrong about
+a later step: its diff may be out of date, and so may the handlers
+shown. winch apply checks each step again before it changes anything,
+and runs the handlers of the steps that actually change.
 
 Errors
 
-When winch cannot work out a step, it goes on with the rest and prints
-the errors after the plan, so one run shows you all of them:
+If winch encounters an error in a step, it continues with the
+remaining steps and prints all errors after the plan:
 
-  web2.shop.com: nginx: file /etc/nginx/nginx.conf: templates/nginx.conf:14:9: vars.worker_count has no value
+  web2.shop.com: nginx: file /etc/nginx/nginx.conf: templates/nginx.conf:14:9: vars.worker_count is not set on web2.shop.com
 
   3 hosts: 1 to change, 1 unchanged, 1 failed
 
-winch plan then exits with 1. winch apply does not start while a host
-has an error.
+A host with an error is counted as failed, and its plan is not shown.
+winch plan then exits with code 1, and winch apply does not start
+while any host has an error.
 
-It is an error when two steps on one host manage the same file.
+It is an error for two steps on the same host to manage the same
+file.
 
-In scripts
+Use in scripts
 
-With --exit-code, winch plan exits with 2 when there is something to
-change. A script can then tell no changes (0) from changes (2) and
-from an error (1). The plan goes to stdout and errors go to stderr.
+With --exit-code, the exit code tells a script whether there is
+anything to change:
+
+  0  No changes
+  1  An error
+  2  Changes
+
+The plan is written to stdout. Errors and progress are written to
+stderr.
 
 Progress and colors
 
-While winch works, it shows on stderr what each host does: connecting,
-sending the helper, or a step. When the step runs a command, the last
-line of its output follows. At a terminal, each busy host has one
-status line under the output:
+While winch plan runs, progress is reported on stderr: for each host,
+whether it is connecting, sending the helper, or working on a step.
+If the step runs a command, the last line of its output is appended.
+When stdout and stderr are both terminals, each busy host has one
+status line below the output:
 
   ⠼ db1.shop.com: postgres: file /etc/postgresql/17/main/pg_hba.conf (0:02)
 
-When stderr goes to a pipe or a file, winch prints a line for a host
-that has been at one step for 30 seconds, and again every 30 seconds:
+Otherwise, a line is printed for a host that has spent 30 seconds on
+one step, and again every 30 seconds:
 
   db1.shop.com: sending the helper: still running (30s)
 
-At a terminal, the output has colors. NO_COLOR=1 turns them off, and
-TERM=dumb turns off the colors and the status lines.
+Colors are used only when the output is a terminal. To disable them,
+set NO_COLOR to any non-empty value. TERM=dumb disables both the
+colors and the status lines.
 
-Ctrl-C stops the plan. winch prints "interrupted" and no plan, and
-exits with 1.
+If the plan is interrupted with Ctrl-C, winch prints "interrupted"
+instead of the plan and exits with code 1.
 `
 
 const docApply = `apply
 
-winch apply shows the plan, asks you to confirm it, and then changes
-the hosts.
+winch apply shows the plan, prompts for confirmation, and then makes
+the changes on the hosts.
 
   $ winch apply
   web1.shop.com
@@ -773,67 +886,70 @@ the hosts.
 
   3 hosts: 1 changed, 2 unchanged
 
-Answer y or yes to go on. Any other answer cancels: winch prints
-"nothing changed" and exits with 0. When the plan shows no step, winch
-does not ask.
+Answer y or yes to apply the changes. Any other answer cancels the
+run: winch prints "nothing changed" and exits with code 0. If the
+plan has nothing to apply, winch exits without prompting.
 
-A script or a CI job has no terminal to answer in. Pass --yes to apply
-without asking:
+In a script or a CI job, pass --yes to apply without prompting:
 
   winch apply --yes
 
-Without a terminal and without --yes, winch prints the plan and stops
-with exit code 3.
+When winch apply runs non-interactively without --yes, it prints the
+plan and exits with code 3. No host is changed.
 
-When a host has an error in the plan, winch apply changes no host. It
-prints the plan and the errors. Its last line says how many hosts
-failed:
+If a host has an error in the plan, apply does not start on any host.
+The plan and the errors are printed, and the last line gives the
+number of failed hosts:
 
   apply did not start: 2 hosts failed in the plan
 
-winch then exits with 1. Fix the host, or leave it out with --hosts.
+winch then exits with code 1. Fix the error, or limit the run to the
+other hosts with --hosts.
 
 While apply runs
 
-winch works on all hosts at the same time. On each host it runs the
-steps in order and prints a line for each change as it makes it. In a
-project with stages, every host finishes a stage before any host
-starts the next one, and each line names the stage (winch doc stages).
+By default, apply runs on all hosts in parallel. On each host, the
+steps run in order, and a line is printed for each change as it is
+made. In a project with stages, all hosts finish a stage before any
+host starts the next one, and each line includes the name of the
+stage. See winch doc stages.
 
-winch shows what each host does, as it does for the plan (winch doc
-plan). For a step that runs a command, the last line that the command
-printed follows:
+Progress is reported in the same way as for the plan. See winch doc
+plan. For a step that runs a command, the last line of the command's
+output is appended:
 
   db1.shop.com: postgres: cmd make install: still running (60s): CC main.o
 
-A host can change between the plan and your answer. So winch checks
-each step again right before it runs it, and does what the host needs
-at that moment. When a step needs no change any more, winch prints
-"already in place", and does not run its handler.
+A host can change between the plan and your confirmation, so each
+step is checked again immediately before it runs. If a step no longer
+needs a change, winch prints "already in place" and does not notify
+its handler.
 
-winch prints one line for a handler, when the handler has run. When a
-run stops before that, the next winch apply runs the handler (winch
-doc handlers). When the project no longer has the handler, apply
-prints:
+A handler is reported with one line, after it has run. If the run
+stops before that, the handler stays pending and runs on the next
+winch apply. See winch doc handlers. If the handler is no longer in
+the project, apply prints:
 
   web1.shop.com: pending handler reload removed
 
-In a stage with a health check, winch prints a line when the check
-has passed (winch doc stages):
+In a stage with a health check, a line is printed when the check
+passes. See winch doc stages.
 
   web1.shop.com: web: health check passed
 
-When a step fails
+Failures
 
-winch stops work on that host and goes on with the others. It prints
-the error at once. For a command, the output of the command follows,
-up to its last 64 KiB:
+When a step fails, winch stops executing steps on that host and
+continues on the other hosts. The error is printed immediately. For a
+command, the output of the command follows, limited to its last
+64 KiB:
 
   web1.shop.com: nginx: cmd nginx -t: exit status 1: nginx: [emerg] unknown directive "worker_conections"
     nginx: configuration file /etc/nginx/nginx.conf test failed
   db1.shop.com: unreachable: ssh: connect to host db1.shop.com port 22: Connection timed out
 
-At the end, winch lists the hosts that did not finish:
+At the end of the run, the hosts that did not finish are listed, and
+winch exits with code 1:
 
   web1.shop.com: failed after 2 changes
   web2.shop.com: failed, no changes
@@ -841,16 +957,20 @@ At the end, winch lists the hosts that did not finish:
   app1.shop.com: not started
   app2.shop.com: interrupted after 3 changes
 
-not started means that winch changed nothing on the host, because
-another host failed first (winch doc stages).
+"not started" means that the remaining steps of the host were not
+started, because another host failed first. See winch doc stages.
 
-winch does not undo the changes it made before a failure. Fix the
-problem and run winch apply again. It skips the steps that are done,
-and runs the handlers that are pending.
+winch does not roll back the changes made before a failure. After you
+fix the problem, run winch apply again: steps that are already in the
+desired state are skipped, and pending handlers run.
 
-Ctrl-C stops all hosts and the commands that run on them. Hosts that
-wait for their turn or for the next stage do not start. winch lists
-each of these hosts as interrupted. SIGTERM and SIGHUP do the same as
-Ctrl-C, so a cancelled CI job ends this way too. Ctrl-C while winch
-makes the plan prints "interrupted, nothing changed".
+Interrupts
+
+If apply is interrupted with Ctrl-C, the commands that are running on
+the hosts are stopped, and hosts that are waiting for their turn or
+for the next stage are not started. Each of these hosts is listed as
+interrupted. SIGTERM and SIGHUP are handled the same way as Ctrl-C,
+so a cancelled CI job ends the same way. If apply is interrupted
+while the plan is being made, winch prints "interrupted, nothing
+changed".
 `

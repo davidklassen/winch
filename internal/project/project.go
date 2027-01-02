@@ -200,14 +200,14 @@ func (l *loader) fields(v *value.Value, what string, keys ...string) bool {
 
 func (l *loader) text(v *value.Value, what string) string {
 	if v.Kind != value.String {
-		l.errorf(v.Pos, "%s must be text, not %s", what, v.Describe())
+		l.errorf(v.Pos, "%s must be a string, not %s", what, v.Describe())
 	}
 	return v.Str
 }
 
 func (l *loader) texts(v *value.Value, what string) []string {
 	if v.Kind != value.List {
-		l.errorf(v.Pos, "%s must be a list of text values, not %s", what, v.Describe())
+		l.errorf(v.Pos, "%s must be a list of strings, not %s", what, v.Describe())
 		return nil
 	}
 	var out []string
@@ -225,9 +225,9 @@ func (l *loader) duration(v *value.Value, what string) (time.Duration, bool) {
 	}
 	if d < 0 {
 		// A timeout of zero is an error too.
-		rule := "0 or more"
+		rule := "at least 0"
 		if what == "timeout" {
-			rule = "more than 0"
+			rule = "greater than 0"
 		}
 		l.errorf(v.Pos, "%s must be %s, not %s", what, rule, v.Str)
 		return 0, false
@@ -271,7 +271,7 @@ func (l *loader) project(v *value.Value) {
 				}
 				switch {
 				case !publicKey(r.Str):
-					l.errorf(r.Pos, "%s is not an age public key", r.Str)
+					l.errorf(r.Pos, "%q is not an age public key", r.Str)
 				case first == nil:
 					first = r
 				case PostQuantum(r.Str) != PostQuantum(first.Str) && !mixed:
@@ -320,7 +320,7 @@ func (l *loader) project(v *value.Value) {
 			}
 			if n := s.Get("name"); n != nil && n.Kind == value.String {
 				if line, ok := seen[st.Name]; ok {
-					l.errorf(n.Pos, "two stages have the name %s, first at line %d", st.Name, line)
+					l.errorf(n.Pos, "duplicate stage name %q, first defined at line %d", st.Name, line)
 				}
 				seen[st.Name] = n.Pos.Line
 			}
@@ -343,7 +343,7 @@ func (l *loader) hosts(v *value.Value) {
 	defer func() {
 		for _, g := range groups {
 			if slices.ContainsFunc(l.p.Hosts, func(h *Host) bool { return h.Name == g.Str }) {
-				l.errorf(g.Pos, "%s is a host and a group", g.Str)
+				l.errorf(g.Pos, "group %q has the same name as a host", g.Str)
 			}
 		}
 	}()
@@ -399,9 +399,9 @@ func (l *loader) groups(v *value.Value) {
 	for _, e := range v.Map {
 		if !slices.Contains(names, e.Key) {
 			if s := value.Suggest(e.Key, names); s != "" {
-				l.errorf(e.KeyPos, "no host is in group %s; did you mean %s?", e.Key, s)
+				l.errorf(e.KeyPos, "no host is in group %q. Did you mean %q?", e.Key, s)
 			} else {
-				l.errorf(e.KeyPos, "no host is in group %s", e.Key)
+				l.errorf(e.KeyPos, "no host is in group %q", e.Key)
 			}
 		}
 		g := &Group{Name: e.Key}
@@ -445,7 +445,7 @@ func (l *loader) varList(v *value.Value) []value.Entry {
 				continue
 			}
 			if e.Value.Kind == value.Null {
-				l.errorf(e.KeyPos, "vars.%s has no value; give it one, or remove it", e.Key)
+				l.errorf(e.KeyPos, "vars.%s has no value. Give it a value, or remove it.", e.Key)
 				continue
 			}
 			l.compile(e.Value, nil)
@@ -459,7 +459,7 @@ func (l *loader) varList(v *value.Value) []value.Entry {
 func (l *loader) name(pos value.Pos, what, name string) {
 	for _, r := range name {
 		if r == ',' || unicode.IsSpace(r) || unicode.In(r, unicode.Cc, unicode.Cf) {
-			l.errorf(pos, "%s %q has %s; a %s name cannot contain spaces, commas, or control characters", what, name, charName(r), what)
+			l.errorf(pos, "%s name %q contains %s. Spaces, commas, and control characters are not allowed.", what, name, charName(r))
 			return
 		}
 	}
@@ -479,12 +479,12 @@ func charName(r rune) string {
 
 func (l *loader) projectName(pos value.Pos, name string) {
 	if strings.HasPrefix(name, ".") {
-		l.errorf(pos, `name %s starts with "."`, name)
+		l.errorf(pos, `name %q cannot start with "."`, name)
 		return
 	}
 	for _, r := range name {
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-", r) {
-			l.errorf(pos, `name %q has %s; a project name can only contain letters, digits, ".", "_", and "-"`,
+			l.errorf(pos, `name %q contains %s. A project name can only contain letters, digits, ".", "_", and "-".`,
 				name, charName(r))
 			return
 		}
@@ -511,7 +511,7 @@ func Names(text string) ([]string, error) {
 		names[i] = strings.TrimSpace(names[i])
 	}
 	if slices.Contains(names, "") {
-		return nil, fmt.Errorf("%s has an empty name", text)
+		return nil, fmt.Errorf("%q has an empty name", text)
 	}
 	return names, nil
 }
@@ -535,7 +535,7 @@ func (l *loader) compile(v *value.Value, step *Step) {
 	case value.Secret:
 		l.p.Secrets = append(l.p.Secrets, v)
 		if !ageFile(v.Str) {
-			l.errorf(v.Pos, "this !secret is not an encrypted value; make one with winch secret encrypt")
+			l.errorf(v.Pos, "this !secret is not an encrypted value. Create one with winch secret encrypt.")
 		}
 		return
 	case value.Expr:
@@ -600,7 +600,7 @@ func exprPos(v *value.Value, off int) value.Pos {
 	return pos
 }
 
-const itemError = "item can be read only in the name and the module of a step with loop"
+const itemError = "item is available only in the name and the module fields of a step with loop"
 
 func exprError(v *value.Value, err error) error {
 	if e, ok := errors.AsType[*eval.Error](err); ok {
@@ -619,7 +619,7 @@ func (l *loader) stage(v *value.Value) *Stage {
 		if n.Kind == value.String {
 			l.name(n.Pos, "stage", st.Name)
 			if strings.Trim(st.Name, "0123456789") == "" {
-				l.errorf(n.Pos, "stage %q: the name of a stage cannot be a number", st.Name)
+				l.errorf(n.Pos, "stage name %q cannot be a number", st.Name)
 			}
 		}
 	}
@@ -631,9 +631,9 @@ func (l *loader) stage(v *value.Value) *Stage {
 	if x := v.Get("parallelism"); x != nil {
 		switch {
 		case x.Kind != value.Int:
-			l.errorf(x.Pos, "parallelism must be a whole number, not %s", x.Describe())
+			l.errorf(x.Pos, "parallelism must be an integer, not %s", x.Describe())
 		case x.Int < 1:
-			l.errorf(x.Pos, "parallelism must be 1 or more, not %d", x.Int)
+			l.errorf(x.Pos, "parallelism must be at least 1, not %d", x.Int)
 		default:
 			st.Parallelism = x.Int
 		}
@@ -645,7 +645,7 @@ func (l *loader) stage(v *value.Value) *Stage {
 			hc.Command = c
 			switch {
 			case c.Kind != value.String && c.Kind != value.Tpl:
-				l.errorf(c.Pos, "command must be text or a !tpl, not %s", c.Describe())
+				l.errorf(c.Pos, "command must be a string or a !tpl, not %s", c.Describe())
 			case c.Kind == value.String && c.Str == "":
 				l.errorf(c.Pos, "command is empty")
 			}
@@ -662,12 +662,12 @@ func (l *loader) stage(v *value.Value) *Stage {
 		if t := x.Get("timeout"); t != nil {
 			hc.TimeoutText = t.Str
 			if hc.Timeout, timeoutOK = l.duration(t, "timeout"); timeoutOK && hc.Timeout == 0 {
-				l.errorf(t.Pos, "timeout must be more than 0, not %s", t.Str)
+				l.errorf(t.Pos, "timeout must be greater than 0, not %s", t.Str)
 				timeoutOK = false
 			}
 		}
 		if s != nil && stableOK && timeoutOK && hc.Stable >= hc.Timeout {
-			l.errorf(s.Pos, "stable %s is not shorter than timeout %s", s.Str, hc.TimeoutText)
+			l.errorf(s.Pos, "stable must be shorter than timeout (%[2]s), not %[1]s", s.Str, hc.TimeoutText)
 		}
 	}
 	return st
@@ -691,7 +691,7 @@ func (l *loader) handlerList(v *value.Value) []*Handler {
 			continue
 		}
 		if len(e.Value.List) == 0 {
-			l.errorf(e.Value.Pos, "handler %s needs at least one step", e.Key)
+			l.errorf(e.Value.Pos, "handler %s must have at least one step", e.Key)
 		}
 		l.inHandler = true
 		h.Steps = l.steps(e.Value)
@@ -753,10 +753,10 @@ func (l *loader) step(v *value.Value) *Step {
 			}
 		}
 		if s := value.Suggest(e.Key, keys); s != "" {
-			l.errorf(e.KeyPos, "unknown key %s; did you mean %s?", e.Key, s)
+			l.errorf(e.KeyPos, "unknown key %s. Did you mean %s?", e.Key, s)
 		} else {
-			l.errorf(e.KeyPos, "unknown key %s; run winch doc to see the modules, and winch doc steps to see "+
-				"the other keys of a step", e.Key)
+			l.errorf(e.KeyPos, "unknown key %s. Run winch doc for a list of modules, and winch doc steps for "+
+				"the other keys of a step.", e.Key)
 		}
 		return nil
 	}
@@ -766,7 +766,7 @@ func (l *loader) step(v *value.Value) *Step {
 		return nil
 	case 1:
 	default:
-		l.errorf(v.Pos, "a step has one module or recipe, not %s", strings.Join(kinds, " and "))
+		l.errorf(v.Pos, "a step can have only one module or recipe, not %s", strings.Join(kinds, " and "))
 		return nil
 	}
 
@@ -794,10 +794,10 @@ func (l *loader) step(v *value.Value) *Step {
 		for _, e := range v.Map {
 			switch e.Key {
 			case "recipe":
-				l.errorf(e.KeyPos, "a step of a handler cannot use a recipe")
+				l.errorf(e.KeyPos, "recipe is not allowed in a handler")
 				return nil
 			case "on_change":
-				l.errorf(e.KeyPos, "a step of a handler cannot have on_change")
+				l.errorf(e.KeyPos, "on_change is not allowed in a handler")
 				return nil
 			}
 		}
@@ -805,7 +805,7 @@ func (l *loader) step(v *value.Value) *Step {
 	if kindEntry.Key == "recipe" {
 		for _, e := range v.Map {
 			if e.Key == "loop" || e.Key == "on_change" {
-				l.errorf(e.KeyPos, "a recipe step cannot have %s", e.Key)
+				l.errorf(e.KeyPos, "%s is not allowed in a recipe step", e.Key)
 			}
 		}
 		if vs := v.Get("vars"); vs != nil {
@@ -821,7 +821,7 @@ func (l *loader) step(v *value.Value) *Step {
 	}
 
 	if e := slices.IndexFunc(v.Map, func(e value.Entry) bool { return e.Key == "vars" }); e >= 0 {
-		l.errorf(v.Map[e].KeyPos, "vars is only for a recipe step")
+		l.errorf(v.Map[e].KeyPos, "vars is allowed only in a recipe step")
 	}
 	if x := v.Get("loop"); x != nil {
 		if x.Kind != value.List && x.Kind != value.Expr {
@@ -862,7 +862,7 @@ func (l *loader) module(name string) *module.Module {
 
 func (l *loader) stepHosts(s *Step, v *value.Value) {
 	if v.Kind != value.String {
-		l.errorf(v.Pos, "hosts must be text, such as web,db1, not %s", v.Describe())
+		l.errorf(v.Pos, "hosts must be a comma-separated list of names, such as web,db1, not %s", v.Describe())
 		return
 	}
 	names, err := Names(v.Str)
@@ -898,9 +898,9 @@ func (l *loader) onChange(s *Step, v *value.Value) {
 		}
 	}
 	if sug := value.Suggest(v.Str, names); sug != "" {
-		l.errorf(v.Pos, "no handler %s; did you mean %s?", v.Str, sug)
+		l.errorf(v.Pos, "unknown handler %q. Did you mean %q?", v.Str, sug)
 	} else {
-		l.errorf(v.Pos, "no handler %s", v.Str)
+		l.errorf(v.Pos, "unknown handler %q", v.Str)
 	}
 }
 
@@ -1095,9 +1095,9 @@ func (l *loader) unreadIn(e value.Entry, reads map[string]bool) {
 func nothingReads(name, what string, reads map[string]bool) string {
 	names := slices.Sorted(maps.Keys(reads))
 	if s := value.Suggest(name, names); s != "" {
-		return fmt.Sprintf("nothing reads %s; did you mean %s?", what, s)
+		return fmt.Sprintf("%s is unused. Did you mean %s?", what, s)
 	}
-	return "nothing reads " + what
+	return what + " is unused"
 }
 
 // unreadProject reports the values of the project, its groups and hosts, and
@@ -1154,9 +1154,9 @@ func (p *Project) Select(names []string) ([]*Host, error) {
 			all = append(all, h.Groups...)
 		}
 		if s := value.Suggest(n, all); s != "" {
-			return nil, fmt.Errorf("%s matches no host or group; did you mean %s?", n, s)
+			return nil, fmt.Errorf("%q matches no host or group. Did you mean %q?", n, s)
 		}
-		return nil, fmt.Errorf("%s matches no host or group", n)
+		return nil, fmt.Errorf("%q matches no host or group", n)
 	}
 	return out, nil
 }
@@ -1175,13 +1175,13 @@ func (p *Project) SelectStages(names []string) ([]*Stage, error) {
 		}
 		switch s := value.Suggest(n, all); {
 		case s != "":
-			return nil, fmt.Errorf("%s matches no stage; did you mean %s?", n, s)
+			return nil, fmt.Errorf("%q matches no stage. Did you mean %q?", n, s)
 		case p.Stages[0].Title == "":
-			return nil, fmt.Errorf("%s matches no stage; the project has no stages", n)
+			return nil, fmt.Errorf("%q matches no stage. The project has no stages.", n)
 		case len(all) == 0:
-			return nil, fmt.Errorf("%s matches no stage; no stage has a name", n)
+			return nil, fmt.Errorf("%q matches no stage. No stage has a name.", n)
 		default:
-			return nil, fmt.Errorf("%s matches no stage; the stages are %s", n, value.And(all))
+			return nil, fmt.Errorf("%q matches no stage. The stages are %s.", n, value.And(all))
 		}
 	}
 	var out []*Stage

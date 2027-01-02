@@ -85,21 +85,21 @@ var options = []expr.Option{
 	expr.Function("quote", func(args ...any) (any, error) {
 		s, ok := args[0].(string)
 		if !ok {
-			return nil, &Error{Msg: fmt.Sprintf("quote needs text, not %s", describe(args[0]))}
+			return nil, &Error{Msg: fmt.Sprintf("quote expects a string, not %s", describe(args[0]))}
 		}
 		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'", nil
 	}),
 	expr.Function("pgquote", func(args ...any) (any, error) {
 		s, ok := args[0].(string)
 		if !ok {
-			return nil, &Error{Msg: fmt.Sprintf("pgquote needs text, not %s", describe(args[0]))}
+			return nil, &Error{Msg: fmt.Sprintf("pgquote expects a string, not %s", describe(args[0]))}
 		}
 		return "E'" + strings.NewReplacer("'", "''", `\`, `\\`).Replace(s) + "'", nil
 	}),
 	expr.Function("mysqlquote", func(args ...any) (any, error) {
 		s, ok := args[0].(string)
 		if !ok {
-			return nil, &Error{Msg: fmt.Sprintf("mysqlquote needs text, not %s", describe(args[0]))}
+			return nil, &Error{Msg: fmt.Sprintf("mysqlquote expects a string, not %s", describe(args[0]))}
 		}
 		return "'" + strings.NewReplacer("'", "''", `\`, `\\`).Replace(s) + "'", nil
 	}),
@@ -117,7 +117,7 @@ var options = []expr.Option{
 func mapArg(name string, v any) (map[string]any, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
-		return nil, &Error{Msg: fmt.Sprintf("%s needs a map, not %s", name, describe(v))}
+		return nil, &Error{Msg: fmt.Sprintf("%s expects a map, not %s", name, describe(v))}
 	}
 	return m, nil
 }
@@ -158,7 +158,7 @@ func Compile(src string) (*Expr, []error) {
 	return e, a.errs
 }
 
-const SecretError = "the expression reads a secret, so its error is not shown"
+const SecretError = "the error is hidden because the expression references a secret"
 
 // hide returns err as an *Error. When the expression or template reads
 // a secret, the message can contain the secret or reveal which branch
@@ -350,7 +350,7 @@ func (t *Template) exec(out *[]Piece, nodes []template.Node, env map[string]any,
 			cond, ok := v.(bool)
 			if !ok {
 				return &Error{Off: n.Cond.Location().From,
-					Msg: fmt.Sprintf("if needs true or false, not %s", Describe(Value{v: v, L: l}))}
+					Msg: fmt.Sprintf("if expects true or false, not %s", Describe(Value{v: v, L: l}))}
 			}
 			body := n.ElseBody
 			if cond {
@@ -461,7 +461,7 @@ func (t *Template) loop(out *[]Piece, n *template.ForNode, env map[string]any, l
 	default:
 		rv := reflect.ValueOf(v)
 		if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
-			return &Error{Off: at, Msg: fmt.Sprintf("for needs a list or a map, not %s", Describe(Value{v: v, L: l}))}
+			return &Error{Off: at, Msg: fmt.Sprintf("for expects a list or a map, not %s", Describe(Value{v: v, L: l}))}
 		}
 		for i := range rv.Len() {
 			if err := run(i, nil, rv.Index(i).Interface(), l.elem()); err != nil {
@@ -473,15 +473,15 @@ func (t *Template) loop(out *[]Piece, n *template.ForNode, env map[string]any, l
 	return nil
 }
 
-// describe names a value for a message, such as the number 3.
+// describe names a value for a message, such as 3.
 func describe(v any) string {
 	switch v := v.(type) {
 	case nil:
 		return "nil"
 	case string:
-		return fmt.Sprintf("the text %q", v)
+		return fmt.Sprintf("%q", v)
 	case int, int64, float64:
-		return fmt.Sprintf("the number %v", v)
+		return fmt.Sprint(v)
 	case bool:
 		return fmt.Sprint(v)
 	}
@@ -552,7 +552,7 @@ func normalize(v any) (any, error) {
 		for it := rv.MapRange(); it.Next(); {
 			k, ok := it.Key().Interface().(string)
 			if !ok {
-				return nil, fmt.Errorf("a map key is %s, not text", describe(it.Key().Interface()))
+				return nil, fmt.Errorf("a map key must be a string, not %s", describe(it.Key().Interface()))
 			}
 			n, err := normalize(it.Value().Interface())
 			if err != nil {
@@ -562,7 +562,7 @@ func normalize(v any) (any, error) {
 		}
 		return out, nil
 	}
-	return nil, errors.New("the result is not text, a number, true or false, null, a list, or a map")
+	return nil, errors.New("the result must be a string, a number, true or false, null, a list, or a map")
 }
 
 func (t *Template) Text() string {

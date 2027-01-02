@@ -106,7 +106,7 @@ func (t *tail) text() string {
 	text, mark := t.buf, ""
 	if len(text) > outputLimit {
 		before := text[len(text)-outputLimit-1]
-		text, mark = text[len(text)-outputLimit:], "(output cut to the last 64 KiB)\n"
+		text, mark = text[len(text)-outputLimit:], "(output truncated to the last 64 KiB)\n"
 		if i := bytes.IndexByte(text, '\n'); before != '\n' && i >= 0 && i+1 < len(text) {
 			text = text[i+1:]
 		}
@@ -295,7 +295,7 @@ func connect(ctx context.Context, name string, p *project.Project, hosts, select
 	if u, err := user.Current(); err == nil {
 		who = u.Username + "@" + who
 	}
-	lock := fmt.Sprintf("winch %s of %s, started by %s at %s", name, p.Name, who,
+	lock := fmt.Sprintf("winch %s of project %s, started by %s at %s", name, p.Name, who,
 		time.Now().UTC().Format("2006-01-02 15:04:05 UTC"))
 	state := path.Join(helper.Dir, "projects", p.Name)
 	texts := secretTexts(p.Plaintexts())
@@ -391,7 +391,7 @@ func approved(ctx context.Context, o options, stdin io.Reader, stdout, stderr *s
 		return true, exitOK
 	}
 	if !isTerminal(stdin) || !isTerminal(stderr.Writer) {
-		stderr.errorf("winch apply: no terminal to ask in; pass --yes to apply without asking")
+		stderr.errorf("winch apply: a terminal is required to confirm the plan. Pass --yes to apply without prompting.")
 		return false, exitUsage
 	}
 	if !ask(ctx, stdin, stderr) {

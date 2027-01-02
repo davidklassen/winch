@@ -1,26 +1,42 @@
 usage: winch exec [flags] <hosts> -- <command>
 
-Run a shell command on hosts, as root. Nothing is planned or recorded.
+Run a shell command on one or more hosts, as root. The command is not
+part of a plan, and winch keeps no record of it.
 
   winch exec web -- systemctl is-active nginx
   winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
   winch exec db1 -- pg_dump shop | gzip > shop.sql.gz
 
-<hosts> is a list of host and group names, such as web,db1. The
-command runs through sh -e, in /.
+<hosts> is a comma-separated list of host and group names, such as
+web,db1. The command is run through sh -e, with / as the working
+directory. It runs on all hosts in parallel.
 
-With one host, exec works like ssh. The output of the command comes
-out as it is, the command reads the stdin of winch, and winch exits
-with the exit code of the command, or with 255 when it could not run
-it. Secrets are not hidden in output that goes to a pipe or a file.
+Standard input is passed to the command only when it is a pipe or a
+file. When stdin is a terminal, the stdin of the command is empty.
 
-With several hosts, each line of output starts with the host name:
+With a single host, winch exec behaves like ssh: the command reads
+standard input, and winch exits with the exit status of the command,
+or with code 255 if an error occurred. Output that is redirected to a
+pipe or a file is written verbatim, and secrets in it are not masked.
+
+With multiple hosts, standard input is copied to every host. The
+output is printed one host at a time, in the order the hosts are
+listed under the hosts key in winch.yaml, and each line is prefixed
+with the host name:
 
   web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
   db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
 
-winch exits with 1 when the command failed on a host.
+If the command fails on a host, a line such as
+"web1.shop.com: exit status 3" is printed to stderr, and winch exits
+with code 1.
+
+winch exec does not take the lock on a host, so it can run while a
+plan or an apply is running on that host.
 
 flags:
-  --user <name>              log in as this user on all hosts
-  --timeout <duration>       stop the command after this time, such as 90s or 1h30m (default 10m)
+  --user <name>              Log in as this user on all hosts
+      Overrides the user of a host in winch.yaml and in the SSH config.
+      For a new host that only has a root login: --user root
+  --timeout <duration>       Time limit for the command, such as 90s or 1h30m (default 10m)
+      A command that is still running after this time is killed.

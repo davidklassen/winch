@@ -119,7 +119,7 @@ func (c *checker) reads(rs []read, s *Scope, missing bool) {
 			if f := (failure{r.pos, s.host.Name}); missing && !c.failed[f] {
 				c.failed[f] = true
 				c.errs = append(c.errs, value.Errorf(r.pos,
-					"vars.%s has no value on %s; set it in vars, or limit the step with hosts",
+					"vars.%s is not set on %s. Set it in vars, or limit the step with hosts.",
 					r.name, s.host.Name))
 			}
 			continue
@@ -134,9 +134,9 @@ func (c *checker) reads(rs []read, s *Scope, missing bool) {
 				names = append(names, "vars."+f.name)
 			}
 			if len(names) == 1 {
-				c.errs = append(c.errs, value.Errorf(r.pos, "vars.%s reads itself", r.name))
+				c.errs = append(c.errs, value.Errorf(r.pos, "vars.%s refers to itself", r.name))
 			} else {
-				c.errs = append(c.errs, value.Errorf(r.pos, "vars.%s reads itself: %s, vars.%s",
+				c.errs = append(c.errs, value.Errorf(r.pos, "vars.%s refers to itself: %s, vars.%s",
 					r.name, strings.Join(names, ", "), r.name))
 			}
 			continue

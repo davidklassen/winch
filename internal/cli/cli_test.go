@@ -58,7 +58,7 @@ func checkErrors(t *testing.T, code int, cases []errCase) {
 // Connection: a winch built with go install has no helpers. plan, apply,
 // and exec fail and point to the install script.
 func TestNoHelpers(t *testing.T) {
-	const noHelper = "this winch was built with go install and cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh"
+	const noHelper = "this winch was built with go install and cannot connect to hosts. Install winch with: curl -fsSL https://winchstack.app/install.sh | sh"
 	inProject(t, map[string]string{"winch.yaml": shop})
 	checkErrors(t, 1, []errCase{
 		{[]string{"plan"}, "winch plan: " + noHelper},
@@ -81,30 +81,30 @@ func TestNoHelpers(t *testing.T) {
 // Commands: a wrong command line exits 3 and says what is wrong.
 func TestCommandLineErrors(t *testing.T) {
 	checkErrors(t, 3, []errCase{
-		{[]string{"foo"}, "winch: unknown command foo; run winch --help to see the commands"},
-		{[]string{"fmt"}, "winch: unknown command fmt; run winch --help to see the commands"},
-		{[]string{"plann"}, "winch: unknown command plann; did you mean plan?"},
-		{[]string{"secrte", "init"}, "winch: unknown command secrte; did you mean secret?"},
-		{[]string{"--hosts", "web", "plan"}, "winch: --hosts goes after the command, such as winch plan --hosts web"},
-		{[]string{"--yes", "apply"}, "winch: --yes goes after the command, such as winch apply --yes"},
+		{[]string{"foo"}, "winch: unknown command \"foo\". Run winch --help for usage."},
+		{[]string{"fmt"}, "winch: unknown command \"fmt\". Run winch --help for usage."},
+		{[]string{"plann"}, "winch: unknown command \"plann\". Did you mean \"plan\"?"},
+		{[]string{"secrte", "init"}, "winch: unknown command \"secrte\". Did you mean \"secret\"?"},
+		{[]string{"--hosts", "web", "plan"}, "winch: --hosts must come after the command. For example: winch plan --hosts web"},
+		{[]string{"--yes", "apply"}, "winch: --yes must come after the command. For example: winch apply --yes"},
 		{[]string{"--yes", "plan"}, "winch: --yes is only for apply"},
-		{[]string{"--hosts", "web"}, "winch: --hosts goes after the command"},
-		{[]string{"--foo"}, "winch: unknown flag --foo; run winch --help to see the flags"},
-		{[]string{"-v"}, "winch: unknown flag -v; run winch --help to see the flags"},
+		{[]string{"--hosts", "web"}, "winch: --hosts must come after the command"},
+		{[]string{"--foo"}, "winch: unknown flag --foo. Run winch --help for usage."},
+		{[]string{"-v"}, "winch: unknown flag -v. Run winch --help for usage."},
 
-		{[]string{"plan", "--host", "web"}, "winch plan: unknown flag --host; did you mean --hosts?"},
-		{[]string{"plan", "-hosts", "web"}, "winch plan: unknown flag -hosts; did you mean --hosts?"},
-		{[]string{"plan", "--foo"}, "winch plan: unknown flag --foo; run winch plan --help to see the flags"},
-		{[]string{"plan", "-x"}, "winch plan: unknown flag -x; run winch plan --help to see the flags"},
-		{[]string{"plan", "--foo=1"}, "winch plan: unknown flag --foo; run winch plan --help to see the flags"},
-		{[]string{"plan", "--host=web"}, "winch plan: unknown flag --host; did you mean --hosts?"},
+		{[]string{"plan", "--host", "web"}, "winch plan: unknown flag --host. Did you mean --hosts?"},
+		{[]string{"plan", "-hosts", "web"}, "winch plan: unknown flag -hosts. Did you mean --hosts?"},
+		{[]string{"plan", "--foo"}, "winch plan: unknown flag --foo. Run winch plan --help for usage."},
+		{[]string{"plan", "-x"}, "winch plan: unknown flag -x. Run winch plan --help for usage."},
+		{[]string{"plan", "--foo=1"}, "winch plan: unknown flag --foo. Run winch plan --help for usage."},
+		{[]string{"plan", "--host=web"}, "winch plan: unknown flag --host. Did you mean --hosts?"},
 		{[]string{"apply", "--yes=true"}, "winch apply: --yes takes no value"},
 		{[]string{"plan", "--exit-code="}, "winch plan: --exit-code takes no value"},
 		{[]string{"plan", "--yes=true"}, "winch plan: --yes is only for apply"},
-		{[]string{"version", "--foo"}, "winch version: unknown flag --foo; version takes no flags"},
-		{[]string{"secret", "encrypt", "-x"}, "winch secret encrypt: unknown flag -x; secret encrypt takes no flags"},
-		{[]string{"plan", "--"}, "winch plan: unexpected argument --; usage: winch plan [flags]"},
-		{[]string{"plan", "--", "x"}, "winch plan: unexpected argument --; usage: winch plan [flags]"},
+		{[]string{"version", "--foo"}, "winch version: unknown flag --foo. winch version takes no flags."},
+		{[]string{"secret", "encrypt", "-x"}, "winch secret encrypt: unknown flag -x. winch secret encrypt takes no flags."},
+		{[]string{"plan", "--"}, "winch plan: unexpected argument \"--\". Run winch plan --help for usage."},
+		{[]string{"plan", "--", "x"}, "winch plan: unexpected argument \"--\". Run winch plan --help for usage."},
 		{[]string{"plan", "--yes"}, "winch plan: --yes is only for apply"},
 		{[]string{"apply", "--exit-code"}, "winch apply: --exit-code is only for plan"},
 		{[]string{"plan", "--timeout", "5"}, "winch plan: --timeout is only for exec"},
@@ -115,11 +115,11 @@ func TestCommandLineErrors(t *testing.T) {
 		{[]string{"secret", "encrypt", "--yes"}, "winch secret encrypt: --yes is only for apply"},
 		{[]string{"version", "--user", "root"}, "winch version: --user is only for plan, apply, and exec"},
 
-		{[]string{"plan", "extra"}, "winch plan: unexpected argument extra; usage: winch plan [flags]"},
-		{[]string{"apply", "--yes", "web"}, "winch apply: unexpected argument web; usage: winch apply [flags]"},
-		{[]string{"validate", "x"}, "winch validate: unexpected argument x; usage: winch validate [flags]"},
-		{[]string{"version", "extra"}, "winch version: unexpected argument extra; usage: winch version"},
-		{[]string{"doc", "commands", "flags"}, "winch doc: unexpected argument flags; usage: winch doc [<topic> | <module>[.<field>]]"},
+		{[]string{"plan", "extra"}, "winch plan: unexpected argument \"extra\". Run winch plan --help for usage."},
+		{[]string{"apply", "--yes", "web"}, "winch apply: unexpected argument \"web\". Run winch apply --help for usage."},
+		{[]string{"validate", "x"}, "winch validate: unexpected argument \"x\". Run winch validate --help for usage."},
+		{[]string{"version", "extra"}, "winch version: unexpected argument \"extra\". Run winch version --help for usage."},
+		{[]string{"doc", "hosts", "steps"}, "winch doc: unexpected argument \"steps\". Run winch doc --help for usage."},
 	})
 }
 
@@ -127,57 +127,57 @@ func TestCommandLineErrors(t *testing.T) {
 // twice is an error.
 func TestFlagValues(t *testing.T) {
 	checkErrors(t, 3, []errCase{
-		{[]string{"plan", "--hosts"}, "winch plan: --hosts needs a value"},
-		{[]string{"plan", "--hosts", ""}, "winch plan: --hosts needs a value"},
-		{[]string{"plan", "--hosts", "web,,db1"}, "winch plan: --hosts web,,db1 has an empty name"},
-		{[]string{"plan", "--hosts", "web,"}, "winch plan: --hosts web, has an empty name"},
-		{[]string{"apply", "--stages", ",web"}, "winch apply: --stages ,web has an empty name"},
-		{[]string{"plan", "--stages"}, "winch plan: --stages needs a value"},
-		{[]string{"plan", "--hosts", "web", "--hosts", "db1"}, "winch plan: --hosts is given twice"},
-		{[]string{"apply", "--yes", "--yes"}, "winch apply: --yes is given twice"},
-		{[]string{"plan", "--user"}, "winch plan: --user needs a value"},
-		{[]string{"apply", "--user", "--yes"}, "winch apply: --user needs a value"},
-		{[]string{"plan", "--hosts", "--exit-code"}, "winch plan: --hosts needs a value"},
-		{[]string{"plan", "--user", ""}, "winch plan: --user needs a value"},
+		{[]string{"plan", "--hosts"}, "winch plan: --hosts requires a value"},
+		{[]string{"plan", "--hosts", ""}, "winch plan: --hosts requires a value"},
+		{[]string{"plan", "--hosts", "web,,db1"}, "winch plan: --hosts \"web,,db1\" has an empty name"},
+		{[]string{"plan", "--hosts", "web,"}, "winch plan: --hosts \"web,\" has an empty name"},
+		{[]string{"apply", "--stages", ",web"}, "winch apply: --stages \",web\" has an empty name"},
+		{[]string{"plan", "--stages"}, "winch plan: --stages requires a value"},
+		{[]string{"plan", "--hosts", "web", "--hosts", "db1"}, "winch plan: --hosts cannot be repeated"},
+		{[]string{"apply", "--yes", "--yes"}, "winch apply: --yes cannot be repeated"},
+		{[]string{"plan", "--user"}, "winch plan: --user requires a value"},
+		{[]string{"apply", "--user", "--yes"}, "winch apply: --user requires a value"},
+		{[]string{"plan", "--hosts", "--exit-code"}, "winch plan: --hosts requires a value"},
+		{[]string{"plan", "--user", ""}, "winch plan: --user requires a value"},
 
-		{[]string{"plan", "--set"}, "winch plan: --set needs a value"},
-		{[]string{"plan", "--set", "port=80"}, "winch plan: --set must be vars.<name>=<value>, not port=80"},
-		{[]string{"plan", "--set", "vars.port"}, "winch plan: --set must be vars.<name>=<value>, not vars.port"},
-		{[]string{"plan", "--set", "vars.=80"}, "winch plan: --set must be vars.<name>=<value>, not vars.=80"},
+		{[]string{"plan", "--set"}, "winch plan: --set requires a value"},
+		{[]string{"plan", "--set", "port=80"}, "winch plan: --set must be vars.<name>=<value>, not \"port=80\""},
+		{[]string{"plan", "--set", "vars.port"}, "winch plan: --set must be vars.<name>=<value>, not \"vars.port\""},
+		{[]string{"plan", "--set", "vars.=80"}, "winch plan: --set must be vars.<name>=<value>, not \"vars.=80\""},
 		{[]string{"plan", "--set", "vars.Port=80"}, "winch plan: --set vars.Port=80: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit"},
 		{[]string{"plan", "--set", "vars.a.b=1"}, "winch plan: --set vars.a.b=1: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit"},
 		{[]string{"plan", "--set", "vars.1x=1"}, "winch plan: --set vars.1x=1: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit"},
-		{[]string{"plan", "--hosts="}, "winch plan: --hosts needs a value"},
-		{[]string{"plan", "--hosts=web", "--hosts", "db"}, "winch plan: --hosts is given twice"},
-		{[]string{"plan", "--hosts=web,,db"}, "winch plan: --hosts web,,db has an empty name"},
-		{[]string{"plan", "--set=port=1"}, "winch plan: --set must be vars.<name>=<value>, not port=1"},
+		{[]string{"plan", "--hosts="}, "winch plan: --hosts requires a value"},
+		{[]string{"plan", "--hosts=web", "--hosts", "db"}, "winch plan: --hosts cannot be repeated"},
+		{[]string{"plan", "--hosts=web,,db"}, "winch plan: --hosts \"web,,db\" has an empty name"},
+		{[]string{"plan", "--set=port=1"}, "winch plan: --set must be vars.<name>=<value>, not \"port=1\""},
 
-		{[]string{"exec", "--timeout"}, "winch exec: --timeout needs a value"},
-		{[]string{"exec", "--timeout", "600", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not 600"},
-		{[]string{"exec", "--timeout", "abc", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not abc"},
-		{[]string{"exec", "--timeout", "0s", "web", "--", "ls"}, "winch exec: --timeout must be more than 0, not 0s"},
-		{[]string{"exec", "--timeout", "0", "web", "--", "ls"}, "winch exec: --timeout must be more than 0, not 0"},
-		{[]string{"exec", "--timeout", "-5m", "web", "--", "ls"}, "winch exec: --timeout must be more than 0, not -5m"},
-		{[]string{"exec", "--timeout", "1.5", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not 1.5"},
-		{[]string{"exec", "--timeout", "99999999999h", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not 99999999999h"},
-		{[]string{"exec", "--timeout=0s", "web", "--", "ls"}, "winch exec: --timeout must be more than 0, not 0s"},
+		{[]string{"exec", "--timeout"}, "winch exec: --timeout requires a value"},
+		{[]string{"exec", "--timeout", "600", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not \"600\""},
+		{[]string{"exec", "--timeout", "abc", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not \"abc\""},
+		{[]string{"exec", "--timeout", "0s", "web", "--", "ls"}, "winch exec: --timeout must be greater than 0, not \"0s\""},
+		{[]string{"exec", "--timeout", "0", "web", "--", "ls"}, "winch exec: --timeout must be greater than 0, not \"0\""},
+		{[]string{"exec", "--timeout", "-5m", "web", "--", "ls"}, "winch exec: --timeout must be greater than 0, not \"-5m\""},
+		{[]string{"exec", "--timeout", "1.5", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not \"1.5\""},
+		{[]string{"exec", "--timeout", "99999999999h", "web", "--", "ls"}, "winch exec: --timeout must be a duration, such as 90s or 10m, not \"99999999999h\""},
+		{[]string{"exec", "--timeout=0s", "web", "--", "ls"}, "winch exec: --timeout must be greater than 0, not \"0s\""},
 	})
 }
 
 // Commands: winch exec takes <hosts> -- <command>. Anything else is an error.
 func TestExecForm(t *testing.T) {
-	usage := "; usage: winch exec [flags] <hosts> -- <command>"
+	usage := ". Run winch exec --help for usage."
 	checkErrors(t, 3, []errCase{
 		{[]string{"exec"}, "winch exec: missing <hosts>" + usage},
 		{[]string{"exec", "--", "uptime"}, "winch exec: missing <hosts>" + usage},
 		{[]string{"exec", "", "--", "uptime"}, "winch exec: missing <hosts>" + usage},
-		{[]string{"exec", "web"}, "winch exec: missing --; put the command after it, such as winch exec web -- uptime"},
-		{[]string{"exec", "web,db1", "uptime"}, "winch exec: missing --; put the command after it, such as winch exec web,db1 -- uptime"},
-		{[]string{"exec", "--user", "root", "web"}, "winch exec: missing --; put the command after it, such as winch exec web -- uptime"},
+		{[]string{"exec", "web"}, "winch exec: missing -- before the command. For example: winch exec web -- uptime"},
+		{[]string{"exec", "web,db1", "uptime"}, "winch exec: missing -- before the command. For example: winch exec web,db1 -- uptime"},
+		{[]string{"exec", "--user", "root", "web"}, "winch exec: missing -- before the command. For example: winch exec web -- uptime"},
 		{[]string{"exec", "web", "--"}, "winch exec: missing <command> after --" + usage},
 		{[]string{"exec", "web", "--", ""}, "winch exec: missing <command> after --" + usage},
-		{[]string{"exec", "web", "db1", "--", "uptime"}, "winch exec: unexpected argument db1" + usage},
-		{[]string{"exec", "web,,db1", "--", "uptime"}, "winch exec: hosts web,,db1 has an empty name"},
+		{[]string{"exec", "web", "db1", "--", "uptime"}, "winch exec: unexpected argument \"db1\"" + usage},
+		{[]string{"exec", "web,,db1", "--", "uptime"}, "winch exec: <hosts> \"web,,db1\" has an empty name"},
 	})
 }
 
@@ -185,24 +185,24 @@ func TestExecForm(t *testing.T) {
 // path is an error.
 func TestSecretForm(t *testing.T) {
 	checkErrors(t, 3, []errCase{
-		{[]string{"secret"}, "winch secret: missing command; usage: winch secret init | encrypt | generate | decrypt | rekey"},
-		{[]string{"secret", "foo"}, "winch secret: unknown command foo; run winch secret --help to see the commands"},
-		{[]string{"secret", "encryp"}, "winch secret: unknown command encryp; did you mean encrypt?"},
+		{[]string{"secret"}, "winch secret: missing command. Run winch secret --help for usage."},
+		{[]string{"secret", "foo"}, "winch secret: unknown command \"foo\". Run winch secret --help for usage."},
+		{[]string{"secret", "encryp"}, "winch secret: unknown command \"encryp\". Did you mean \"encrypt\"?"},
 		{[]string{"secret", "--yes"}, "winch secret: --yes is only for apply"},
 		{[]string{"secret", "--hosts"}, "winch secret: --hosts is only for plan and apply"},
-		{[]string{"secret", "--x"}, "winch secret: unknown flag --x; usage: winch secret init | encrypt | generate | decrypt | rekey"},
+		{[]string{"secret", "--x"}, "winch secret: unknown flag --x. Run winch secret --help for usage."},
 		{[]string{"secret", "decrypt", `vars.["a.b"]`}, `winch secret decrypt: path vars.["a.b"] has a dot before [`},
-		{[]string{"secret", "init", "x"}, "winch secret init: unexpected argument x; usage: winch secret init"},
-		{[]string{"secret", "rekey", "x"}, "winch secret rekey: unexpected argument x; usage: winch secret rekey"},
-		{[]string{"secret", "encrypt", "vars.a", "vars.b"}, "winch secret encrypt: unexpected argument vars.b; usage: winch secret encrypt [<path>]"},
+		{[]string{"secret", "init", "x"}, "winch secret init: unexpected argument \"x\". Run winch secret init --help for usage."},
+		{[]string{"secret", "rekey", "x"}, "winch secret rekey: unexpected argument \"x\". Run winch secret rekey --help for usage."},
+		{[]string{"secret", "encrypt", "vars.a", "vars.b"}, "winch secret encrypt: unexpected argument \"vars.b\". Run winch secret encrypt --help for usage."},
 		{[]string{"secret", "decrypt", "vars..x"}, "winch secret decrypt: path vars..x has an empty key"},
 		{[]string{"secret", "decrypt", ".x"}, "winch secret decrypt: path .x has an empty key"},
 		{[]string{"secret", "decrypt", "x."}, "winch secret decrypt: path x. has an empty key"},
 		{[]string{"secret", "decrypt", `x[""]`}, `winch secret decrypt: path x[""] has an empty key`},
-		{[]string{"secret", "generate", "hosts[db1].x"}, `winch secret generate: path hosts[db1].x has a bracket that is not ["<key>"]`},
-		{[]string{"secret", "generate", `hosts["db1.x`}, `winch secret generate: path hosts["db1.x has a bracket that is not ["<key>"]`},
-		{[]string{"secret", "generate", `hosts["db1"]x`}, `winch secret generate: path hosts["db1"]x has a bracket that is not ["<key>"]`},
-		{[]string{"secret", "generate", `hosts]x`}, `winch secret generate: path hosts]x has a bracket that is not ["<key>"]`},
+		{[]string{"secret", "generate", "hosts[db1].x"}, `winch secret generate: path hosts[db1].x: a key in brackets must be written as ["<key>"]`},
+		{[]string{"secret", "generate", `hosts["db1.x`}, `winch secret generate: path hosts["db1.x: a key in brackets must be written as ["<key>"]`},
+		{[]string{"secret", "generate", `hosts["db1"]x`}, `winch secret generate: path hosts["db1"]x: a key in brackets must be written as ["<key>"]`},
+		{[]string{"secret", "generate", `hosts]x`}, `winch secret generate: path hosts]x: a key in brackets must be written as ["<key>"]`},
 	})
 }
 
@@ -262,6 +262,6 @@ func TestHelp(t *testing.T) {
 // Commands: winch without a command is an error with exit code 3.
 func TestNoCommand(t *testing.T) {
 	checkErrors(t, 3, []errCase{
-		{nil, "winch: missing command; usage: winch <command> [flags] [arguments]"},
+		{nil, "winch: missing command. Run winch --help for usage."},
 	})
 }

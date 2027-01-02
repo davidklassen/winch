@@ -213,22 +213,22 @@ steps:
   - cmd: {command: "true", timeout: !expr '"soon"', unless: !tpl ""}
 `, map[string]string{"recipes/app.yaml": "steps:\n  - file: {path: /etc/d, absent: !expr 1 == 1, mode: \"0600\"}\n"})
 	wantErrs := []string{
-		"file /etc/a: winch.yaml:8:11: when returns the number 3, not true or false",
-		"cmd true: winch.yaml:10:11: loop returns the number 3, not a list",
-		"file: winch.yaml:11:18: path must be an absolute path, not the number 3",
-		`file: winch.yaml:11:50: mode must be 3 or 4 octal digits in quotes, such as "0644", not the number 3`,
-		`relative: winch.yaml:12:18: path must be an absolute path, not the text "etc/b"`,
+		"file /etc/a: winch.yaml:8:11: when must evaluate to true or false, not 3",
+		"cmd true: winch.yaml:10:11: loop must evaluate to a list, not 3",
+		"file: winch.yaml:11:18: path must be an absolute path, not 3",
+		`file: winch.yaml:11:50: mode must be a quoted string of 3 or 4 octal digits, such as "0644", not 3`,
+		`relative: winch.yaml:12:18: path must be an absolute path, not "etc/b"`,
 		`cmd: winch.yaml:14:20: command is empty`,
-		`cmd: winch.yaml:14:41: creates must be an absolute path, not the text "x"`,
-		`cmd: winch.yaml:14:59: dir must be an absolute path, not the text "y"`,
-		"file /etc/f: winch.yaml:15:45: owner must be a name, or a number from 0 to 4294967294, not the number 4294967295",
-		`file /etc/f: winch.yaml:15:70: group must be a name, or a number from 0 to 4294967294, not the text "-1"`,
+		`cmd: winch.yaml:14:41: creates must be an absolute path, not "x"`,
+		`cmd: winch.yaml:14:59: dir must be an absolute path, not "y"`,
+		"file /etc/f: winch.yaml:15:45: owner must be a name or a numeric ID from 0 to 4294967294, not 4294967295",
+		`file /etc/f: winch.yaml:15:70: group must be a name or a numeric ID from 0 to 4294967294, not "-1"`,
 		`file /etc/f: winch.yaml:15:94: validate is empty`,
 		"file /etc/g: absent: true cannot be used with content",
 		"app: file /etc/d: absent: true cannot be used with mode",
 		"file /etc/c: winch.yaml:18:34: open files/none: no such file or directory",
 		`cmd true: winch.yaml:19:61: unless is empty`,
-		`cmd true: winch.yaml:19:37: timeout must be a duration, such as 90s, not the text "soon"`,
+		`cmd true: winch.yaml:19:37: timeout must be a duration, such as 90s, not "soon"`,
 	}
 	if strings.Join(errs, "\n") != strings.Join(wantErrs, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(errs, "\n"), strings.Join(wantErrs, "\n"))
@@ -455,9 +455,9 @@ func TestSamePath(t *testing.T) {
       @@ -0,0 +1 @@
       +a
       \ No newline at end of file
-error: remove the motd: the file step at winch.yaml:6:5 manages /etc/motd too
-error: file /etc/motd: the file step at winch.yaml:6:5 manages /etc/motd too
-error: file /etc/x: the file step at winch.yaml:10:5 manages /etc/x too
+error: remove the motd: /etc/motd is already managed by the file step at winch.yaml:6:5
+error: file /etc/motd: /etc/motd is already managed by the file step at winch.yaml:6:5
+error: file /etc/x: /etc/x is already managed by the file step at winch.yaml:10:5
 `)
 }
 
@@ -563,7 +563,7 @@ steps:
 		"sites/broken.conf": "a {{ vars.x +\n",
 	})
 	wantErrs := []string{
-		"file /etc/a: sites/shop.conf:2:9: vars.port has no value on web1",
+		"file /etc/a: sites/shop.conf:2:9: vars.port is not set on web1",
 		"file /etc/b: winch.yaml:8:36: open sites/shop.txt: no such file or directory",
 	}
 	if len(errs) != 3 || strings.Join(errs[:2], "\n") != strings.Join(wantErrs, "\n") || !strings.HasPrefix(errs[2], "file /etc/c: sites/broken.conf:1:") {
@@ -586,7 +586,7 @@ steps:
 	vs := p.Values(map[string]map[string]any{"web1": facts["web1"]})
 	vs.Unread("db1", errors.New("unreachable: ssh: connect to host db1 port 22: Connection timed out"))
 	steps, errs := Resolve(vs.Host(p.Hosts[0]), p.Hosts[0], p, p.Stages, &Pending{})
-	const unread = ": read the facts of db1: unreachable: ssh: connect to host db1 port 22: Connection timed out"
+	const unread = ": gather the facts of db1: unreachable: ssh: connect to host db1 port 22: Connection timed out"
 	if len(errs) != 2 || errs[0].Error() != "file /etc/peers: winch.yaml:7:39"+unread || errs[1].Error() != "file /etc/db: winch.yaml:10:36"+unread {
 		t.Errorf("got %v", errs)
 	}
@@ -729,7 +729,7 @@ func TestSecretFields(t *testing.T) {
       validate: check (secret)
       @@ -0,0 +1 @@
       +k=(secret)
-error: file /etc/(secret)/a: user (secret) does not exist on the host
+error: file /etc/(secret)/a: user "(secret)" does not exist on the host
 `},
 		{"an unknown group", attrs, func(h *modtest.Host) {
 			h.Put("/etc/HUNTER2/a", "")
@@ -738,7 +738,7 @@ error: file /etc/(secret)/a: user (secret) does not exist on the host
       owner: root -> (secret)
       group: root -> (secret)
       mode: 0644 -> (secret)
-error: file /etc/(secret)/a: group (secret) does not exist on the host
+error: file /etc/(secret)/a: group "(secret)" does not exist on the host
 `},
 		{"a write that fails", file, func(h *modtest.Host) {
 			h.Put("/etc/HUNTER2/a", "k=HUNTER2\n")
@@ -748,7 +748,7 @@ error: file /etc/(secret)/a: group (secret) does not exist on the host
 		}, `  ~ file /etc/(secret)/a
       validate: check (secret)
       @@ -1 +1 @@
-      -(line hidden: may hold a secret)
+      -(line hidden: may contain a secret)
       +k=(secret)
 error: file /etc/(secret)/a: write /etc/(secret)/a: read-only file system
 `},
@@ -760,9 +760,9 @@ error: file /etc/(secret)/a: write /etc/(secret)/a: read-only file system
 		}, `  ~ file /etc/(secret)/a
       validate: check (secret)
       @@ -1 +1 @@
-      -(line hidden: may hold a secret)
+      -(line hidden: may contain a secret)
       +k=(secret)
-error: file /etc/(secret)/a: validate: the command timed out after 10m
+error: file /etc/(secret)/a: validate: timed out after 10m
 `},
 		{"a file to remove", absent, func(h *modtest.Host) { h.Put("/etc/HUNTER2/a", "") },
 			"  - file /etc/(secret)/a\n- file /etc/(secret)/a\n"},
@@ -774,28 +774,28 @@ error: file /etc/(secret)/a: validate: the command timed out after 10m
       validate: check (secret)
       @@ -0,0 +1 @@
       +k=(secret)
-error: file /etc/(secret)/a: the file step at winch.yaml:8:5 manages /etc/(secret)/a too
+error: file /etc/(secret)/a: /etc/(secret)/a is already managed by the file step at winch.yaml:8:5
 `},
 		{"a command", cmd, func(h *modtest.Host) { h.Commands["test HUNTER2"] = modtest.Result{Code: 1} },
 			"  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\n! cmd run (secret)\n"},
 		{"creates", strings.Replace(cmd, `unless: !tpl "test {{ upper(vars.pw) }}"`, `creates: !tpl "/srv/{{ upper(vars.pw) }}/./done"`, 1), func(*modtest.Host) {},
 			"  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\n! cmd run (secret)\n"},
 		{"unless runs too long", cmd, func(h *modtest.Host) { h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrLimit} },
-			"error: cmd run (secret): unless: the command timed out after (secret)\n"},
+			"error: cmd run (secret): unless: timed out after (secret)\n"},
 		{"dir is a file", cmd, func(h *modtest.Host) { h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrNotDir} },
-			"error: cmd run (secret): unless: /srv/(secret) is not a directory\n"},
+			"error: cmd run (secret): unless: cannot change to directory /srv/(secret): not a directory\n"},
 		{"no user at apply", cmd, func(h *modtest.Host) {
 			h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrNoUser}
 			h.Commands["run HUNTER2"] = modtest.Result{Err: helper.ErrNoUser}
-		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): user (secret) does not exist on the host\n"},
+		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): user \"(secret)\" does not exist on the host\n"},
 		{"no dir at apply", cmd, func(h *modtest.Host) {
 			h.Commands["test HUNTER2"] = modtest.Result{Err: helper.ErrNoDir}
 			h.Commands["run HUNTER2"] = modtest.Result{Err: helper.ErrNoDir}
-		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): the directory /srv/(secret) does not exist\n"},
+		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): cannot change to directory /srv/(secret): no such file or directory\n"},
 		{"the command runs too long", cmd, func(h *modtest.Host) {
 			h.Commands["test HUNTER2"] = modtest.Result{Code: 1}
 			h.Commands["run HUNTER2"] = modtest.Result{Err: helper.ErrLimit}
-		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): the command timed out after (secret)\n"},
+		}, "  ! cmd run (secret)\n      user: (secret)\n      dir: /srv/(secret)\nerror: cmd run (secret): timed out after (secret)\n"},
 	}
 	for _, tt := range tests {
 		h := modtest.New()
@@ -816,7 +816,7 @@ error: file /etc/(secret)/a: the file step at winch.yaml:8:5 manages /etc/(secre
 	// The errors of the fields themselves.
 	for yaml, wantErr := range map[string]string{
 		`  - file: {path: !expr vars.pw, content: a}`:                                                "file: winch.yaml:8:18: path must be an absolute path, not a secret value",
-		`  - cmd: {command: !tpl "run {{ vars.pw }}", timeout: !expr 'vars.pw != "" ? "0s" : "1s"'}`: "cmd run (secret): timeout must be more than 0, not (secret)",
+		`  - cmd: {command: !tpl "run {{ vars.pw }}", timeout: !expr 'vars.pw != "" ? "0s" : "1s"'}`: "cmd run (secret): timeout must be greater than 0, not (secret)",
 	} {
 		_, errs := withSecretErrs(t, yaml+"\n")
 		if len(errs) != 1 || errs[0] != wantErr {
@@ -862,9 +862,9 @@ func TestSecretTemplatePath(t *testing.T) {
   - file: {path: /etc/b, template: !tpl "sites/{{ vars.pw }}.txt"}
   - file: {path: /etc/c, source: !tpl "sites/{{ vars.pw }}.bin"}
 `, map[string]string{"sites/hunter2.conf": "a\nport {{ vars.port }}\n"})
-	want(t, "the errors", strings.Join(errs, "\n"), `file /etc/a: winch.yaml:8:36: the expression reads a secret, so its error is not shown
-file /etc/b: winch.yaml:9:36: the expression reads a secret, so its error is not shown
-file /etc/c: winch.yaml:10:34: the expression reads a secret, so its error is not shown`)
+	want(t, "the errors", strings.Join(errs, "\n"), `file /etc/a: winch.yaml:8:36: the error is hidden because the expression references a secret
+file /etc/b: winch.yaml:9:36: the error is hidden because the expression references a secret
+file /etc/c: winch.yaml:10:34: the error is hidden because the expression references a secret`)
 }
 
 // Plan: a step that the plan cannot check is a plan error, even after
@@ -1005,7 +1005,7 @@ func TestSamePathInTwoStages(t *testing.T) {
         @@ -0,0 +1 @@
         +a
         \ No newline at end of file
-error: web: file /etc/a: the file step at winch.yaml:6:13 manages /etc/a too
+error: web: file /etc/a: /etc/a is already managed by the file step at winch.yaml:6:13
 `)
 }
 

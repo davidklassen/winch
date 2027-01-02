@@ -78,11 +78,11 @@ func TestUnless(t *testing.T) {
 		t.Errorf("unless exits 0: got %q", plan)
 	}
 	h.Commands["psql -c check"] = modtest.Result{Err: helper.ErrLimit, Output: "out\n", Stderr: "waiting\n"}
-	if _, err := s.Check(t.Context(), h); err == nil || err.Error() != "unless: the command timed out after 90s: waiting" {
+	if _, err := s.Check(t.Context(), h); err == nil || err.Error() != "unless: timed out after 90s: waiting" {
 		t.Errorf("unless is stopped: got %v", err)
 	}
 	h.Commands["psql -c check"] = modtest.Result{Err: helper.ErrNotDir}
-	if _, err := s.Check(t.Context(), h); err == nil || err.Error() != "unless: /var/lib/postgresql is not a directory" {
+	if _, err := s.Check(t.Context(), h); err == nil || err.Error() != "unless: cannot change to directory /var/lib/postgresql: not a directory" {
 		t.Errorf("dir is a file: got %v", err)
 	}
 }
@@ -92,8 +92,8 @@ func TestUnless(t *testing.T) {
 // step can create them. At apply, the command then fails the step.
 func TestUnlessCannotStart(t *testing.T) {
 	for cause, want := range map[error]string{
-		helper.ErrNoDir:  "the directory /srv/app does not exist",
-		helper.ErrNoUser: "user app does not exist on the host",
+		helper.ErrNoDir:  "cannot change to directory /srv/app: no such file or directory",
+		helper.ErrNoUser: "user \"app\" does not exist on the host",
 	} {
 		h := modtest.New()
 		h.Commands["test -f done"] = modtest.Result{Err: cause}
@@ -112,7 +112,7 @@ func TestUnlessCannotStart(t *testing.T) {
 // Security: a dir with a symbolic link that winch does not follow fails
 // the step, in the plan when the step has unless.
 func TestDirLink(t *testing.T) {
-	const want = "dir /srv/app/conf: the path goes through a symbolic link that a user other than root can change"
+	const want = "cannot change to directory /srv/app/conf: the path contains a symbolic link that a non-root user can change"
 	h := modtest.New()
 	h.Commands["test -f done"] = modtest.Result{Err: helper.ErrLink}
 	h.Commands["touch made"] = modtest.Result{Err: helper.ErrLink}
@@ -141,7 +141,7 @@ func TestFails(t *testing.T) {
 		t.Errorf("no output: got %v", err)
 	}
 	h.Commands["nginx -t"] = modtest.Result{Err: helper.ErrLimit, Output: "x\n"}
-	if err := c.Apply(t.Context(), h); err == nil || err.Error() != "the command timed out after 10m: x" {
+	if err := c.Apply(t.Context(), h); err == nil || err.Error() != "timed out after 10m: x" {
 		t.Errorf("stopped: got %v", err)
 	}
 }
@@ -152,7 +152,7 @@ func TestStepErrors(t *testing.T) {
 		kv   map[string]any
 		want string
 	}{
-		{map[string]any{"command": "a", "timeout": "0s"}, "timeout must be more than 0, not 0s"},
+		{map[string]any{"command": "a", "timeout": "0s"}, "timeout must be greater than 0, not 0s"},
 	}
 	for _, tt := range tests {
 		_, err := Module.NewStep(modtest.Fields(tt.kv), false)

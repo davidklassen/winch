@@ -1,7 +1,7 @@
 usage: winch doc [<topic> | <module>[.<field>]]
 
-Show the documentation of a topic, of a module, or of one field of a
-module. Without an argument, list the topics and the modules.
+Show documentation for a topic, a module, or one field of a module.
+Without arguments, the topics and the modules are listed.
 
   winch doc handlers
   winch doc file

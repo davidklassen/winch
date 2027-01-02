@@ -1,7 +1,12 @@
 usage: winch validate [flags]
 
-Check the project for errors. It does not connect to the hosts and
-does not need the age key.
+Check whether the project is valid, without connecting to any host.
+The age key is not required.
 
 flags:
-  --set vars.<name>=<value>  set a variable for this run
+  --set vars.<name>=<value>  Set a variable for this run
+      The value is parsed as YAML, so --set vars.port=8080 sets a
+      number. To pass a string that looks like a number, quote it, and
+      single-quote the argument so that the shell keeps the quotes:
+      --set 'vars.version="8.0"'. A value set with --set is not a
+      secret and is not masked in output.

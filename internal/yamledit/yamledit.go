@@ -45,7 +45,7 @@ func (f *File) errorf(n *yaml.Node, format string, args ...any) error {
 
 // ErrNoProject is the error of Find and Files when the directory has no
 // winch.yaml.
-var ErrNoProject = errors.New("no winch.yaml in the current directory")
+var ErrNoProject = errors.New("winch.yaml not found in the current directory")
 
 // reader reads each file of a project once.
 type reader struct {
@@ -92,7 +92,7 @@ func (r *reader) project() (*File, error) {
 // include reads the file that the !include at n names.
 func (r *reader) include(f *File, n *yaml.Node) (*File, error) {
 	if n.Value == "" {
-		return nil, f.errorf(n, "!include needs a path")
+		return nil, f.errorf(n, "!include requires a path")
 	}
 	inc, err := r.read(f.pos(n).Join(n.Value))
 	if _, ok := errors.AsType[*value.Error](err); err != nil && !ok {
@@ -154,7 +154,7 @@ func find(dir string, keys []string, write bool) (*Target, error) {
 	var holder, held *yaml.Node // the last key that the path passed, and its value
 	noKey := func(f *File, n *yaml.Node, at, key string) error {
 		if write {
-			return f.errorf(n, "%s has no key %s; winch adds only the last key of a path, so add %s to %s first", at, key, key, at)
+			return f.errorf(n, "%s has no key %s. Only the last key of a path is created, so add %s to %s first.", at, key, key, at)
 		}
 		return f.errorf(n, "%s has no key %s", at, key)
 	}
@@ -184,11 +184,11 @@ func find(dir string, keys []string, write bool) (*Target, error) {
 		case empty:
 			return nil, noKey(cur.f, cur.n, at, key)
 		case cur.n.Kind == yaml.SequenceNode:
-			return nil, cur.f.errorf(cur.n, "%s is a list, and a path cannot go into a list", at)
+			return nil, cur.f.errorf(cur.n, "%s is a list, and a path cannot select an entry of a list", at)
 		case cur.n.Kind != yaml.MappingNode:
 			return nil, cur.f.errorf(cur.n, "%s is not a map", at)
 		case cur.n.Style&yaml.FlowStyle != 0:
-			return nil, cur.f.errorf(cur.n, "%s is a map in braces; write its keys on their own lines, and run the command again", at)
+			return nil, cur.f.errorf(cur.n, "%s is a map in flow style ({...}). Write each key on its own line, and run the command again.", at)
 		}
 		k, v, err := lookup(cur.f, cur.n, key)
 		if err != nil {
@@ -199,7 +199,7 @@ func find(dir string, keys []string, write bool) (*Target, error) {
 			dotted := strings.Join(keys[i:j], ".")
 			if has, _, _ := lookup(cur.f, cur.n, dotted); has != nil {
 				fixed := slices.Concat(keys[:i], []string{dotted}, keys[j:])
-				return nil, cur.f.errorf(has, "%s has a key %s; use '%s'", at, dotted, pathText(fixed))
+				return nil, cur.f.errorf(has, "%s has the key %s. Did you mean '%s'?", at, dotted, pathText(fixed))
 			}
 		}
 		if k == nil && i < len(keys)-1 {
@@ -259,7 +259,7 @@ func (r *reader) resolve(cur cursor, at string) (cursor, error) {
 			}
 		case cur.n.Kind == yaml.AliasNode:
 			if cur.alias == nil {
-				cur.alias = cur.f.errorf(cur.n, "%s is the alias *%s, and winch cannot write through an alias", at, cur.n.Value)
+				cur.alias = cur.f.errorf(cur.n, "%s is the alias *%s, and a value cannot be written through an alias", at, cur.n.Value)
 			}
 			cur.n = cur.n.Alias
 		default:
@@ -296,7 +296,7 @@ func lookup(f *File, m *yaml.Node, key string) (k, v *yaml.Node, err error) {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if c := m.Content[i]; c.Kind == yaml.ScalarNode && c.Value == key {
 			if k != nil {
-				return nil, nil, f.errorf(c, "duplicate key %s, first at line %d", key, k.Line)
+				return nil, nil, f.errorf(c, "duplicate key %s, first defined at line %d", key, k.Line)
 			}
 			k, v = c, m.Content[i+1]
 		}
@@ -360,11 +360,11 @@ func (t *Target) Writable() error {
 		return t.alias
 	case n == nil:
 	case n.Kind == yaml.MappingNode:
-		return f.errorf(n, "%s is a map; give the path of one value in it", t.path)
+		return f.errorf(n, "%s is a map. Give the path to one value in it.", t.path)
 	case n.Kind == yaml.SequenceNode:
-		return f.errorf(n, "%s is a list, and winch cannot encrypt a list", t.path)
+		return f.errorf(n, "%s is a list, and a list cannot be encrypted", t.path)
 	case n.Kind != yaml.AliasNode && n.Anchor != "":
-		return f.errorf(n, "%s has the anchor &%s, so an alias can use its value; remove the anchor before you encrypt it", t.path, n.Anchor)
+		return f.errorf(n, "%s has the anchor &%s, so an alias may refer to its value. Remove the anchor before you encrypt it.", t.path, n.Anchor)
 	}
 	return nil
 }
@@ -389,7 +389,7 @@ func (t *Target) SetSecret(text string) ([]byte, error) {
 	n.Kind, n.Style, n.Tag, n.Value, n.Alias = yaml.ScalarNode, yaml.TaggedStyle, "!secret", text, nil
 	out := f.replace(start, written)
 	if out == nil {
-		return nil, f.errorf(n, "winch cannot replace %s and keep the rest of the file; write the value on one line", t.path)
+		return nil, f.errorf(n, "cannot replace %s without rewriting the rest of the file. Write the value on one line.", t.path)
 	}
 	return out, nil
 }
@@ -458,7 +458,7 @@ func (t *Target) Texts() ([]string, error) {
 			c = c.Alias
 		}
 		if c.Kind != yaml.ScalarNode {
-			return nil, t.File.errorf(c, "an entry of %s is not text", t.path)
+			return nil, t.File.errorf(c, "an entry of %s is not a string", t.path)
 		}
 		out = append(out, c.Value)
 	}
@@ -490,13 +490,13 @@ func (t *Target) Append(text string) ([]byte, error) {
 		return f.addKey(t.m, nil, t.name, f.eol()+indent+"  - "+text, list)
 	}
 	if t.value.Kind == yaml.AliasNode {
-		return nil, f.errorf(t.value, "%s is the alias *%s, and winch cannot write through an alias", t.path, t.value.Value)
+		return nil, f.errorf(t.value, "%s is the alias *%s, and a value cannot be written through an alias", t.path, t.value.Value)
 	}
 	list, err := t.list()
 	if err != nil {
 		return nil, err
 	}
-	fail := f.errorf(list, "winch cannot add to %s and keep the rest of the file; add %s yourself", t.path, text)
+	fail := f.errorf(list, "cannot add to %s without rewriting the rest of the file. Add %s by hand.", t.path, text)
 	if list.Style&yaml.FlowStyle == 0 {
 		last := list.Content[len(list.Content)-1]
 		list.Content = append(list.Content, item)
@@ -546,7 +546,7 @@ func (f *File) addKey(m, holder *yaml.Node, key, text string, n *yaml.Node) ([]b
 	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, n)
 	out := f.addLine(last.Line, indent, written+":"+text)
 	if out == nil {
-		return nil, f.errorf(last, "winch cannot add the key %s and keep the rest of the file; add it yourself", key)
+		return nil, f.errorf(last, "cannot add the key %s without rewriting the rest of the file. Add it by hand.", key)
 	}
 	return out, nil
 }
@@ -725,7 +725,7 @@ func (f *File) SetSecrets(texts []string) ([]byte, error) {
 		n.Value = texts[i]
 		out := f.replace(start, "!secret "+texts[i])
 		if out == nil {
-			return nil, f.errorf(n, "winch cannot replace this !secret and keep the rest of the file; write it on one line")
+			return nil, f.errorf(n, "cannot replace this !secret without rewriting the rest of the file. Write it on one line.")
 		}
 		f.data = out
 	}

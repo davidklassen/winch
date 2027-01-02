@@ -8,7 +8,7 @@ import (
 // parsePath splits a path such as hosts["db1.shop.com"].vars.x into its keys.
 func parsePath(p string) ([]string, error) {
 	errEmpty := fmt.Errorf("path %s has an empty key", p)
-	errBracket := fmt.Errorf(`path %s has a bracket that is not ["<key>"]`, p)
+	errBracket := fmt.Errorf(`path %s: a key in brackets must be written as ["<key>"]`, p)
 	var keys []string
 	s := p
 	for {

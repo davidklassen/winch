@@ -156,7 +156,7 @@ app3: interrupted, no changes
 }
 
 // Output: the output of a failed command is up to the last 64 KiB. Longer
-// output starts with (output cut to the last 64 KiB). The secret filter
+// output starts with (output truncated to the last 64 KiB). The secret filter
 // runs before the cut. Text from a host is cleaned.
 func TestOutput(t *testing.T) {
 	h := &connHost{texts: []string{canary}, last: io.Discard}
@@ -180,26 +180,26 @@ func TestOutput(t *testing.T) {
 	}
 	// The cut starts in the middle of a secret: the filter ran before it.
 	long := "x" + canary + strings.Repeat("y", outputLimit-4)
-	want := "(output cut to the last 64 KiB)\n" + "ret)" + strings.Repeat("y", outputLimit-4)
+	want := "(output truncated to the last 64 KiB)\n" + "ret)" + strings.Repeat("y", outputLimit-4)
 	if got := output(long[:5], long[5:60000], long[60000:]); got != want {
 		t.Errorf("got %d bytes, starts %q", len(got), got[:min(len(got), 50)])
 	}
 	big := strings.Repeat("z", 3*outputLimit) + "end\n"
-	if got := output(big[:outputLimit], big[outputLimit:]); len(got) != len("(output cut to the last 64 KiB)\n")+outputLimit || !strings.HasSuffix(got, "zend\n") {
+	if got := output(big[:outputLimit], big[outputLimit:]); len(got) != len("(output truncated to the last 64 KiB)\n")+outputLimit || !strings.HasSuffix(got, "zend\n") {
 		t.Errorf("got %d bytes", len(got))
 	}
 	// After the cut, the text starts at the start of a line.
 	line := "0123456789\n"
 	for _, n := range []int{outputLimit/len(line) + 1, 3 * outputLimit / len(line), 10 * outputLimit / len(line)} {
 		got := output(strings.Repeat(line, n))
-		rest, ok := strings.CutPrefix(got, "(output cut to the last 64 KiB)\n")
+		rest, ok := strings.CutPrefix(got, "(output truncated to the last 64 KiB)\n")
 		if !ok || len(rest) > outputLimit || len(rest) < outputLimit-len(line) || strings.ReplaceAll(rest, line, "") != "" {
 			t.Errorf("%d lines: got %d bytes, starts %q, ends %q", n, len(got), got[:min(len(got), 50)], got[max(0, len(got)-20):])
 		}
 	}
 	// A cut at the start of a line keeps that line.
 	exactLine := strings.Repeat("x", outputLimit-1) + "\n"
-	if got := output("first\n" + exactLine); got != "(output cut to the last 64 KiB)\n"+exactLine {
+	if got := output("first\n" + exactLine); got != "(output truncated to the last 64 KiB)\n"+exactLine {
 		t.Errorf("a cut at a line start: got %d bytes, starts %q", len(got), got[:min(len(got), 50)])
 	}
 }

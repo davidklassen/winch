@@ -39,10 +39,10 @@ const (
 	Command  // a script for sh -e
 )
 
-var typeNames = []string{"text", "true or false", "a whole number", "a duration, such as 90s",
-	"text or a list of text values", "the path of a file", "the path of a template file", "any value",
-	"a name, or a number from 0 to 4294967294", `3 or 4 octal digits in quotes, such as "0644"`,
-	"an absolute path", "text"}
+var typeNames = []string{"a string", "true or false", "an integer", "a duration, such as 90s",
+	"a string or a list of strings", "a path to a file", "a path to a template file", "any value",
+	"a name or a numeric ID from 0 to 4294967294", `a quoted string of 3 or 4 octal digits, such as "0644"`,
+	"an absolute path", "a string"}
 
 func (t Type) String() string {
 	return typeNames[t]

@@ -17,8 +17,8 @@ import (
 
 // ErrCannotRead is the error of Decrypt when no age key of the user can
 // read the secret.
-var ErrCannotRead = errors.New("your age key cannot read the secrets of this project; " +
-	"ask someone who can read them to run winch secret rekey")
+var ErrCannotRead = errors.New("your age key cannot decrypt the secrets of this project. " +
+	"Ask another recipient to run winch secret rekey.")
 
 // NoKeyError is the error of Identities when the file of the age key
 // does not exist.
@@ -31,7 +31,7 @@ func (e *NoKeyError) Error() string {
 	if e.Env {
 		return fmt.Sprintf("WINCH_AGE_KEY: open %s: no such file or directory", e.Shown)
 	}
-	return fmt.Sprintf("there is no age key at %s; run winch secret init, or set WINCH_AGE_KEY to your key file", e.Shown)
+	return fmt.Sprintf("there is no age key at %s. Run winch secret init, or set WINCH_AGE_KEY to your key file.", e.Shown)
 }
 
 // Identities reads the age keys in the file at path. shown is the path
@@ -42,7 +42,7 @@ func Identities(path, shown string, ui *plugin.ClientUI) ([]age.Identity, error)
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		if target, lerr := os.Readlink(path); lerr == nil {
-			return nil, fmt.Errorf("the age key %s links to %s, which does not exist", shown, target)
+			return nil, fmt.Errorf("the age key %s is a dangling symbolic link to %s", shown, target)
 		}
 		return nil, &NoKeyError{Shown: shown, Env: shown == path}
 	}
@@ -117,12 +117,12 @@ func PublicKey(id age.Identity) (string, bool) {
 	return "", false
 }
 
-var ErrMixedRecipients = errors.New("recipients mixes post-quantum public keys (age1pq1...) with other public keys; " +
-	"age cannot encrypt a value for both, so keep one kind")
+var ErrMixedRecipients = errors.New("recipients mixes post-quantum public keys (age1pq1...) with other public keys. " +
+	"A value cannot be encrypted for both, so keep one kind.")
 
 // ErrNotEncrypted is the error of Decrypt for a text that is not an age
 // file.
-var ErrNotEncrypted = errors.New("this !secret is not an encrypted value; make one with winch secret encrypt")
+var ErrNotEncrypted = errors.New("this !secret is not an encrypted value. Create one with winch secret encrypt.")
 
 // ParseRecipients reads the entries of recipients. It fails when they mix
 // post-quantum public keys with another kind.
@@ -134,7 +134,7 @@ func ParseRecipients(keys []string, ui *plugin.ClientUI) ([]age.Recipient, error
 		var err error
 		switch {
 		case strings.ContainsAny(key, "\r\n"):
-			return nil, errors.New("recipients: a public key cannot have a newline")
+			return nil, errors.New("recipients: a public key cannot contain a newline")
 		case PostQuantum(key):
 			r, err = age.ParseHybridRecipient(key)
 			pq = true
@@ -146,7 +146,7 @@ func ParseRecipients(keys []string, ui *plugin.ClientUI) ([]age.Recipient, error
 			other = true
 		}
 		if err != nil {
-			return nil, fmt.Errorf("recipients: %s is not an age public key", key)
+			return nil, fmt.Errorf("recipients: %q is not an age public key", key)
 		}
 		out = append(out, r)
 	}
@@ -168,7 +168,7 @@ func Encrypt(text string, to []age.Recipient) (string, error) {
 		err = w.Close()
 	}
 	if ee, ok := errors.AsType[*exec.Error](err); ok && errors.Is(ee.Err, exec.ErrNotFound) {
-		return "", fmt.Errorf("a public key in recipients needs %s, which is not in PATH", ee.Name)
+		return "", fmt.Errorf("a public key in recipients requires %s, which was not found in PATH", ee.Name)
 	}
 	if err != nil {
 		return "", fmt.Errorf("encrypt: %w", err)
@@ -195,7 +195,7 @@ func Decrypt(file string, ids []age.Identity) (string, error) {
 		text, err = io.ReadAll(r)
 	}
 	if ee, ok := errors.AsType[*exec.Error](err); ok && errors.Is(ee.Err, exec.ErrNotFound) {
-		return "", fmt.Errorf("!secret: your age key needs %s, which is not in PATH", ee.Name)
+		return "", fmt.Errorf("!secret: your age key requires %s, which was not found in PATH", ee.Name)
 	}
 	if err != nil {
 		return "", fmt.Errorf("!secret: %w", err)

@@ -48,7 +48,7 @@ const (
 	Secret // !secret: Str holds the age file in base64
 )
 
-var kindNames = []string{"null", "a boolean", "a number", "a number", "text", "a list", "a map",
+var kindNames = []string{"null", "a boolean", "a number", "a number", "a string", "a list", "a map",
 	"an !expr", "a !tpl", "a !secret"}
 
 func (k Kind) String() string {
@@ -92,17 +92,17 @@ func (v *Value) Tagged() bool {
 	return v.Kind == Expr || v.Kind == Tpl || v.Kind == Secret
 }
 
-// Describe names the value for a message, such as the number 3.
+// Describe names the value for a message, such as 3.
 func (v *Value) Describe() string {
 	switch v.Kind {
 	case Bool:
 		return fmt.Sprint(v.Bool)
 	case Int:
-		return fmt.Sprintf("the number %d", v.Int)
+		return fmt.Sprint(v.Int)
 	case Float:
-		return fmt.Sprintf("the number %v", v.Float)
+		return fmt.Sprint(v.Float)
 	case String:
-		return fmt.Sprintf("the text %q", v.Str)
+		return fmt.Sprintf("%q", v.Str)
 	}
 	return v.Kind.String()
 }
@@ -162,9 +162,9 @@ func distance(a, b string) int {
 // Unknown returns the error for a key that is not one of keys.
 func Unknown(pos Pos, key string, keys []string) *Error {
 	if s := Suggest(key, keys); s != "" {
-		return Errorf(pos, "unknown key %s; did you mean %s?", key, s)
+		return Errorf(pos, "unknown key %s. Did you mean %s?", key, s)
 	}
-	return Errorf(pos, "unknown key %s; the keys are %s", key, And(slices.Sorted(slices.Values(keys))))
+	return Errorf(pos, "unknown key %s. Valid keys are %s.", key, And(slices.Sorted(slices.Values(keys))))
 }
 
 // And writes names as a list: "a", "a and b", "a, b, and c".

@@ -67,7 +67,7 @@ func (a *analysis) walk(n ast.Node, s *scope) {
 	case *ast.IdentifierNode:
 		switch n.Value {
 		case "vars":
-			a.errorf(n, "vars can be read only by name, such as vars.port")
+			a.errorf(n, "vars must be followed by a variable name, such as vars.port")
 		case "host":
 			a.uses.Host = true
 		case "hosts":
@@ -107,9 +107,9 @@ func (a *analysis) walk(n ast.Node, s *scope) {
 		if isHost(base, s) {
 			if !slices.Contains(hostFields, props[0]) {
 				if f := value.Suggest(props[0], hostFields); f != "" {
-					a.errorf(base, "unknown field "+props[0]+" of host; did you mean "+f+"?")
+					a.errorf(base, "unknown field "+props[0]+" of host. Did you mean "+f+"?")
 				} else {
-					a.errorf(base, "unknown field "+props[0]+" of host; the fields are name, address, groups, vars, and facts")
+					a.errorf(base, "unknown field "+props[0]+" of host. Valid fields are name, address, groups, vars, and facts.")
 				}
 			}
 			if props[0] == "vars" {
@@ -129,8 +129,8 @@ func (a *analysis) walk(n ast.Node, s *scope) {
 	case *ast.CallNode:
 		if id, ok := n.Callee.(*ast.IdentifierNode); ok && (id.Value == "quote" || id.Value == "pgquote" || id.Value == "mysqlquote") &&
 			len(n.Arguments) == 1 {
-			if what, typ := literal(n.Arguments[0]); what != "" && typ != "text" {
-				a.errorf(id, id.Value+" needs text, not "+what)
+			if what, typ := literal(n.Arguments[0]); what != "" && typ != "a string" {
+				a.errorf(id, id.Value+" expects a string, not "+what)
 			}
 		}
 	case *ast.BinaryNode:
@@ -176,12 +176,12 @@ func (a *analysis) compareFact(f, lit ast.Node, s *scope) {
 	if !slices.Contains(factNames, fact) {
 		return
 	}
-	typ := "text"
+	typ := "a string"
 	if fact == "reboot_required" {
-		typ = "true or false"
+		typ = "a boolean"
 	}
 	if what, litType := literal(lit); what != "" && litType != typ {
-		a.errorf(base, "the fact "+fact+" is "+typ+", so it cannot be compared with "+what)
+		a.errorf(base, "the fact "+fact+" is "+typ+" and cannot be compared with "+what)
 	}
 }
 
@@ -190,13 +190,13 @@ func (a *analysis) compareFact(f, lit ast.Node, s *scope) {
 func literal(n ast.Node) (what, typ string) {
 	switch l := n.(type) {
 	case *ast.IntegerNode:
-		return fmt.Sprintf("the number %d", l.Value), "number"
+		return fmt.Sprint(l.Value), "a number"
 	case *ast.FloatNode:
-		return fmt.Sprintf("the number %v", l.Value), "number"
+		return fmt.Sprint(l.Value), "a number"
 	case *ast.StringNode:
-		return fmt.Sprintf("the text %q", l.Value), "text"
+		return fmt.Sprintf("%q", l.Value), "a string"
 	case *ast.BoolNode:
-		return fmt.Sprint(l.Value), "true or false"
+		return fmt.Sprint(l.Value), "a boolean"
 	}
 	return "", ""
 }
@@ -211,9 +211,9 @@ func (a *analysis) fact(n ast.Node, names []string) {
 		}
 		if !slices.ContainsFunc(factNames, func(f string) bool { return strings.HasPrefix(f, fact+".") }) {
 			if s := value.Suggest(fact, factNames); s != "" {
-				a.errorf(n, "unknown fact "+fact+"; did you mean "+s+"?")
+				a.errorf(n, "unknown fact "+fact+". Did you mean "+s+"?")
 			} else {
-				a.errorf(n, "unknown fact "+fact+"; the facts are "+value.And(factNames))
+				a.errorf(n, "unknown fact "+fact+". Valid facts are "+value.And(factNames)+".")
 			}
 			return
 		}

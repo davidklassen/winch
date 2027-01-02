@@ -171,7 +171,7 @@ func TestReadSecretsErrors(t *testing.T) {
 		"steps:\n  - probe: {path: !expr vars.pw}\n"}
 	p := mustLoad(t, files)
 	err := readSecrets(t, p, filepath.Join(t.TempDir(), "age.key"), "~/.config/winch/age.key")
-	want := "the project has secrets, but there is no age key at ~/.config/winch/age.key; run winch secret init, or set WINCH_AGE_KEY to your key file"
+	want := "the project has secrets, but there is no age key at ~/.config/winch/age.key. Run winch secret init, or set WINCH_AGE_KEY to your key file."
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
@@ -186,12 +186,12 @@ func TestReadSecretsErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = readSecrets(t, p, link, "~/.config/winch/age.key")
-	want = "the age key ~/.config/winch/age.key links to /nonexistent/key, which does not exist"
+	want = "the age key ~/.config/winch/age.key is a dangling symbolic link to /nonexistent/key"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
 	err = readSecrets(t, p, keyFile(t, other), "age.key")
-	want = "your age key cannot read the secrets of this project; ask someone who can read them to run winch secret rekey"
+	want = "your age key cannot decrypt the secrets of this project. Ask another recipient to run winch secret rekey."
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
@@ -218,7 +218,7 @@ func TestReadSecretsErrors(t *testing.T) {
 	}
 	q := mustLoad(t, files)
 	if err := readSecrets(t, q, pluginKey, "age.key"); err == nil ||
-		err.Error() != "winch.yaml:2:12: !secret: your age key needs age-plugin-winchtest, which is not in PATH" {
+		err.Error() != "winch.yaml:2:12: !secret: your age key requires age-plugin-winchtest, which was not found in PATH" {
 		t.Errorf("plugin: got %v", err)
 	}
 

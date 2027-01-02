@@ -101,83 +101,83 @@ func TestLoadErrors(t *testing.T) {
 	}{
 		// Steps: when runs before loop; only a step with loop reads item.
 		{"item in a var", map[string]string{"winch.yaml": "name: a\nvars: {a: !expr item}\nsteps:\n  - probe: {path: !expr vars.a}\n"},
-			nil, []string{"winch.yaml:2:17: item can be read only in the name and the module of a step with loop"}},
+			nil, []string{"winch.yaml:2:17: item is available only in the name and the module fields of a step with loop"}},
 		{"item in when", map[string]string{"winch.yaml": "name: a\nsteps:\n  - probe: {path: x}\n    loop: [1]\n    when: !expr item == 1\n"},
-			nil, []string{"winch.yaml:5:17: item can be read only in the name and the module of a step with loop"}},
+			nil, []string{"winch.yaml:5:17: item is available only in the name and the module fields of a step with loop"}},
 		{"item without loop", map[string]string{"winch.yaml": "name: a\nsteps:\n  - probe: {path: !expr item}\n"},
-			nil, []string{"winch.yaml:3:25: item can be read only in the name and the module of a step with loop"}},
+			nil, []string{"winch.yaml:3:25: item is available only in the name and the module fields of a step with loop"}},
 		// YAML: a file that does not load gives only its own errors.
 		{"include fails", map[string]string{"winch.yaml": "name: a\nsteps: !include nope.yaml\n"},
 			nil, []string{"winch.yaml:2:8: open nope.yaml: no such file or directory"}},
 		{"syntax error", map[string]string{"winch.yaml": "name: a\n\tbad\n"},
-			nil, []string{"winch.yaml:2:1: a tab indents this line; YAML indents with spaces"}},
+			nil, []string{"winch.yaml:2:1: tabs are not allowed for indentation in YAML. Use spaces."}},
 		// Steps
 		{"step name", map[string]string{"winch.yaml": "name: a\nsteps:\n  - probe: {path: x}\n    name: [a]\n"},
-			nil, []string{"winch.yaml:4:11: name must be text, not a list"}},
+			nil, []string{"winch.yaml:4:11: name must be a string, not a list"}},
 		// Values
 		{"cycle through host.vars", map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\nvars: {a: !expr host.vars.a}\nsteps:\n  - probe: {path: !expr vars.a}\n"},
-			nil, []string{"winch.yaml:3:17: vars.a reads itself"}},
+			nil, []string{"winch.yaml:3:17: vars.a refers to itself"}},
 		// Project
 		{"no name", map[string]string{"winch.yaml": "hosts: {a: }\n"},
 			nil, []string{"winch.yaml: the project needs a name, such as name: myproject"}},
-		{"name is not text", map[string]string{"winch.yaml": "name: [a]\n"},
-			nil, []string{"winch.yaml:1:7: name must be text, not a list"}},
+		{"name is not a string", map[string]string{"winch.yaml": "name: [a]\n"},
+			nil, []string{"winch.yaml:1:7: name must be a string, not a list"}},
 		{"unknown key", map[string]string{"winch.yaml": "name: a\nnam: b\n"},
-			nil, []string{"winch.yaml:2:1: unknown key nam; did you mean name?"}},
+			nil, []string{"winch.yaml:2:1: unknown key nam. Did you mean name?"}},
 		{"steps and stages", map[string]string{"winch.yaml": "name: a\nsteps: []\nstages: []\n"},
 			nil, []string{"winch.yaml:3:1: a project has steps or stages, not both"}},
 		{"stage", map[string]string{"winch.yaml": "name: a\nstages:\n  - {parallelism: 0, healthcheck: {stable: -5s, timeout: 0s}}\n  - {steps: [], healthcheck: {command: x, timeout: 10}}\n  - {steps: [], healthcheck: {command: x, timeout: -3s}}\n"},
 			nil, []string{
 				"winch.yaml:3:5: a stage needs steps",
-				"winch.yaml:3:19: parallelism must be 1 or more, not 0",
+				"winch.yaml:3:19: parallelism must be at least 1, not 0",
 				"winch.yaml:3:35: a healthcheck needs command",
-				"winch.yaml:3:44: stable must be 0 or more, not -5s",
-				"winch.yaml:3:58: timeout must be more than 0, not 0s",
-				"winch.yaml:4:52: timeout must be a duration, such as 90s, not the number 10",
-				"winch.yaml:5:52: timeout must be more than 0, not -3s",
+				"winch.yaml:3:44: stable must be at least 0, not -5s",
+				"winch.yaml:3:58: timeout must be greater than 0, not 0s",
+				"winch.yaml:4:52: timeout must be a duration, such as 90s, not 10",
+				"winch.yaml:5:52: timeout must be greater than 0, not -3s",
 			}},
 
 		// Hosts
 		{"host key", map[string]string{"winch.yaml": "name: a\nhosts:\n  web1: {addrss: x}\n"},
-			nil, []string{"winch.yaml:3:10: unknown key addrss; did you mean address?"}},
+			nil, []string{"winch.yaml:3:10: unknown key addrss. Did you mean address?"}},
 		{"group with no host", map[string]string{"winch.yaml": hosts + "groups:\n  wbe: {vars: {x: 1}}\n"},
-			nil, []string{"winch.yaml:7:3: no host is in group wbe; did you mean web?"}},
+			nil, []string{"winch.yaml:7:3: no host is in group \"wbe\". Did you mean \"web\"?"}},
 		{"step hosts", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    hosts: web,dbb\n"},
-			nil, []string{"winch.yaml:8:12: hosts dbb matches no host or group; did you mean db?"}},
+			nil, []string{"winch.yaml:8:12: hosts \"dbb\" matches no host or group. Did you mean \"db\"?"}},
 
 		// Steps
 		{"no module", map[string]string{"winch.yaml": hosts + "steps:\n  - name: x\n"},
 			nil, []string{"winch.yaml:7:5: the step has no module or recipe"}},
 		{"two modules", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    recipe: {steps: []}\n"},
-			nil, []string{"winch.yaml:7:5: a step has one module or recipe, not probe and recipe"}},
+			nil, []string{"winch.yaml:7:5: a step can have only one module or recipe, not probe and recipe"}},
 		{"module of the spec", map[string]string{"winch.yaml": hosts + "steps:\n  - pkg: {name: nginx}\n"},
 			nil, []string{"winch.yaml:7:5: pkg: not implemented"}},
 		{"unknown module", map[string]string{"winch.yaml": hosts + "steps:\n  - prob: {path: /a}\n"},
-			nil, []string{"winch.yaml:7:5: unknown key prob; did you mean probe?"}},
+			nil, []string{"winch.yaml:7:5: unknown key prob. Did you mean probe?"}},
 		{"recipe step keys", map[string]string{"winch.yaml": hosts + "steps:\n  - recipe: {steps: []}\n    loop: [1]\n    on_change: x\n"},
-			nil, []string{"winch.yaml:8:5: a recipe step cannot have loop", "winch.yaml:9:5: a recipe step cannot have on_change"}},
+			nil, []string{"winch.yaml:8:5: loop is not allowed in a recipe step", "winch.yaml:9:5: on_change is not allowed in a recipe step"}},
 		{"vars on a module step", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    vars: {x: 1}\n"},
-			nil, []string{"winch.yaml:8:5: vars is only for a recipe step"}},
+			nil, []string{"winch.yaml:8:5: vars is allowed only in a recipe step"}},
 		{"when", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    when: true\n"},
 			nil, []string{"winch.yaml:8:11: when must be an !expr, not true"}},
 		{"loop", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    loop: 3\n"},
-			nil, []string{"winch.yaml:8:11: loop must be a list or an !expr, not the number 3"}},
+			nil, []string{"winch.yaml:8:11: loop must be a list or an !expr, not 3"}},
 
 		// Modules
 		{"field key", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {pth: /a}\n"},
-			nil, []string{"winch.yaml:7:13: unknown key pth; did you mean path?", "winch.yaml:7:12: a probe step needs path"}},
+			nil, []string{"winch.yaml:7:13: unknown key pth. Did you mean path?", "winch.yaml:7:12: a probe step needs path"}},
 		{"field types", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: 1, count: x, tags: [a, 2], on: yes, wait: 1x}\n"},
 			nil, []string{
-				"winch.yaml:7:19: path must be text, not the number 1",
-				"winch.yaml:7:29: count must be a whole number, not the text \"x\"",
-				"winch.yaml:7:42: tags must be text or a list of text values, not the number 2",
-				"winch.yaml:7:50: on must be true or false, not the text \"yes\"",
-				"winch.yaml:7:61: wait must be a duration, such as 90s, not the text \"1x\"",
+				"winch.yaml:7:19: path must be a string, not 1",
+				"winch.yaml:7:29: count must be an integer, not \"x\"",
+				"winch.yaml:7:42: tags must be a string or a list of strings, not 2",
+				"winch.yaml:7:50: on must be true or false, not \"yes\"",
+				"winch.yaml:7:61: wait must be a duration, such as 90s, not \"1x\"",
 			}},
 		{"module check", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a, count: 11}\n"},
 			nil, []string{"winch.yaml:7:30: count 11 is above 10"}},
 		{"module is not a map", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: /a\n"},
-			nil, []string{"winch.yaml:7:12: probe must be a map of its fields, such as probe: {path: ...}, not the text \"/a\""}},
+			nil, []string{"winch.yaml:7:12: probe must be a map of its fields, such as probe: {path: ...}, not \"/a\""}},
 		{"template file missing", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a, template: x.conf}\n"},
 			nil, []string{"winch.yaml:7:33: open x.conf: no such file or directory"}},
 		{"template file error", map[string]string{
@@ -185,38 +185,38 @@ func TestLoadErrors(t *testing.T) {
 			"site/steps.yaml": "- probe: {path: /a, template: ../t/x.conf}\n",
 			"t/x.conf":        "a\nb {{ host.facts.os.idd }}\nc {{ vars.port }}\n"},
 			nil, []string{
-				"t/x.conf:2:6: unknown fact os.idd; did you mean os.id?",
+				"t/x.conf:2:6: unknown fact os.idd. Did you mean os.id?",
 			}},
 
 		// Values
 		{"no value", map[string]string{
 			"winch.yaml":         hosts + "vars: {pg: 1}\nsteps:\n  - recipe: !include recipes/nginx.yaml\n    hosts: db\n",
 			"recipes/nginx.yaml": "steps:\n  - probe:\n      path: /a\n      count: !expr vars.pg + vars.nginx_port\n"},
-			nil, []string{"recipes/nginx.yaml:4:30: vars.nginx_port has no value on db1.shop.com; set it in vars, or limit the step with hosts"}},
+			nil, []string{"recipes/nginx.yaml:4:30: vars.nginx_port is not set on db1.shop.com. Set it in vars, or limit the step with hosts."}},
 		{"nothing reads", map[string]string{
 			"winch.yaml": hosts + "vars: {ngnix_port: 8080}\nsteps:\n  - probe: {path: !tpl '/{{ vars.nginx_port ?? 1 }}'}\n"},
 			nil, []string{
-				"winch.yaml:6:8: nothing reads vars.ngnix_port; did you mean nginx_port?",
-				"winch.yaml:8:29: vars.nginx_port has no value on web1.shop.com; set it in vars, or limit the step with hosts",
-				"winch.yaml:8:29: vars.nginx_port has no value on db1.shop.com; set it in vars, or limit the step with hosts",
-				"winch.yaml:8:29: vars.nginx_port has no value on mail.shop.com; set it in vars, or limit the step with hosts",
+				"winch.yaml:6:8: vars.ngnix_port is unused. Did you mean nginx_port?",
+				"winch.yaml:8:29: vars.nginx_port is not set on web1.shop.com. Set it in vars, or limit the step with hosts.",
+				"winch.yaml:8:29: vars.nginx_port is not set on db1.shop.com. Set it in vars, or limit the step with hosts.",
+				"winch.yaml:8:29: vars.nginx_port is not set on mail.shop.com. Set it in vars, or limit the step with hosts.",
 			}},
 		{"nothing reads a default", map[string]string{
 			"winch.yaml": hosts + "steps:\n  - recipe: !include r.yaml\n    vars: {b: 1}\n",
 			"r.yaml":     "vars: {a: 1}\nsteps: []\n"},
-			nil, []string{"r.yaml:1:8: nothing reads vars.a", "winch.yaml:8:12: nothing reads vars.b"}},
+			nil, []string{"r.yaml:1:8: vars.a is unused", "winch.yaml:8:12: vars.b is unused"}},
 		{"nothing reads --set", map[string]string{"winch.yaml": "name: a\n"},
-			[]string{"ngnix=1"}, []string{"nothing reads --set vars.ngnix"}},
+			[]string{"ngnix=1"}, []string{"--set vars.ngnix is unused"}},
 		{"cycle", map[string]string{
 			"winch.yaml": "name: a\nhosts: {h1: }\nvars:\n  a: !expr vars.b\n  b: !expr vars.a\nsteps:\n  - probe: {path: !expr vars.a}\n"},
-			nil, []string{"winch.yaml:5:12: vars.a reads itself: vars.a, vars.b, vars.a"}},
+			nil, []string{"winch.yaml:5:12: vars.a refers to itself: vars.a, vars.b, vars.a"}},
 		{"cycle that no step reads", map[string]string{
 			"winch.yaml": "name: a\nhosts: {h1: , h2: }\nvars:\n  a: !expr vars.b\n  b: !expr vars.a\n"},
-			nil, []string{"winch.yaml:5:12: vars.a reads itself: vars.a, vars.b, vars.a"}},
+			nil, []string{"winch.yaml:5:12: vars.a refers to itself: vars.a, vars.b, vars.a"}},
 		{"cycle in a recipe that no step reads", map[string]string{
 			"winch.yaml": "name: a\nhosts: {h1: }\nsteps:\n  - recipe: !include r.yaml\n",
 			"r.yaml":     "vars: {a: !expr vars.a}\nsteps: []\n"},
-			nil, []string{"r.yaml:1:17: vars.a reads itself"}},
+			nil, []string{"r.yaml:1:17: vars.a refers to itself"}},
 		{"vars file included twice", map[string]string{
 			"winch.yaml":  "name: a\nhosts:\n  h1: {vars: !include common.yaml}\n  h2: {vars: !include common.yaml}\n",
 			"common.yaml": "a: !expr '1 +'\nc: 2\n"},
@@ -224,7 +224,7 @@ func TestLoadErrors(t *testing.T) {
 		{"vars file included twice, unread", map[string]string{
 			"winch.yaml":  "name: a\nhosts:\n  h1: {vars: !include common.yaml}\n  h2: {vars: !include common.yaml}\nsteps:\n  - probe: {path: !expr vars.a}\n",
 			"common.yaml": "a: 1\nc: 2\n"},
-			nil, []string{"common.yaml:2:1: nothing reads vars.c; did you mean a?"}},
+			nil, []string{"common.yaml:2:1: vars.c is unused. Did you mean a?"}},
 		{"steps file included twice", map[string]string{
 			"winch.yaml": "name: a\nhosts: {h1: }\nstages:\n  - {name: x, steps: !include s.yaml}\n  - {name: y, steps: !include s.yaml}\n",
 			"s.yaml":     "- probe: {path: !expr '1 +'}\n- probe: {path: /a, count: 11}\n"},
@@ -232,7 +232,7 @@ func TestLoadErrors(t *testing.T) {
 		{"template file used twice", map[string]string{
 			"winch.yaml": hosts + "steps:\n  - probe: {path: /a, template: t.conf}\n  - probe: {path: /b, template: t.conf}\n",
 			"t.conf":     "{{ host.facts.os.idd }}\n"},
-			nil, []string{"t.conf:1:4: unknown fact os.idd; did you mean os.id?"}},
+			nil, []string{"t.conf:1:4: unknown fact os.idd. Did you mean os.id?"}},
 		{"recipe with an error used twice", map[string]string{
 			"winch.yaml": hosts + "steps:\n  - recipe: !include r.yaml\n  - recipe: !include r.yaml\n",
 			"r.yaml":     "steps:\n  - probe: {path: /a, count: 11}\n"},
@@ -240,29 +240,29 @@ func TestLoadErrors(t *testing.T) {
 		{"recipe without a value used twice", map[string]string{
 			"winch.yaml": "name: a\nhosts: {h1: }\nsteps:\n  - recipe: !include r.yaml\n  - recipe: !include r.yaml\n",
 			"r.yaml":     "steps:\n  - probe: {path: !expr vars.x}\n"},
-			nil, []string{"r.yaml:2:25: vars.x has no value on h1; set it in vars, or limit the step with hosts"}},
+			nil, []string{"r.yaml:2:25: vars.x is not set on h1. Set it in vars, or limit the step with hosts."}},
 		{"variable name", map[string]string{"winch.yaml": "name: a\nvars: {Port: 1, 1x: 2}\n"},
 			nil, []string{
 				"winch.yaml:2:8: vars.Port: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit",
 				"winch.yaml:2:17: vars.1x: a variable name can only contain lowercase letters, digits, and _, and cannot start with a digit",
 			}},
 		{"read by name only", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: !expr 'vars[host.name]'}\n"},
-			nil, []string{"winch.yaml:7:26: vars can be read only by name, such as vars.port"}},
+			nil, []string{"winch.yaml:7:26: vars must be followed by a variable name, such as vars.port"}},
 		{"expression syntax", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: !expr 'host.name +'}\n"},
 			nil, []string{"winch.yaml:7:36: unexpected token EOF (1:11)\n | host.name +\n | ..........^"}},
 
 		{"no value with when", map[string]string{
 			"winch.yaml": hosts + "steps:\n  - probe: {path: !expr vars.x}\n    when: !expr '\"db\" in host.groups'\ngroups: {db: {vars: {x: 1}}}\n"},
 			nil, []string{
-				"winch.yaml:7:25: vars.x has no value on web1.shop.com; set it in vars, or limit the step with hosts",
-				"winch.yaml:7:25: vars.x has no value on mail.shop.com; set it in vars, or limit the step with hosts",
+				"winch.yaml:7:25: vars.x is not set on web1.shop.com. Set it in vars, or limit the step with hosts.",
+				"winch.yaml:7:25: vars.x is not set on mail.shop.com. Set it in vars, or limit the step with hosts.",
 			}},
 		{"null value", map[string]string{"winch.yaml": "name: a\nvars:\n  port:\nsteps:\n  - probe: {path: !expr vars.port}\n"},
-			nil, []string{"winch.yaml:3:3: vars.port has no value; give it one, or remove it"}},
+			nil, []string{"winch.yaml:3:3: vars.port has no value. Give it a value, or remove it."}},
 		{"null default", map[string]string{
 			"winch.yaml": "name: a\nsteps:\n  - recipe: !include r.yaml\n",
 			"r.yaml":     "vars: {port: }\nsteps:\n  - probe: {path: !expr vars.port}\n"},
-			nil, []string{"r.yaml:1:8: vars.port has no value; give it one, or remove it"}},
+			nil, []string{"r.yaml:1:8: vars.port has no value. Give it a value, or remove it."}},
 		{"syntax error hides nothing reads", map[string]string{
 			"winch.yaml": "name: a\nvars: {port: 1}\nsteps:\n  - probe: {path: !expr 'vars.port +'}\n"},
 			nil, []string{"winch.yaml:4:36: unexpected token EOF (1:11)\n | vars.port +\n | ..........^"}},
@@ -272,81 +272,81 @@ func TestLoadErrors(t *testing.T) {
 			nil, []string{"t:1:1: unclosed action (template:1:1)\n | {{ vars.port }\n | ^"}},
 
 		{"null value and a read", map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\nvars:\n  port:\n  x: 1\nsteps:\n  - probe: {path: !expr vars.port}\n"},
-			nil, []string{"winch.yaml:4:3: vars.port has no value; give it one, or remove it"}},
+			nil, []string{"winch.yaml:4:3: vars.port has no value. Give it a value, or remove it."}},
 		// Hosts
 		{"group without host", map[string]string{"winch.yaml": "name: a\nhosts: {h1: {groups: [web]}}\ngroups: {wbe: {vars: {x: 1}}}\n"},
-			nil, []string{"winch.yaml:3:10: no host is in group wbe; did you mean web?"}},
+			nil, []string{"winch.yaml:3:10: no host is in group \"wbe\". Did you mean \"web\"?"}},
 		// Handlers
 		{"handler not a list", map[string]string{"winch.yaml": "name: a\nhandlers:\n  r: {probe: {path: /a}}\n"},
 			nil, []string{"winch.yaml:3:6: handler r must be a list of steps, not a map"}},
 		// Steps
 		{"unknown step key", map[string]string{"winch.yaml": "name: a\nsteps:\n  - copy: {path: /a}\n"},
-			nil, []string{"winch.yaml:3:5: unknown key copy; run winch doc to see the modules, and winch doc steps to see the other keys of a step"}},
+			nil, []string{"winch.yaml:3:5: unknown key copy. Run winch doc for a list of modules, and winch doc steps for the other keys of a step."}},
 		{"step hosts list", map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\nsteps:\n  - probe: {path: /a}\n    hosts: [h1]\n"},
-			nil, []string{"winch.yaml:5:12: hosts must be text, such as web,db1, not a list"}},
+			nil, []string{"winch.yaml:5:12: hosts must be a comma-separated list of names, such as web,db1, not a list"}},
 		// Values
 		{"vars entry", map[string]string{"winch.yaml": "name: a\nvars: [a]\n"},
-			nil, []string{"winch.yaml:2:8: an entry of vars must be a map, not the text \"a\""}},
+			nil, []string{"winch.yaml:2:8: an entry of vars must be a map, not \"a\""}},
 		// YAML
 		{"unknown key list", map[string]string{"winch.yaml": "name: a\nhosts: {h1: {x: 1}}\n"},
-			nil, []string{"winch.yaml:2:14: unknown key x; the keys are address, groups, user, and vars"}},
+			nil, []string{"winch.yaml:2:14: unknown key x. Valid keys are address, groups, user, and vars."}},
 
 		// Project, Hosts: names
 		{"empty name", map[string]string{"winch.yaml": "name: \"\"\n"},
 			nil, []string{"winch.yaml:1:7: the project needs a name, such as name: myproject"}},
 		{"name with /", map[string]string{"winch.yaml": "name: a/b\n"},
-			nil, []string{"winch.yaml:1:7: name \"a/b\" has \"/\"; a project name can only contain letters, digits, \".\", \"_\", and \"-\""}},
+			nil, []string{"winch.yaml:1:7: name \"a/b\" contains \"/\". A project name can only contain letters, digits, \".\", \"_\", and \"-\"."}},
 		{"name with a space", map[string]string{"winch.yaml": "name: x y\n"},
-			nil, []string{"winch.yaml:1:7: name \"x y\" has a space; a project name can only contain letters, digits, \".\", \"_\", and \"-\""}},
+			nil, []string{"winch.yaml:1:7: name \"x y\" contains a space. A project name can only contain letters, digits, \".\", \"_\", and \"-\"."}},
 		{"name with a tab", map[string]string{"winch.yaml": "name: \"x\\ty\"\n"},
-			nil, []string{"winch.yaml:1:7: name \"x\\ty\" has \"\\t\"; a project name can only contain letters, digits, \".\", \"_\", and \"-\""}},
+			nil, []string{"winch.yaml:1:7: name \"x\\ty\" contains \"\\t\". A project name can only contain letters, digits, \".\", \"_\", and \"-\"."}},
 		{"name with .", map[string]string{"winch.yaml": "name: .a\n"},
-			nil, []string{"winch.yaml:1:7: name .a starts with \".\""}},
+			nil, []string{"winch.yaml:1:7: name \".a\" cannot start with \".\""}},
 		{"host name", map[string]string{"winch.yaml": "name: a\nhosts:\n  'web 1': {groups: ['a,b']}\n"},
 			nil, []string{
-				"winch.yaml:3:3: host \"web 1\" has a space; a host name cannot contain spaces, commas, or control characters",
-				"winch.yaml:3:22: group \"a,b\" has a comma; a group name cannot contain spaces, commas, or control characters",
+				"winch.yaml:3:3: host name \"web 1\" contains a space. Spaces, commas, and control characters are not allowed.",
+				"winch.yaml:3:22: group name \"a,b\" contains a comma. Spaces, commas, and control characters are not allowed.",
 			}},
 		{"host and group", map[string]string{"winch.yaml": "name: a\nhosts:\n  web: {groups: [web]}\n"},
-			nil, []string{"winch.yaml:3:18: web is a host and a group"}},
+			nil, []string{"winch.yaml:3:18: group \"web\" has the same name as a host"}},
 		{"stage names", map[string]string{"winch.yaml": "name: a\nstages:\n  - name: web\n    steps: []\n  - name: web\n    steps: []\n  - name: a b\n    steps: []\n"},
 			nil, []string{
-				"winch.yaml:5:11: two stages have the name web, first at line 3",
-				"winch.yaml:7:11: stage \"a b\" has a space; a stage name cannot contain spaces, commas, or control characters",
+				"winch.yaml:5:11: duplicate stage name \"web\", first defined at line 3",
+				"winch.yaml:7:11: stage name \"a b\" contains a space. Spaces, commas, and control characters are not allowed.",
 			}},
 
 		// Stages: healthcheck
 		{"stable not shorter", map[string]string{"winch.yaml": "name: a\nstages:\n  - steps: []\n    healthcheck: {command: x, stable: 60s}\n"},
-			nil, []string{"winch.yaml:4:39: stable 60s is not shorter than timeout 60s"}},
+			nil, []string{"winch.yaml:4:39: stable must be shorter than timeout (60s), not 60s"}},
 		{"stable not shorter than a given timeout", map[string]string{"winch.yaml": "name: a\nstages:\n  - steps: []\n    healthcheck: {command: \"\", stable: 2m, timeout: 90s}\n"},
-			nil, []string{"winch.yaml:4:28: command is empty", "winch.yaml:4:40: stable 2m is not shorter than timeout 90s"}},
+			nil, []string{"winch.yaml:4:28: command is empty", "winch.yaml:4:40: stable must be shorter than timeout (90s), not 2m"}},
 		{"healthcheck reads", map[string]string{"winch.yaml": "name: a\nhosts: {h1: }\nstages:\n  - steps: [{probe: {path: /a}}]\n    healthcheck: {command: !tpl 'nc {{ vars.port }}'}\n"},
-			nil, []string{"winch.yaml:5:40: vars.port has no value on h1; set it in vars, or limit the step with hosts"}},
+			nil, []string{"winch.yaml:5:40: vars.port is not set on h1. Set it in vars, or limit the step with hosts."}},
 
 		// Secrets: validate checks them without the age key.
 		{"not a public key", map[string]string{"winch.yaml": "name: a\nrecipients: [notakey]\n"},
-			nil, []string{"winch.yaml:2:14: notakey is not an age public key"}},
+			nil, []string{"winch.yaml:2:14: \"notakey\" is not an age public key"}},
 		{"not an age file", map[string]string{"winch.yaml": "name: a\nvars: {pw: !secret abc}\nsteps:\n  - probe: {path: !expr vars.pw}\n"},
-			nil, []string{"winch.yaml:2:12: this !secret is not an encrypted value; make one with winch secret encrypt"}},
+			nil, []string{"winch.yaml:2:12: this !secret is not an encrypted value. Create one with winch secret encrypt."}},
 		{"age file with a bad header", map[string]string{"winch.yaml": "name: a\nvars: {pw: !secret YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBiYWQKLS0tCg==}\nsteps:\n  - probe: {path: !expr vars.pw}\n"},
-			nil, []string{"winch.yaml:2:12: this !secret is not an encrypted value; make one with winch secret encrypt"}},
+			nil, []string{"winch.yaml:2:12: this !secret is not an encrypted value. Create one with winch secret encrypt."}},
 
 		// Facts
 		{"unknown fact", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    when: !expr host.facts.os.versoin == \"13\"\n"},
-			nil, []string{"winch.yaml:8:17: unknown fact os.versoin; did you mean os.version?"}},
+			nil, []string{"winch.yaml:8:17: unknown fact os.versoin. Did you mean os.version?"}},
 
 		{"unknown fact and an unread value", map[string]string{"winch.yaml": hosts + "vars: {a: 1}\nsteps:\n  - probe: {path: !expr vars.b}\n    when: !expr host.facts.os.idd == \"debian\"\n"},
-			nil, []string{"winch.yaml:9:17: unknown fact os.idd; did you mean os.id?"}},
+			nil, []string{"winch.yaml:9:17: unknown fact os.idd. Did you mean os.id?"}},
 		{"bad !secret and an unread value", map[string]string{"winch.yaml": hosts + "vars: {a: 1, pw: !secret abc}\nsteps:\n  - probe: {path: !expr vars.b}\n"},
-			nil, []string{"winch.yaml:6:18: this !secret is not an encrypted value; make one with winch secret encrypt"}},
+			nil, []string{"winch.yaml:6:18: this !secret is not an encrypted value. Create one with winch secret encrypt."}},
 
 		// Handlers
 		{"no handler", map[string]string{"winch.yaml": hosts + "steps:\n  - probe: {path: /a}\n    on_change: relaod\nhandlers:\n  reload:\n    - probe: {path: /b}\n"},
-			nil, []string{"winch.yaml:8:16: no handler relaod; did you mean reload?"}},
+			nil, []string{"winch.yaml:8:16: unknown handler \"relaod\". Did you mean \"reload\"?"}},
 		{"recipe handler", map[string]string{
 			"winch.yaml": hosts + "steps:\n  - recipe: !include r.yaml\n  - probe: {path: /a}\n    on_change: reload\n",
 			"r.yaml":     "steps:\n  - probe: {path: /a}\n    on_change: reload\nhandlers:\n  reload: [{probe: {path: /b}}]\n"},
-			nil, []string{"winch.yaml:9:16: no handler reload"}},
+			nil, []string{"winch.yaml:9:16: unknown handler \"reload\""}},
 		{"on_change with a tag", map[string]string{"winch.yaml": hosts + "vars: {h: reload}\nsteps:\n  - probe: {path: /a}\n    on_change: !expr vars.h\n" +
 			"  - probe: {path: /b}\n    on_change: !tpl \"{{ vars.h }}\"\nhandlers:\n  reload:\n    - probe: {path: /c}\n"},
 			nil, []string{"winch.yaml:9:16: on_change must be the name of a handler, not an !expr",
@@ -354,13 +354,13 @@ func TestLoadErrors(t *testing.T) {
 		{"handlers", map[string]string{"winch.yaml": hosts + "steps: []\nhandlers:\n  Re-load:\n    - probe: {path: /a}\n  empty: []\n" +
 			"  deploy:\n    - recipe: {steps: []}\n    - probe: {path: /b}\n      on_change: deploy\n"},
 			nil, []string{"winch.yaml:8:3: handler Re-load: a handler name can only contain lowercase letters, digits, and _, and cannot start with a digit",
-				"winch.yaml:10:10: handler empty needs at least one step",
-				"winch.yaml:12:7: a step of a handler cannot use a recipe",
-				"winch.yaml:14:7: a step of a handler cannot have on_change"}},
+				"winch.yaml:10:10: handler empty must have at least one step",
+				"winch.yaml:12:7: recipe is not allowed in a handler",
+				"winch.yaml:14:7: on_change is not allowed in a handler"}},
 
 		// Secrets
 		{"recipients", map[string]string{"winch.yaml": "name: a\nrecipients: age1abc\n"},
-			nil, []string{"winch.yaml:2:13: recipients must be a list of text values, not the text \"age1abc\""}},
+			nil, []string{"winch.yaml:2:13: recipients must be a list of strings, not \"age1abc\""}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -442,9 +442,9 @@ func TestOneStage(t *testing.T) {
 func TestNameFormatCharacter(t *testing.T) {
 	_, got := load(t, map[string]string{"winch.yaml": "name: a\nhosts:\n  \"web\u200b1\": {groups: [\"w\u202eb\"]}\nstages:\n  - name: \"a\u00adb\"\n    steps: []\n"})
 	want := []string{
-		`winch.yaml:3:3: host "web\u200b1" has "\u200b"; a host name cannot contain spaces, commas, or control characters`,
-		`winch.yaml:3:22: group "w\u202eb" has "\u202e"; a group name cannot contain spaces, commas, or control characters`,
-		`winch.yaml:5:11: stage "a\u00adb" has "\u00ad"; a stage name cannot contain spaces, commas, or control characters`,
+		`winch.yaml:3:3: host name "web\u200b1" contains "\u200b". Spaces, commas, and control characters are not allowed.`,
+		`winch.yaml:3:22: group name "w\u202eb" contains "\u202e". Spaces, commas, and control characters are not allowed.`,
+		`winch.yaml:5:11: stage name "a\u00adb" contains "\u00ad". Spaces, commas, and control characters are not allowed.`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s", strings.Join(got, "\n"))
@@ -456,8 +456,8 @@ func TestNameFormatCharacter(t *testing.T) {
 func TestStageNameNumber(t *testing.T) {
 	_, got := load(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - {name: \"2\", steps: []}\n  - {steps: []}\n  - {name: \"007\", steps: []}\n  - {name: v2, steps: []}\n"})
 	want := []string{
-		`winch.yaml:3:12: stage "2": the name of a stage cannot be a number`,
-		`winch.yaml:5:12: stage "007": the name of a stage cannot be a number`,
+		`winch.yaml:3:12: stage name "2" cannot be a number`,
+		`winch.yaml:5:12: stage name "007" cannot be a number`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s", strings.Join(got, "\n"))
@@ -496,8 +496,8 @@ func TestSelect(t *testing.T) {
 		{"web", "web1.shop.com,mail.shop.com", ""},
 		{"mail.shop.com,db", "db1.shop.com,mail.shop.com", ""},
 		{"web,mail", "web1.shop.com,mail.shop.com", ""},
-		{"wbe", "", "wbe matches no host or group; did you mean web?"},
-		{"xyz", "", "xyz matches no host or group"},
+		{"wbe", "", "\"wbe\" matches no host or group. Did you mean \"web\"?"},
+		{"xyz", "", "\"xyz\" matches no host or group"},
 	}
 	for _, tt := range tests {
 		hs, err := p.Select(strings.Split(tt.names, ","))
@@ -519,10 +519,10 @@ func TestSelectStages(t *testing.T) {
 	if err != nil || len(st) != 2 || st[0].Name != "db" || st[1].Name != "web" {
 		t.Errorf("got %v, %v", st, err)
 	}
-	if _, err := p.SelectStages([]string{"wbe"}); err == nil || err.Error() != "wbe matches no stage; did you mean web?" {
+	if _, err := p.SelectStages([]string{"wbe"}); err == nil || err.Error() != "\"wbe\" matches no stage. Did you mean \"web\"?" {
 		t.Errorf("got %v", err)
 	}
-	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "x matches no stage; the stages are db and web" {
+	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "\"x\" matches no stage. The stages are db and web." {
 		t.Errorf("got %v", err)
 	}
 }
@@ -530,11 +530,11 @@ func TestSelectStages(t *testing.T) {
 // Commands: a name in --stages that matches no stage is an error.
 func TestSelectStagesWithoutStages(t *testing.T) {
 	p := mustLoad(t, map[string]string{"winch.yaml": "name: a\nsteps: []\n"})
-	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "x matches no stage; the project has no stages" {
+	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "\"x\" matches no stage. The project has no stages." {
 		t.Errorf("got %v", err)
 	}
 	p = mustLoad(t, map[string]string{"winch.yaml": "name: a\nstages:\n  - {steps: []}\n"})
-	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "x matches no stage; no stage has a name" {
+	if _, err := p.SelectStages([]string{"x"}); err == nil || err.Error() != "\"x\" matches no stage. No stage has a name." {
 		t.Errorf("got %v", err)
 	}
 }
@@ -658,7 +658,7 @@ func TestWhenLoop(t *testing.T) {
 	if err != nil || len(items) != 2 || items[1].Reveal() != "b" {
 		t.Errorf("loop: %v %v", items, err)
 	}
-	if _, err := s.When(steps[1]); err == nil || err.Error() != "winch.yaml:9:11: when returns the number 2, not true or false" {
+	if _, err := s.When(steps[1]); err == nil || err.Error() != "winch.yaml:9:11: when must evaluate to true or false, not 2" {
 		t.Errorf("when: %v", err)
 	}
 	items, err = s.Loop(steps[1])
@@ -669,7 +669,7 @@ func TestWhenLoop(t *testing.T) {
 	if err != nil || v.Reveal() != "/x" {
 		t.Errorf("item: %v %v", v, err)
 	}
-	if _, err := s.Loop(steps[2]); err == nil || err.Error() != "winch.yaml:12:11: loop returns the number 2, not a list" {
+	if _, err := s.Loop(steps[2]); err == nil || err.Error() != "winch.yaml:12:11: loop must evaluate to a list, not 2" {
 		t.Errorf("loop: %v", err)
 	}
 	if ok, err := s.When(steps[2]); !ok || err != nil {
@@ -755,7 +755,7 @@ steps:
 steps:
   - probe: {path: x, template: t.tpl}
 `, "t.tpl": "x\n{{ item }}\n"})
-	want := []string{"t.tpl:2:4: item can be read only in the name and the module of a step with loop"}
+	want := []string{"t.tpl:2:4: item is available only in the name and the module fields of a step with loop"}
 	if !slices.Equal(errs, want) {
 		t.Errorf("errors %q, want %q", errs, want)
 	}

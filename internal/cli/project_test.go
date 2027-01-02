@@ -68,17 +68,17 @@ func TestValidateErrors(t *testing.T) {
 		"site.yaml":  "[]\n",
 	})
 	checkErrors(t, 3, []errCase{
-		{[]string{"validate"}, "winch.yaml:3:8: nothing reads vars.x\n" +
-			"winch.yaml:3:14: nothing reads vars.ngnix"},
+		{[]string{"validate"}, "winch.yaml:3:8: vars.x is unused\n" +
+			"winch.yaml:3:14: vars.ngnix is unused"},
 		{[]string{"validate", "--set", "vars.y=[1"}, "winch validate: --set vars.y=[1: did not find expected ',' or ']'"},
 		{[]string{"validate", "--set", "vars.y=a: b: c"}, "winch validate: --set vars.y=a: b: c: mapping values are not allowed in this context"},
-		{[]string{"plan"}, "winch.yaml:3:8: nothing reads vars.x\n" +
-			"winch.yaml:3:14: nothing reads vars.ngnix"},
+		{[]string{"plan"}, "winch.yaml:3:8: vars.x is unused\n" +
+			"winch.yaml:3:14: vars.ngnix is unused"},
 	})
 	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - pkg: {name: nginx}\n"})
 	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: pkg: not implemented"}})
 	inProject(t, map[string]string{"winch.yaml": "name: a\nsteps:\n  - line: {path: /etc/c, match: a, line: a}\n"})
-	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: unknown key line; did you mean link?"}})
+	checkErrors(t, 3, []errCase{{[]string{"validate"}, "winch.yaml:3:5: unknown key line. Did you mean link?"}})
 }
 
 // Modules: winch reports at load each rule of a field that a literal
@@ -95,23 +95,23 @@ steps:
   - cmd: {command: "true", creates: /x, unless: "true"}
   - cmd: {command: true}
 `})
-	checkErrors(t, 3, []errCase{{[]string{"validate"}, `winch.yaml:4:18: path must be an absolute path, not the text "etc/a"
-winch.yaml:4:44: owner must be a name, or a number from 0 to 4294967294, not the number 4294967295
-winch.yaml:4:63: group must be a name, or a number from 0 to 4294967294, not the text "-1"
+	checkErrors(t, 3, []errCase{{[]string{"validate"}, `winch.yaml:4:18: path must be an absolute path, not "etc/a"
+winch.yaml:4:44: owner must be a name or a numeric ID from 0 to 4294967294, not 4294967295
+winch.yaml:4:63: group must be a name or a numeric ID from 0 to 4294967294, not "-1"
 winch.yaml:4:79: validate is empty
 winch.yaml:6:11: absent: true cannot be used with mode
 winch.yaml:7:20: command is empty
-winch.yaml:7:33: creates must be an absolute path, not the text "x"
-winch.yaml:7:41: dir must be an absolute path, not the text "y"
+winch.yaml:7:33: creates must be an absolute path, not "x"
+winch.yaml:7:41: dir must be an absolute path, not "y"
 winch.yaml:8:36: unless is empty
-winch.yaml:9:10: set creates or unless, not both
-winch.yaml:10:20: command must be text, not true`}})
+winch.yaml:9:10: creates and unless are mutually exclusive
+winch.yaml:10:20: command must be a string, not true`}})
 }
 
 func TestValidateNoProject(t *testing.T) {
 	inProject(t, nil)
 	checkErrors(t, 3, []errCase{
-		{[]string{"validate"}, "winch validate: no winch.yaml in the current directory"},
+		{[]string{"validate"}, "winch validate: winch.yaml not found in the current directory"},
 	})
 }
 
@@ -142,13 +142,13 @@ func TestNoHosts(t *testing.T) {
 func TestSelectErrors(t *testing.T) {
 	inProject(t, map[string]string{"winch.yaml": shop})
 	checkErrors(t, 3, []errCase{
-		{[]string{"plan", "--hosts", "web,dbb"}, "winch plan: --hosts dbb matches no host or group; did you mean db1?"},
-		{[]string{"apply", "--stages", "wbe"}, "winch apply: --stages wbe matches no stage; did you mean web?"},
-		{[]string{"exec", "wbe", "--", "ls"}, "winch exec: hosts wbe matches no host or group; did you mean web?"},
+		{[]string{"plan", "--hosts", "web,dbb"}, "winch plan: --hosts \"dbb\" matches no host or group. Did you mean \"db1\"?"},
+		{[]string{"apply", "--stages", "wbe"}, "winch apply: --stages \"wbe\" matches no stage. Did you mean \"web\"?"},
+		{[]string{"exec", "wbe", "--", "ls"}, "winch exec: <hosts> \"wbe\" matches no host or group. Did you mean \"web\"?"},
 	})
 	inProject(t, map[string]string{"winch.yaml": "name: a\nhosts: {web1: }\nsteps: []\n"})
 	checkErrors(t, 3, []errCase{
-		{[]string{"plan", "--stages", "x"}, "winch plan: --stages x matches no stage; the project has no stages"},
+		{[]string{"plan", "--stages", "x"}, "winch plan: --stages \"x\" matches no stage. The project has no stages."},
 	})
 }
 
@@ -176,10 +176,10 @@ func TestDocModule(t *testing.T) {
 		want  string
 		code  int
 	}{
-		{"probe", "probe\n\nprobe checks a path.\n\nfields:\n  path   text, required\n         the path to check\n  count  a whole number\n         how many times\n", 0},
-		{"probe.count", "probe.count: a whole number\n\nhow many times\n", 0},
-		{"probe.cout", "winch doc: probe has no field cout; did you mean count?\n", 3},
-		{"probe.x", "winch doc: probe has no field x; run winch doc probe to see the fields\n", 3},
+		{"probe", "probe\n\nprobe checks a path.\n\nfields:\n  path   a string, required\n         the path to check\n  count  an integer\n         how many times\n", 0},
+		{"probe.count", "probe.count: an integer\n\nhow many times\n", 0},
+		{"probe.cout", "winch doc: the probe module has no field cout. Did you mean count?\n", 3},
+		{"probe.x", "winch doc: the probe module has no field x. Run winch doc probe for a list of fields.\n", 3},
 	}
 	for _, tt := range tests {
 		var out, errOut strings.Builder
@@ -255,7 +255,7 @@ func TestCanary(t *testing.T) {
 	// on the command line. A name that equals a secret shows as it is.
 	var errOut bytes.Buffer
 	Run(t.Context(), []string{"plan", "--hosts", canary}, strings.NewReader(""), io.Discard, &errOut, "v0.6.0", func() (map[string]remote.Helper, error) { return nil, nil })
-	if errOut.String() != "winch plan: --hosts "+canary+" matches no host or group\n" {
+	if errOut.String() != "winch plan: --hosts \""+canary+"\" matches no host or group\n" {
 		t.Errorf("got %q", errOut.String())
 	}
 }

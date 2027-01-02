@@ -201,7 +201,7 @@ func lock(dir, name string) (*os.File, error) {
 		holder, _ := io.ReadAll(f)
 		f.Close()
 		pid, run, _ := strings.Cut(string(holder), " ")
-		return nil, fmt.Errorf("another winch is running on this host: %s; if that run has ended, run sudo kill %s on the host", run, pid)
+		return nil, fmt.Errorf("another run holds the lock: %s. If that run has ended, run sudo kill %s on the host.", run, pid)
 	}
 	if err = f.Truncate(0); err == nil {
 		_, err = fmt.Fprintf(f, "%d %s", os.Getpid(), name)
@@ -360,7 +360,7 @@ func start(ctx context.Context, c Command, grace time.Duration, send func(Reply)
 		case exited && exit.Exited():
 			r.Code = exit.ExitCode()
 		case exited:
-			r.fail(fmt.Errorf("the command was killed by signal %d", exit.Sys().(syscall.WaitStatus).Signal()))
+			r.fail(fmt.Errorf("killed by signal %d", exit.Sys().(syscall.WaitStatus).Signal()))
 		// ErrWaitDelay means that sh has exited and a process that it left
 		// behind still holds the output. That is not an error.
 		case err != nil && !errors.Is(err, exec.ErrWaitDelay):

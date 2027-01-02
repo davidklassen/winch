@@ -173,8 +173,8 @@ func TestTemplateErrors(t *testing.T) {
 		want string
 		off  int
 	}{
-		{"{{ if vars.port }}x{{ end }}", "if needs true or false, not the number 8080", 6},
-		{"{{ for x in vars.port }}{{ end }}", "for needs a list or a map, not the number 8080", 12},
+		{"{{ if vars.port }}x{{ end }}", "if expects true or false, not 8080", 6},
+		{"{{ for x in vars.port }}{{ end }}", "for expects a list or a map, not 8080", 12},
 	}
 	for _, tt := range tests {
 		tp, errs := ParseTemplate(tt.text)
@@ -230,7 +230,7 @@ func TestResultType(t *testing.T) {
 		t.Fatal(errs)
 	}
 	_, err := x.Eval(testEnv())
-	want := "the result is not text, a number, true or false, null, a list, or a map"
+	want := "the result must be a string, a number, true or false, null, a list, or a map"
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v", err)
 	}
@@ -332,8 +332,8 @@ func TestSecretErrors(t *testing.T) {
 		{`[int(host.name), 1][1]`, false, "invalid operation: int(web1) (1:2)\n | [int(host.name), 1][1]\n | .^"},
 		{"{{ if vars.password }}x{{ end }}", true, SecretError},
 		{"{{ for x in vars.password }}{{ end }}", true, SecretError},
-		{`quote(vars.users)`, false, "quote needs text, not a list"},
-		{`quote(vars.cfg.none)`, false, "quote needs text, not nil"},
+		{`quote(vars.users)`, false, "quote expects a string, not a list"},
+		{`quote(vars.cfg.none)`, false, "quote expects a string, not nil"},
 	}
 	for _, tt := range tests {
 		var err error
@@ -370,35 +370,35 @@ func TestUses(t *testing.T) {
 	}{
 		{src: `vars.a + vars.b_2`, vars: []string{"a@0", "b_2@9"}},
 		{src: `vars.users[item].name`, facts: true, vars: []string{"users@0"}},
-		{src: `vars[item]`, facts: true, errs: []string{"0: vars can be read only by name, such as vars.port"}},
-		{src: `keys(vars)`, errs: []string{"5: vars can be read only by name, such as vars.port"}},
+		{src: `vars[item]`, facts: true, errs: []string{"0: vars must be followed by a variable name, such as vars.port"}},
+		{src: `keys(vars)`, errs: []string{"5: vars must be followed by a variable name, such as vars.port"}},
 		{src: `host.vars.x`, hostVars: []string{"x"}},
 		{src: `host.facts.os.id`, facts: true},
 		{src: `host.facts.os`, facts: true},
-		{src: `host.facts.os.versoin`, facts: true, errs: []string{"0: unknown fact os.versoin; did you mean os.version?"}},
-		{src: `host.facts.kernel`, facts: true, errs: []string{"0: unknown fact kernel; the facts are os.id, os.version, os.codename, os.arch, reboot_required, ssh.ed25519, ssh.ecdsa, ssh.rsa, net.ipv4, and net.ipv6"}},
+		{src: `host.facts.os.versoin`, facts: true, errs: []string{"0: unknown fact os.versoin. Did you mean os.version?"}},
+		{src: `host.facts.kernel`, facts: true, errs: []string{"0: unknown fact kernel. Valid facts are os.id, os.version, os.codename, os.arch, reboot_required, ssh.ed25519, ssh.ecdsa, ssh.rsa, net.ipv4, and net.ipv6."}},
 		{src: `filter(hosts, .facts.os.id == "debian")`, hosts: true, facts: true},
 		{src: `map(hosts, .facts.net.ipv5)`, hosts: true, facts: true,
-			errs: []string{"11: unknown fact net.ipv5; did you mean net.ipv4?"}},
+			errs: []string{"11: unknown fact net.ipv5. Did you mean net.ipv4?"}},
 		{src: `hosts[0].facts.reboot_required`, hosts: true, facts: true},
 		{src: `map(hosts, .vars.role)`, hosts: true, hostVars: []string{"role"}},
 		{src: `map(hosts, .name)`, hosts: true},
 		{src: `vars.cfg.facts.foo`, vars: []string{"cfg@0"}, facts: true},
 		// quote, pgquote, and mysqlquote need text.
-		{src: `quote(1)`, errs: []string{"0: quote needs text, not the number 1"}},
-		{src: `pgquote(true)`, errs: []string{"0: pgquote needs text, not true"}},
-		{src: `mysqlquote(1.5)`, errs: []string{"0: mysqlquote needs text, not the number 1.5"}},
+		{src: `quote(1)`, errs: []string{"0: quote expects a string, not 1"}},
+		{src: `pgquote(true)`, errs: []string{"0: pgquote expects a string, not true"}},
+		{src: `mysqlquote(1.5)`, errs: []string{"0: mysqlquote expects a string, not 1.5"}},
 		// Facts: an unknown field of host, and a fact compared with a
 		// value of another type.
-		{src: `host.nam`, errs: []string{"0: unknown field nam of host; did you mean name?"}},
+		{src: `host.nam`, errs: []string{"0: unknown field nam of host. Did you mean name?"}},
 		{src: `map(hosts, .addrss)`, hosts: true,
-			errs: []string{"11: unknown field addrss of host; did you mean address?"}},
+			errs: []string{"11: unknown field addrss of host. Did you mean address?"}},
 		{src: `host.facts.os.version == 13`, facts: true,
-			errs: []string{"0: the fact os.version is text, so it cannot be compared with the number 13"}},
+			errs: []string{"0: the fact os.version is a string and cannot be compared with 13"}},
 		{src: `13 < host.facts.os.version`, facts: true,
-			errs: []string{"5: the fact os.version is text, so it cannot be compared with the number 13"}},
+			errs: []string{"5: the fact os.version is a string and cannot be compared with 13"}},
 		{src: `host.facts.reboot_required == "yes"`, facts: true,
-			errs: []string{"0: the fact reboot_required is true or false, so it cannot be compared with the text \"yes\""}},
+			errs: []string{"0: the fact reboot_required is a boolean and cannot be compared with \"yes\""}},
 		{src: `host.facts.os.version == "13"`, facts: true},
 	}
 	for _, tt := range tests {
@@ -447,7 +447,7 @@ func TestTemplateUses(t *testing.T) {
 	if len(errs) != 1 {
 		t.Fatalf("errors %v", errs)
 	}
-	if e, _ := errors.AsType[*Error](errs[0]); e.Msg != "unknown fact os.idd; did you mean os.id?" || e.Off != 38 {
+	if e, _ := errors.AsType[*Error](errs[0]); e.Msg != "unknown fact os.idd. Did you mean os.id?" || e.Off != 38 {
 		t.Errorf("got %v at %d", e.Msg, e.Off)
 	}
 	if len(tp.Vars) != 1 || !tp.Hosts || !tp.Facts {
@@ -483,8 +483,8 @@ func TestLibraryErrors(t *testing.T) {
 			"invalid operation: int + string (1:11)\n | vars.port + vars.name\n | ..........^"},
 		{"vars.port +\n  vars.name.x", false, 24,
 			"cannot fetch x from string (2:13)\n |   vars.name.x\n | ............^"},
-		{`quote(vars.users)`, false, 0, "quote needs text, not a list"},
-		{`keys(vars.port)`, false, 0, "keys needs a map, not the number 8080"},
+		{`quote(vars.users)`, false, 0, "quote expects a string, not a list"},
+		{`keys(vars.port)`, false, 0, "keys expects a map, not 8080"},
 		{"a\n{{ for x in 3 }}x{{ end }}", true, 14,
 			"cannot loop over int (template:2:13)\n | {{ for x in 3 }}x{{ end }}\n | ............^"},
 		{"a\nb {{ foo }}", true, 7, "unknown name foo (template:2:6)\n | b {{ foo }}\n | .....^"},
@@ -495,9 +495,9 @@ func TestLibraryErrors(t *testing.T) {
 			"invalid operation: int + string (1:11)\n | vars.port + vars.name\n | ..........^"},
 		{"{{ for x in vars.port + vars.name }}x{{ end }}", true, 22,
 			"invalid operation: int + string (1:11)\n | vars.port + vars.name\n | ..........^"},
-		{"{{ quote(vars.users) }}", true, 3, "quote needs text, not a list"},
-		{"{{ for x in vars.port }}x{{ end }}", true, 12, "for needs a list or a map, not the number 8080"},
-		{"{{ if vars.port }}x{{ end }}", true, 6, "if needs true or false, not the number 8080"},
+		{"{{ quote(vars.users) }}", true, 3, "quote expects a string, not a list"},
+		{"{{ for x in vars.port }}x{{ end }}", true, 12, "for expects a list or a map, not 8080"},
+		{"{{ if vars.port }}x{{ end }}", true, 6, "if expects true or false, not 8080"},
 	}
 	for _, tt := range tests {
 		var err error

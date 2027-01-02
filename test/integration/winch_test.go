@@ -123,7 +123,7 @@ func TestExec(t *testing.T) {
 	// Output: on one host, winch exits with 255 after an error.
 	t.Run("a command that a signal ends", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "exec", "--", "kill -9 $$")
-		check(t, code, stdout, stderr, 255, "", "exec: the command was killed by signal 9\n")
+		check(t, code, stdout, stderr, 255, "", "exec: killed by signal 9\n")
 	})
 
 	// Modules: a command has ended when its shell has ended.
@@ -191,7 +191,7 @@ func TestExec(t *testing.T) {
 	t.Run("--timeout", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "--timeout", "2s", "exec", "--",
 			`trap "echo bye; exit" TERM; setsid sleep 4321 >/dev/null 2>&1 & sleep 1234 & wait`)
-		check(t, code, stdout, stderr, 255, "bye\n", "exec: the command timed out after 2s\n")
+		check(t, code, stdout, stderr, 255, "bye\n", "exec: timed out after 2s\n")
 		if got := vm.MustRun(t, "pgrep -x -a sleep; pkill -x sleep"); !strings.HasSuffix(got, " sleep 4321\n") || strings.Count(got, "\n") != 1 {
 			t.Errorf("the processes that still run: %q", got)
 		}
@@ -388,7 +388,7 @@ Host shared
 	// Connection: ssh asks no question, and the error names the fix.
 	t.Run("an unknown host key", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "strict", "--", "true")
-		fix, ok := strings.CutPrefix(strings.TrimSpace(stderr), "strict: unreachable: ssh does not know the host key; accept it with ")
+		fix, ok := strings.CutPrefix(strings.TrimSpace(stderr), "strict: unreachable: unknown host key. To accept it, run: ")
 		if code != 255 || stdout != "" || !ok {
 			t.Fatalf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
@@ -406,7 +406,7 @@ Host shared
 	t.Run("a key that needs a passphrase", func(t *testing.T) {
 		one.MustRun(t, "useradd -m locked")
 		code, stdout, stderr := winch(t, dir, "", "exec", "--user", "locked", "locked", "--", "true")
-		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "locked: unreachable: ") || !strings.HasSuffix(stderr, "Permission denied (publickey); if your key has a passphrase, run ssh-add\n") {
+		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "locked: unreachable: ") || !strings.HasSuffix(stderr, "Permission denied (publickey). If your key has a passphrase, run ssh-add.\n") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
@@ -457,11 +457,11 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 	// not ask for a password.
 	t.Run("user without sudo", func(t *testing.T) {
 		code, stdout, stderr := winch(t, dir, "", "exec", "nosudo", "--", "true")
-		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo without a password: sudo") {
+		if code != 255 || stdout != "" || !strings.HasPrefix(stderr, "nosudo: passwordless sudo is required for the user nosudo: sudo") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		code, stdout, stderr = winch(t, dir, "", "plan", "--hosts", "nosudo")
-		if code != 1 || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo") {
+		if code != 1 || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || !strings.HasPrefix(stderr, "nosudo: passwordless sudo is required for the user nosudo: sudo") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 	})
@@ -477,7 +477,7 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 		}
 		one.MustRun(t, "rm /root/.bashrc && chsh -s /usr/sbin/nologin nosudo")
 		code, stdout, stderr := winch(t, dir, "", "exec", "nosudo", "--", "true")
-		check(t, code, stdout, stderr, 255, "", "nosudo: ssh logged in, but the host did not run winch's command; it printed: This account is currently not available.\n")
+		check(t, code, stdout, stderr, 255, "", "nosudo: ssh logged in, but the host did not run winch's command. Output: This account is currently not available.\n")
 		one.MustRun(t, "chsh -s /bin/bash nosudo")
 	})
 
@@ -489,7 +489,7 @@ install -m 600 /home/admin/.ssh/authorized_keys /root/.ssh/`)
 		code, stdout, stderr := winch(t, dir, "", "exec", "--user", "root", "nosudo", "--", "id -un")
 		check(t, code, stdout, stderr, 0, "root\n", "")
 		code, _, stderr = winch(t, dir, "", "exec", "nosudo", "--", "true")
-		if code != 255 || !strings.HasPrefix(stderr, "nosudo: the user nosudo cannot use sudo without a password: ") || !strings.Contains(stderr, "not found") {
+		if code != 255 || !strings.HasPrefix(stderr, "nosudo: passwordless sudo is required for the user nosudo: ") || !strings.Contains(stderr, "not found") {
 			t.Errorf("got exit %d, stderr %q", code, stderr)
 		}
 	})
@@ -559,7 +559,7 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 			t.Fatal(err)
 		}
 		code, stdout, stderr := winch(t, dir, "", "plan")
-		held := regexp.MustCompile(`^plan: another winch is running on this host: the run of a test\?\[31m; if that run has ended, run sudo kill (\d+) on the host\n\n$`).FindStringSubmatch(stderr)
+		held := regexp.MustCompile(`^plan: another run holds the lock: the run of a test\?\[31m. If that run has ended, run sudo kill (\d+) on the host.\n\n$`).FindStringSubmatch(stderr)
 		if code != 1 || stdout != "2 hosts: 0 to change, 1 unchanged, 1 failed\n" || held == nil {
 			t.Fatalf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
@@ -600,7 +600,7 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 		dir := project(t, "hosts: {plan: , peer: , down: }\nvars:\n  peers: !expr map(hosts, .facts.net.ipv4)\n"+
 			"steps:\n  - recipe: {steps: []}\n    when: !expr vars.peers[0] == \"\"\n", "Host down\n  HostName 127.0.0.1\n  Port 1\n")
 		code, stdout, stderr = winch(t, dir, "", "plan", "--hosts", "plan")
-		if code != 1 || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || !strings.HasPrefix(stderr, "plan: recipe: winch.yaml:5:10: read the facts of down: unreachable: ") {
+		if code != 1 || stdout != "1 host: 0 to change, 0 unchanged, 1 failed\n" || !strings.HasPrefix(stderr, "plan: recipe: winch.yaml:5:10: gather the facts of down: unreachable: ") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		if got := state(peer); got != "bin\n" {

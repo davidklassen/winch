@@ -130,7 +130,7 @@ func TestOtherKind(t *testing.T) {
 	for kind, want := range map[string]string{
 		"directory": "/etc/x is a directory, not a file",
 		"link":      "/etc/x is a symbolic link, not a file",
-		"other":     "/etc/x is not a file",
+		"other":     "/etc/x is not a regular file",
 	} {
 		h.Files["/etc/x"] = &modtest.File{Kind: kind}
 		for _, kv := range []map[string]any{
@@ -259,14 +259,14 @@ func TestStepErrors(t *testing.T) {
 		kv   map[string]any
 		want string
 	}{
-		{map[string]any{"path": "/a"}, "the step has only a path; set content, template, source, owner, group, mode, or absent: true"},
-		{map[string]any{"path": "/a", "absent": false}, "the step has only a path; set content, template, source, owner, group, mode, or absent: true"},
+		{map[string]any{"path": "/a"}, "the step has only path. Set content, template, source, owner, group, mode, or absent: true."},
+		{map[string]any{"path": "/a", "absent": false}, "the step has only path. Set content, template, source, owner, group, mode, or absent: true."},
 		{map[string]any{"path": "/a", "absent": true, "content": "a"}, "absent: true cannot be used with content"},
 		{map[string]any{"path": "/a", "absent": true, "owner": "app", "group": "app", "mode": "0600"},
 			"absent: true cannot be used with owner, group, and mode"},
 		{map[string]any{"path": "/a", "absent": true, "source": "a", "validate": "true"}, "absent: true cannot be used with source and validate"},
-		{map[string]any{"path": "/a", "mode": "0600", "validate": "true"}, "validate needs content, template, or source"},
-		{map[string]any{"path": "/a", "content": "a", "template": "b"}, "set only one of content, template, and source"},
+		{map[string]any{"path": "/a", "mode": "0600", "validate": "true"}, "validate requires content, template, or source"},
+		{map[string]any{"path": "/a", "content": "a", "template": "b"}, "content, template, and source are mutually exclusive"},
 	}
 	for _, tt := range tests {
 		_, err := Module.NewStep(modtest.Fields(tt.kv), false)
@@ -326,18 +326,18 @@ func TestLoadCheck(t *testing.T) {
 		{map[string]*value.Value{"path": text, "absent": {Kind: value.Bool}, "content": text}, ""},
 		// An expression gives absent its value at the plan.
 		{map[string]*value.Value{"path": text, "absent": {Kind: value.Expr, Str: "true"}, "content": text}, ""},
-		{map[string]*value.Value{"path": text, "content": text, "source": text}, "set only one of content, template, and source"},
-		{map[string]*value.Value{"path": text}, "the step has only a path; set content, template, source, owner, group, mode, or absent: true"},
+		{map[string]*value.Value{"path": text, "content": text, "source": text}, "content, template, and source are mutually exclusive"},
+		{map[string]*value.Value{"path": text}, "the step has only path. Set content, template, source, owner, group, mode, or absent: true."},
 		// A step without a path gets only the error for the missing path.
 		{map[string]*value.Value{}, ""},
-		{map[string]*value.Value{"path": text, "absent": {Kind: value.Bool}}, "the step has only a path; set content, template, source, owner, group, mode, or absent: true"},
+		{map[string]*value.Value{"path": text, "absent": {Kind: value.Bool}}, "the step has only path. Set content, template, source, owner, group, mode, or absent: true."},
 		{map[string]*value.Value{"path": text, "absent": {Kind: value.Expr, Str: "true"}}, ""},
 		{map[string]*value.Value{"path": text, "absent": yes, "content": text}, "absent: true cannot be used with content"},
 		{map[string]*value.Value{"path": text, "absent": yes, "owner": text}, "absent: true cannot be used with owner"},
 		{map[string]*value.Value{"path": text, "absent": yes, "group": text}, "absent: true cannot be used with group"},
 		{map[string]*value.Value{"path": text, "absent": yes, "mode": text}, "absent: true cannot be used with mode"},
 		{map[string]*value.Value{"path": text, "absent": yes, "template": text, "validate": text}, "absent: true cannot be used with template and validate"},
-		{map[string]*value.Value{"path": text, "owner": text, "validate": text}, "validate needs content, template, or source"},
+		{map[string]*value.Value{"path": text, "owner": text, "validate": text}, "validate requires content, template, or source"},
 	}
 	for _, tt := range tests {
 		errs := Module.Check(step(tt.kv))

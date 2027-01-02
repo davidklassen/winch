@@ -46,9 +46,9 @@ func writeFile(ctx context.Context, h module.Host, f helper.File, shown shownFil
 	case validate:
 		return module.CommandError("validate", 0, output, module.LimitError(v.Err, ""))
 	case errors.Is(err, helper.ErrNoUser):
-		return fmt.Errorf("user %s does not exist on the host", shown.owner)
+		return fmt.Errorf("user %q does not exist on the host", shown.owner)
 	case errors.Is(err, helper.ErrNoGroup):
-		return fmt.Errorf("group %s does not exist on the host", shown.group)
+		return fmt.Errorf("group %q does not exist on the host", shown.group)
 	case err != nil:
 		return fmt.Errorf("write %s: %w", shown.path, err)
 	}

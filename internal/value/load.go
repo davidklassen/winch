@@ -133,7 +133,7 @@ func Decode(data []byte, pos Pos) (*yaml.Node, *Error) {
 				line := lines[pos.Line-1]
 				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 				if strings.Contains(indent, "\t") {
-					msg = "a tab indents this line; YAML indents with spaces"
+					msg = "tabs are not allowed for indentation in YAML. Use spaces."
 				}
 			}
 		}
@@ -142,7 +142,7 @@ func Decode(data []byte, pos Pos) (*yaml.Node, *Error) {
 	var next yaml.Node
 	if dec.Decode(&next) == nil {
 		pos.Line, pos.Col = next.Line, next.Column
-		return &doc, Errorf(pos, "a file has one YAML document, not two")
+		return &doc, Errorf(pos, "a file can contain only one YAML document")
 	}
 	return &doc, nil
 }
@@ -161,7 +161,7 @@ func (l *loader) node(n *yaml.Node, f *source) *Value {
 	switch n.Kind {
 	case yaml.AliasNode:
 		if slices.Contains(f.aliases, n.Alias) {
-			l.errorf(f, n, "alias *%s contains itself", n.Value)
+			l.errorf(f, n, "alias *%s refers to itself", n.Value)
 			return v
 		}
 		f.aliases = append(f.aliases, n.Alias)
@@ -170,7 +170,7 @@ func (l *loader) node(n *yaml.Node, f *source) *Value {
 
 	case yaml.SequenceNode:
 		if tag != "" && tag != "!!seq" {
-			l.errorf(f, n, "%s does not take a list", tag)
+			l.errorf(f, n, "%s cannot be used on a list", tag)
 			return v
 		}
 		v.Kind = List
@@ -182,7 +182,7 @@ func (l *loader) node(n *yaml.Node, f *source) *Value {
 
 	case yaml.MappingNode:
 		if tag != "" && tag != "!!map" {
-			l.errorf(f, n, "%s does not take a map", tag)
+			l.errorf(f, n, "%s cannot be used on a map", tag)
 			return v
 		}
 		v.Kind = Map
@@ -190,20 +190,20 @@ func (l *loader) node(n *yaml.Node, f *source) *Value {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			k := n.Content[i]
 			if k.Kind != yaml.ScalarNode {
-				l.errorf(f, k, "a key must be text, not %s", map[yaml.Kind]string{
+				l.errorf(f, k, "a key must be a string, not %s", map[yaml.Kind]string{
 					yaml.SequenceNode: "a list", yaml.MappingNode: "a map", yaml.AliasNode: "an alias"}[k.Kind])
 				continue
 			}
 			if k.Tag == "!!merge" {
-				l.errorf(f, k, "merge keys (<<) are not allowed")
+				l.errorf(f, k, "merge keys (<<) are not supported")
 				continue
 			}
 			if k.Style&yaml.TaggedStyle != 0 {
-				l.errorf(f, k, "the key %s has the tag %s; a key cannot have a tag", k.Value, k.Tag)
+				l.errorf(f, k, "the tag %s is not allowed on the key %s", k.Tag, k.Value)
 				continue
 			}
 			if line, ok := seen[k.Value]; ok {
-				l.errorf(f, k, "duplicate key %s, first at line %d", k.Value, line)
+				l.errorf(f, k, "duplicate key %s, first defined at line %d", k.Value, line)
 				continue
 			}
 			seen[k.Value] = k.Line
@@ -230,7 +230,7 @@ func (l *loader) node(n *yaml.Node, f *source) *Value {
 		return v
 	case "", "!!int", "!!float", "!!bool", "!!null":
 	default:
-		l.errorf(f, n, "unknown tag %s; the tags are !include, !expr, !tpl, and !secret", tag)
+		l.errorf(f, n, "unknown tag %s. Valid tags are !include, !expr, !tpl, and !secret.", tag)
 		return v
 	}
 	if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
@@ -246,7 +246,7 @@ func (l *loader) node(n *yaml.Node, f *source) *Value {
 
 func (l *loader) include(n *yaml.Node, f *source) *Value {
 	if n.Value == "" {
-		l.errorf(f, n, "!include needs a path")
+		l.errorf(f, n, "!include requires a path")
 		return &Value{}
 	}
 	path := Pos{Path: f.path}.Join(n.Value)

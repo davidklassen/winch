@@ -66,8 +66,8 @@ func TestEncryptDecrypt(t *testing.T) {
 	}
 	noCanary(t, errText(err))
 	for text, want := range map[string]string{
-		"not base64!": "this !secret is not an encrypted value; make one with winch secret encrypt",
-		"aGVsbG8=":    "this !secret is not an encrypted value; make one with winch secret encrypt",
+		"not base64!": "this !secret is not an encrypted value. Create one with winch secret encrypt.",
+		"aGVsbG8=":    "this !secret is not an encrypted value. Create one with winch secret encrypt.",
 	} {
 		if _, err := Decrypt(text, ids); errText(err) != want {
 			t.Errorf("%s: got %v", text, err)
@@ -89,10 +89,10 @@ func TestParseRecipients(t *testing.T) {
 	}{
 		{[]string{public}, ""},
 		{[]string{classic}, ""},
-		{[]string{"age1test1q2w3e4r5t6y7u8i9o0p"}, "recipients: age1test1q2w3e4r5t6y7u8i9o0p is not an age public key"},
-		{[]string{public, "alice"}, "recipients: alice is not an age public key"},
+		{[]string{"age1test1q2w3e4r5t6y7u8i9o0p"}, "recipients: \"age1test1q2w3e4r5t6y7u8i9o0p\" is not an age public key"},
+		{[]string{public, "alice"}, "recipients: \"alice\" is not an age public key"},
 		{[]string{public, classic},
-			"recipients mixes post-quantum public keys (age1pq1...) with other public keys; age cannot encrypt a value for both, so keep one kind"},
+			"recipients mixes post-quantum public keys (age1pq1...) with other public keys. A value cannot be encrypted for both, so keep one kind."},
 	} {
 		if _, err := ParseRecipients(tt.keys, nil); errText(err) != tt.want {
 			t.Errorf("%v: got %v", tt.keys, err)
@@ -117,9 +117,9 @@ func TestIdentitiesErrors(t *testing.T) {
 	for _, tt := range []struct {
 		path, shown, want string
 	}{
-		{missing, "~/.config/winch/age.key", "there is no age key at ~/.config/winch/age.key; run winch secret init, or set WINCH_AGE_KEY to your key file"},
+		{missing, "~/.config/winch/age.key", "there is no age key at ~/.config/winch/age.key. Run winch secret init, or set WINCH_AGE_KEY to your key file."},
 		{missing, missing, "WINCH_AGE_KEY: open " + missing + ": no such file or directory"},
-		{filepath.Join(dir, "link"), "key", "the age key key links to gone, which does not exist"},
+		{filepath.Join(dir, "link"), "key", "the age key key is a dangling symbolic link to gone"},
 		{write("empty", "# nothing\n\n"), "key", "key has no age key"},
 		{write("bad", "# a key\nhello\n"), "key", "key: line 2 is not an age key"},
 		{dir, "key", "read key: is a directory"},

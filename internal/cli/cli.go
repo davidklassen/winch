@@ -31,115 +31,152 @@ type command struct {
 	args string
 	text string
 	help string // what --help shows in place of text
-	tail string // the last line of --help
+	tail string // what --help shows after the flags
 }
 
 const secretArgs = "init | encrypt | generate | decrypt | rekey"
 
 var commands = []command{
-	{name: "plan", args: "[flags]", text: "show what apply would change",
-		help: "Show what winch apply would change. The hosts are not changed.",
-		tail: "Run winch doc plan for how to read the plan."},
-	{name: "apply", args: "[flags]", text: "show the plan, ask you to confirm it, and change the hosts",
-		help: "Show the plan, ask you to confirm it, and change the hosts.",
-		tail: "Run winch doc apply for what apply prints and what happens when a step fails."},
-	{name: "exec", args: "[flags] <hosts> -- <command>", text: "run a command on hosts, with no plan",
-		help: `Run a shell command on hosts, as root. Nothing is planned or recorded.
+	{name: "plan", args: "[flags]", text: "Show the changes that apply would make",
+		help: "Show the changes that winch apply would make, without making any\nchanges on the hosts.",
+		tail: `If winch plan is interrupted with Ctrl-C, it exits with code 1.
+
+Run winch doc plan for details on the output.`},
+	{name: "apply", args: "[flags]", text: "Apply the changes to the hosts",
+		help: "Make the changes that winch plan shows. The plan is printed first,\nand you are prompted for confirmation before anything is changed.",
+		tail: `winch apply exits with code 0 if you answer no at the confirmation
+prompt. It exits with code 1 if a host fails during the plan, and
+nothing is applied then. If winch apply is interrupted with Ctrl-C,
+it exits with code 1.
+
+Run winch doc apply for details on the output and on failed steps.`},
+	{name: "exec", args: "[flags] <hosts> -- <command>", text: "Run a command on one or more hosts",
+		help: `Run a shell command on one or more hosts, as root. The command is not
+part of a plan, and winch keeps no record of it.
 
   winch exec web -- systemctl is-active nginx
   winch exec web1 -- cat /etc/ssl/ca.crt > ca.crt
   winch exec db1 -- pg_dump shop | gzip > shop.sql.gz
 
-<hosts> is a list of host and group names, such as web,db1. The
-command runs through sh -e, in /.
+<hosts> is a comma-separated list of host and group names, such as
+web,db1. The command is run through sh -e, with / as the working
+directory. It runs on all hosts in parallel.
 
-With one host, exec works like ssh. The output of the command comes
-out as it is, the command reads the stdin of winch, and winch exits
-with the exit code of the command, or with 255 when it could not run
-it. Secrets are not hidden in output that goes to a pipe or a file.
+Standard input is passed to the command only when it is a pipe or a
+file. When stdin is a terminal, the stdin of the command is empty.
 
-With several hosts, each line of output starts with the host name:
+With a single host, winch exec behaves like ssh: the command reads
+standard input, and winch exits with the exit status of the command,
+or with code 255 if an error occurred. Output that is redirected to a
+pipe or a file is written verbatim, and secrets in it are not masked.
+
+With multiple hosts, standard input is copied to every host. The
+output is printed one host at a time, in the order the hosts are
+listed under the hosts key in winch.yaml, and each line is prefixed
+with the host name:
 
   web1.shop.com: 22:15  up 66 days, 21:21, 3 users, load average: 0.18 0.25 0.30
   db2.shop.com: 22:15  up 66 days, 21:22, 1 user, load average: 0.42 0.61 0.36
 
-winch exits with 1 when the command failed on a host.`},
-	{name: "validate", args: "[flags]", text: "check the project, without SSH or the age key",
-		help: "Check the project for errors. It does not connect to the hosts and\ndoes not need the age key."},
-	{name: "secret", args: secretArgs, text: "manage the project's secrets", help: "Manage the secrets of the project."},
-	{name: "doc", args: "[<topic> | <module>[.<field>]]", text: "show documentation for a topic or a module",
-		help: `Show the documentation of a topic, of a module, or of one field of a
-module. Without an argument, list the topics and the modules.
+If the command fails on a host, a line such as
+"web1.shop.com: exit status 3" is printed to stderr, and winch exits
+with code 1.
+
+winch exec does not take the lock on a host, so it can run while a
+plan or an apply is running on that host.`},
+	{name: "validate", args: "[flags]", text: "Check whether the project is valid",
+		help: "Check whether the project is valid, without connecting to any host.\nThe age key is not required."},
+	{name: "secret", args: secretArgs, text: "Manage the secrets of the project", help: "Manage the secrets of the project."},
+	{name: "doc", args: "[<topic> | <module>[.<field>]]", text: "Show documentation for a topic or a module",
+		help: `Show documentation for a topic, a module, or one field of a module.
+Without arguments, the topics and the modules are listed.
 
   winch doc handlers
   winch doc file
   winch doc file.mode`},
-	{name: "version", text: "show the version", help: "Show the version."},
+	{name: "version", text: "Show the version of winch", help: "Show the version of winch."},
 }
 
 var secretCommands = []command{
-	{name: "secret init", text: "make your age key and add its public key to recipients",
-		help: `Make your age key and add its public key to recipients in winch.yaml.
+	{name: "secret init", text: "Generate your age key and add it as a recipient",
+		help: `Generate your age key and add its public key to recipients in
+winch.yaml.
 
-Your age key is the file ~/.config/winch/age.key, or the file that
-WINCH_AGE_KEY names. When the file exists, winch keeps it and only
-adds its public key.
+The key is written to ~/.config/winch/age.key, or to the file named
+by WINCH_AGE_KEY. If the key file already exists, it is not
+overwritten, and only its public key is added.
 
-A new key cannot read the secrets that the project already has. Ask
-someone who can read them to run winch secret rekey.`},
-	{name: "secret encrypt", args: "[<path>]", text: "encrypt a value",
-		help: `Encrypt a value and write it into the project as a !secret.
+A new key cannot decrypt the secrets that are already in the project.
+Ask an existing recipient to run winch secret rekey.`},
+	{name: "secret encrypt", args: "[<path>]", text: "Encrypt a value",
+		help: `Encrypt a value and store it in winch.yaml as a !secret.
 
   winch secret encrypt vars.db_password
   winch secret encrypt vars.tls_key < tls.key
   winch secret encrypt 'hosts["db1.shop.com"].vars.db_password'
 
-winch reads the value from stdin. At a terminal, it asks for the value
-twice and does not show what you type. From a pipe or a file, winch
-removes the newline at the end of a one-line value.
+The value is read from standard input. When stdin is a terminal, you
+are prompted for it; input is hidden, and you enter it twice to
+confirm. A trailing newline is stripped from single-line input.
 
-<path> is the keys that lead to the value, from the top of winch.yaml,
-joined by dots. A key that has a dot goes in brackets and quotes, as
-in the last example. winch replaces the value at the path. If the last
-key is not there yet, winch adds it. The rest of the file stays as it
-is, and winch prints which file it changed.
+<path> is a dot-separated list of keys, starting at the top level of
+winch.yaml, such as vars.db_password. A key that contains a dot must
+be written in brackets and double quotes, as in the last example. Put
+the whole path in single quotes so that the shell passes it
+unchanged.
 
-Without a path, winch prints the !secret line and writes nothing.`,
-		tail: "Run winch doc secrets for more about paths."},
-	{name: "secret generate", args: "[<path>]", text: "encrypt a random password without printing it",
-		help: `Make a random password, encrypt it, and write it into the project as
-a !secret. The password is not printed.
+If <path> is omitted, the !secret line is printed and no file is
+changed.`,
+		tail: "Run winch doc secrets for details."},
+	{name: "secret generate", args: "[<path>]", text: "Generate a random password and encrypt it",
+		help: `Generate a random password, encrypt it, and store it in winch.yaml as
+a !secret.
 
   winch secret generate vars.db_password
   winch secret generate 'hosts["db1.shop.com"].vars.db_password'
 
-The password has 26 letters and digits. To see it, run winch secret
-decrypt with the same path.
+The password is 26 characters long, uppercase letters and digits, and
+is not printed. To view it, run winch secret decrypt with the same
+path.
 
-<path> works as in winch secret encrypt. Without a path, winch prints
-the !secret line and writes nothing.`},
-	{name: "secret decrypt", args: "[<path>]", text: "print a secret",
-		help: `Print the value of a secret.
+<path> is a dot-separated list of keys, starting at the top level of
+winch.yaml, such as vars.db_password. A key that contains a dot must
+be written in brackets and double quotes, as in the last example. Put
+the whole path in single quotes so that the shell passes it
+unchanged.
+
+If <path> is omitted, the !secret line is printed and no file is
+changed.`,
+		tail: "Run winch doc secrets for details."},
+	{name: "secret decrypt", args: "[<path>]", text: "Decrypt a secret and print it",
+		help: `Decrypt a secret and print its value.
 
   winch secret decrypt vars.db_password
   winch secret decrypt 'hosts["db1.shop.com"].vars.db_password'
   echo '!secret YWdlLWVuY3J5cHRpb24ub3Jn...' | winch secret decrypt
 
-<path> is the keys that lead to the secret, from the top of
-winch.yaml, joined by dots. A key that has a dot goes in brackets and
-quotes. Without a path, winch reads a !secret line from stdin, such
-as the line that winch secret encrypt prints.
+The value is printed verbatim, with no trailing newline, so that it
+can be piped to another command or redirected to a file.
 
-winch prints the value exactly as it is, with no newline after it, so
-you can pipe it or write it to a file.`},
-	{name: "secret rekey", text: "encrypt all secrets again for the keys in recipients",
-		help: `Encrypt every secret of the project again, for the public keys that
-are in recipients now.
+<path> is a dot-separated list of keys, starting at the top level of
+winch.yaml, such as vars.db_password. A key that contains a dot must
+be written in brackets and double quotes, as in the second example.
+Put the whole path in single quotes so that the shell passes it
+unchanged.
 
-Run it after you add or remove a public key in recipients. Your own
-age key must be able to read the secrets. winch rewrites each file
-that has a secret, winch.yaml and the files that it includes, and
-changes only the secrets.`},
+If <path> is omitted, a !secret line is read from standard input,
+such as the line printed by winch secret encrypt.`,
+		tail: "Run winch doc secrets for details."},
+	{name: "secret rekey", text: "Re-encrypt all secrets for the current recipients",
+		help: `Re-encrypt every secret in the project for the current recipients.
+
+Run it after adding or removing a recipient. Your age key must be
+able to decrypt the secrets. The secrets are re-encrypted in place,
+in winch.yaml and in the files it includes. Nothing else in those
+files is changed.
+
+If a secret cannot be decrypted, no file is changed. If winch secret
+rekey is interrupted while writing, run it again.`},
 }
 
 // Run runs winch with args, the command line without the program name.
@@ -151,7 +188,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 
 func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr *stream, version string, loadHelpers func() (map[string]remote.Helper, error)) int {
 	if len(args) == 0 {
-		stderr.errorf("winch: missing command; usage: winch <command> [flags] [arguments]")
+		stderr.errorf("winch: missing command. Run winch --help for usage.")
 		return exitUsage
 	}
 	if isHelp(args[0]) {
@@ -165,7 +202,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 	}
 	if cmd.name == "secret" {
 		if len(args) == 0 {
-			stderr.errorf("winch secret: missing command; usage: winch secret %s", cmd.args)
+			stderr.errorf("winch secret: missing command. Run winch secret --help for usage.")
 			return exitUsage
 		}
 		if isHelp(args[0]) {
@@ -219,7 +256,7 @@ func runCommand(ctx context.Context, args []string, stdin io.Reader, stdout, std
 			return exitFailed
 		}
 		if len(helpers) == 0 {
-			stderr.errorf("winch %s: this winch was built with go install and cannot connect to hosts; install winch with curl -fsSL https://winchstack.app/install.sh | sh", cmd.name)
+			stderr.errorf("winch %s: this winch was built with go install and cannot connect to hosts. Install winch with: curl -fsSL https://winchstack.app/install.sh | sh", cmd.name)
 			return exitFailed
 		}
 		if cmd.name == "exec" {
@@ -247,7 +284,7 @@ func loadProject(ctx context.Context, name string, o options, stderr *stream) (*
 		case located:
 			stderr.errorf("%v", err)
 		case errors.Is(err, fs.ErrNotExist):
-			stderr.errorf("winch %s: no winch.yaml in the current directory", name)
+			stderr.errorf("winch %s: winch.yaml not found in the current directory", name)
 		default:
 			stderr.errorf("winch %s: %v", name, err)
 		}
@@ -288,7 +325,7 @@ func checkProject(ctx context.Context, name string, o options, stderr *stream) (
 		if hosts, err = p.Select(o.hosts); err != nil {
 			flag := "--hosts"
 			if name == "exec" {
-				flag = "hosts"
+				flag = "<hosts>"
 			}
 			stderr.errorf("winch %s: %s %v", name, flag, err)
 			return nil, nil, nil, exitUsage
@@ -324,9 +361,9 @@ func findCommand(cmds []command, args []string, prefix string) (command, []strin
 		return command{}, nil, flagBeforeCommand(args, prefix)
 	}
 	if s := value.Suggest(name, names); s != "" {
-		return command{}, nil, fmt.Errorf("unknown command %s; did you mean %s?", name, s)
+		return command{}, nil, fmt.Errorf("unknown command %q. Did you mean %q?", name, s)
 	}
-	return command{}, nil, fmt.Errorf("unknown command %s; run %s --help to see the commands", name, prefix)
+	return command{}, nil, fmt.Errorf("unknown command %q. Run %s --help for usage.", name, prefix)
 }
 
 // flagBeforeCommand returns the error for a flag that comes before the command.
@@ -335,9 +372,9 @@ func flagBeforeCommand(args []string, prefix string) error {
 	f, ok := findFlag(name)
 	switch {
 	case !ok && prefix == "winch":
-		return fmt.Errorf("unknown flag %s; run winch --help to see the flags", name)
+		return fmt.Errorf("unknown flag %s. Run winch --help for usage.", name)
 	case !ok:
-		return fmt.Errorf("unknown flag %s; usage: winch secret %s", name, secretArgs)
+		return fmt.Errorf("unknown flag %s. Run winch secret --help for usage.", name)
 	case prefix != "winch":
 		return fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 	}
@@ -347,12 +384,12 @@ func flagBeforeCommand(args []string, prefix string) error {
 		v, rest = rest[0], rest[1:]
 	}
 	if len(rest) == 0 || !slices.ContainsFunc(commands, func(c command) bool { return c.name == rest[0] }) {
-		return fmt.Errorf("%s goes after the command", name)
+		return fmt.Errorf("%s must come after the command", name)
 	}
 	if !slices.Contains(f.cmds, rest[0]) {
 		return fmt.Errorf("%s is only for %s", name, value.And(f.cmds))
 	}
-	return fmt.Errorf("%s goes after the command, such as %s", name,
+	return fmt.Errorf("%s must come after the command. For example: %s", name,
 		strings.TrimSpace("winch "+rest[0]+" "+name+" "+v))
 }
 
@@ -377,7 +414,6 @@ func (c command) usage() string {
 // parse parses the flags and arguments of cmd. hasDash reports whether
 // the command line of exec had a --, and cmdline is what followed it.
 func parse(cmd command, args []string, hasDash bool, cmdline []string) (options, error) {
-	usage := cmd.usage()
 	o, pos, err := parseFlags(cmd, args)
 	if err != nil {
 		return o, err
@@ -386,17 +422,17 @@ func parse(cmd command, args []string, hasDash bool, cmdline []string) (options,
 	if cmd.name == "exec" {
 		switch {
 		case len(pos) == 0 || pos[0] == "":
-			return o, fmt.Errorf("missing <hosts>; %s", usage)
+			return o, errors.New("missing <hosts>. Run winch exec --help for usage.")
 		case !hasDash:
-			return o, fmt.Errorf("missing --; put the command after it, such as winch exec %s -- uptime", pos[0])
+			return o, fmt.Errorf("missing -- before the command. For example: winch exec %s -- uptime", pos[0])
 		case len(pos) > 1:
-			return o, fmt.Errorf("unexpected argument %s; %s", pos[1], usage)
+			return o, fmt.Errorf("unexpected argument %q. Run winch exec --help for usage.", pos[1])
 		case strings.Join(cmdline, "") == "":
-			return o, fmt.Errorf("missing <command> after --; %s", usage)
+			return o, errors.New("missing <command> after --. Run winch exec --help for usage.")
 		}
 		o.hosts, err = project.Names(pos[0])
 		if err != nil {
-			return o, fmt.Errorf("hosts %w", err)
+			return o, fmt.Errorf("<hosts> %w", err)
 		}
 		o.command = cmdline
 		return o, nil
@@ -408,7 +444,7 @@ func parse(cmd command, args []string, hasDash bool, cmdline []string) (options,
 		limit = 1
 	}
 	if len(pos) > limit {
-		return o, fmt.Errorf("unexpected argument %s; %s", pos[limit], usage)
+		return o, fmt.Errorf("unexpected argument %q. Run winch %s --help for usage.", pos[limit], cmd.name)
 	}
 	if len(pos) == 0 {
 		return o, nil
