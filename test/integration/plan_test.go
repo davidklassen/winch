@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 )
@@ -1373,8 +1375,12 @@ stages:
 	if code != 0 || stderr != "" {
 		t.Errorf("got exit %d, stderr %q", code, stderr)
 	}
-	if end, start := strings.TrimSpace(s1.MustRun(t, "cat /tmp/s-end")), strings.TrimSpace(s2.MustRun(t, "cat /tmp/s-start")); len(end) != len(start) || end > start {
-		t.Errorf("s1 ended at %s, and s2 started at %s", end, start)
+	// The clocks of the two VMs can differ by less than a second. The
+	// command sleeps 2 seconds, so a parallel run still fails.
+	end, errEnd := strconv.ParseInt(strings.TrimSpace(s1.MustRun(t, "cat /tmp/s-end")), 10, 64)
+	start, errStart := strconv.ParseInt(strings.TrimSpace(s2.MustRun(t, "cat /tmp/s-start")), 10, 64)
+	if errEnd != nil || errStart != nil || end-start > int64(time.Second) {
+		t.Errorf("s1 ended at %d, and s2 started at %d (%v, %v)", end, start, errEnd, errStart)
 	}
 	code, stdout, stderr = winch(t, dir, "", "plan", "--exit-code")
 	check(t, code, stdout, stderr, 0, "2 hosts: 0 to change, 2 unchanged\n", "")
