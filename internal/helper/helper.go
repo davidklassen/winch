@@ -35,6 +35,21 @@ type Request struct {
 	Read   string // the path of the file to read
 	Write  *File
 	Remove string // the path of the file to remove
+	// Cancel stops the command that is running.
+	Cancel bool
+	// Snapshot copies the files that a login needs, and starts the timer
+	// that puts them back when the helper ends. Alive moves the deadline
+	// of the timer, and has no reply. StopTimer ends the timer and
+	// deletes the snapshot.
+	Snapshot  bool
+	Resume    bool // start a timer for the snapshot of an earlier run
+	Value     string
+	Alive     bool
+	StopTimer bool
+	// LoadSSHD loads sshd's config when sshd's files differ from the
+	// snapshot. PutBack puts the snapshot back and loads sshd.
+	LoadSSHD bool
+	PutBack  bool
 }
 
 // Command is a script that sh -e runs. It runs as root unless User is set,
@@ -70,6 +85,11 @@ type Reply struct {
 	Facts    Facts
 	Info     Info
 	Content  []byte
+	// Port is a port that sshd's config had in the snapshot and did not
+	// have before PutBack, or 0.
+	Port int
+	// Pending means that an earlier run left a snapshot.
+	Pending bool
 }
 
 type Facts struct {
@@ -89,10 +109,20 @@ type Facts struct {
 // helper waits for the output of a process that a command left behind.
 const Grace = 10 * time.Second
 
+// Server is the helper of one login.
+type Server struct {
+	Dir   string        // where winch keeps its state on the host
+	Grace time.Duration // Grace, or a shorter time in a test
+	Home  string        // the home directory of the login user
+	Port  int           // the port of sshd that the login came in on, or 0
+	Self  string        // the path of the helper program, which the timer runs
+}
+
 // Serve answers the requests on r until r ends. Then it stops a command
-// that is still running and releases the lock in dir. grace is Grace, or
-// a shorter time in a test.
-func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
+// that is still running and releases the lock. A timer that is still
+// running then puts the snapshot back.
+func (s Server) Serve(r io.Reader, w io.Writer) error {
+	dir, grace := s.Dir, s.Grace
 	// The deferred calls run in reverse order, so the lock is released only
 	// after the command has stopped.
 	var held *os.File
@@ -105,6 +135,15 @@ func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
 	var running sync.WaitGroup
 	defer running.Wait()
 	defer cancel()
+	// stop stops the command that started last.
+	stop := func() {}
+	command := func() context.Context {
+		stop()
+		c, cancel := context.WithCancelCause(ctx)
+		stop = func() { cancel(ErrInterrupted) }
+		return c
+	}
+	var tm *timer
 
 	var mu sync.Mutex
 	enc := gob.NewEncoder(w)
@@ -134,13 +173,17 @@ func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
 		case req.Lock != "":
 			var err error
 			held, err = lock(dir, req.Lock)
-			done(Reply{}, err)
+			pending := false
+			if err == nil {
+				pending, err = waitTimer(dir)
+			}
+			done(Reply{Pending: pending}, err)
 		case req.Facts:
 			facts, err := readFacts()
 			done(Reply{Facts: facts}, err)
 		case req.Run != nil:
 			var err error
-			if stdin, err = start(ctx, *req.Run, grace, send, &running); err != nil {
+			if stdin, err = start(command(), *req.Run, grace, send, &running); err != nil {
 				done(Reply{}, err)
 			}
 		case req.Stat != "":
@@ -169,11 +212,44 @@ func Serve(dir string, grace time.Duration, r io.Reader, w io.Writer) error {
 				}
 				send(r)
 			}
-			if stdin, err = start(ctx, Command{Script: req.Write.Validate, Limit: req.Write.Limit, Merge: true}, grace, sendReply, &running); err != nil {
+			if stdin, err = start(command(), Command{Script: req.Write.Validate, Limit: req.Write.Limit, Merge: true}, grace, sendReply, &running); err != nil {
 				r := Reply{Done: true}
 				r.fail(err)
 				sendReply(r)
 			}
+		case req.Cancel:
+			stop()
+		case req.Snapshot:
+			var err error
+			tm, err = protect(s.Dir, s.Self, accessPaths(s.Home), s.Home, req.Value)
+			done(Reply{}, err)
+		case req.Resume:
+			var err error
+			tm, err = resume(s.Dir, s.Self, req.Value)
+			done(Reply{}, err)
+		case req.Alive:
+			if tm != nil {
+				tm.alive()
+			}
+		case req.StopTimer:
+			var err error
+			if tm != nil {
+				err = stopTimer(s.Dir, tm)
+				tm = nil
+			}
+			done(Reply{}, err)
+		case req.LoadSSHD:
+			// The helper reads no sign of life while it loads.
+			if tm != nil {
+				tm.alive()
+			}
+			done(Reply{}, s.loadChanged(ctx))
+		case req.PutBack:
+			if tm != nil {
+				tm.alive()
+			}
+			port, err := s.undo(ctx)
+			done(Reply{Port: port}, err)
 		case stdin != nil:
 			stdin <- req
 		}
@@ -352,9 +428,12 @@ func start(ctx context.Context, c Command, grace time.Duration, send func(Reply)
 				time.Sleep(50 * time.Millisecond)
 			}
 			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // the processes have ended
-			if serving.Err() != nil {
+			switch {
+			case context.Cause(serving) == ErrInterrupted: //nolint:errorlint // the cause is this value
+				r.fail(ErrInterrupted)
+			case serving.Err() != nil:
 				r.fail(ErrEnded)
-			} else {
+			default:
 				r.fail(ErrLimit)
 			}
 		case exited && exit.Exited():

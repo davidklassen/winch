@@ -25,6 +25,7 @@ type progress struct {
 	busy           map[string]*busyHost
 	now            func() time.Time
 	term           bool // draw status lines
+	ended          bool // winch ends at once, and prints nothing more
 	// size returns the width and the height of the terminal.
 	size  func() (int, int)
 	drawn int // the number of status lines on the terminal
@@ -149,10 +150,22 @@ func (b *busyHost) line() string {
 	return clean(string(text))
 }
 
+// end prints the line on stderr. Nothing prints after it.
+func (p *progress) end(line string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.erase()
+	fmt.Fprint(p.stderr, line)
+	p.term, p.ended = false, true
+}
+
 // print prints lines on w, above the status lines.
 func (p *progress) print(w io.Writer, lines string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.ended {
+		return
+	}
 	p.erase()
 	fmt.Fprint(w, lines)
 	p.draw()
@@ -165,6 +178,9 @@ func (p *progress) fail(host string, err error) {
 func (p *progress) tick() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.ended {
+		return
+	}
 	if p.term {
 		p.erase()
 		p.draw()

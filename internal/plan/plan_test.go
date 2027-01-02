@@ -133,7 +133,7 @@ func apply(p *Plan, h module.Host) (string, int) {
 	if len(p.steps) > 0 {
 		stage = p.steps[0].Stage
 	}
-	n, err := p.Apply(context.Background(), h, stage, func(*Step) {}, func(s *Step, c *module.Change) {
+	n, err := p.Apply(context.Background(), h, stage, func(context.Context) error { return nil }, func(*Step) {}, func(s *Step, c *module.Change) {
 		b.WriteString(applied(s, c))
 	})
 	if err != nil {
@@ -1019,7 +1019,7 @@ func TestApplyStage(t *testing.T) {
 	p, _ := run(h, steps)
 	stage := func(i int) (string, int) {
 		var b strings.Builder
-		n, err := p.Apply(context.Background(), h, stages[i], func(*Step) {}, func(s *Step, c *module.Change) {
+		n, err := p.Apply(context.Background(), h, stages[i], func(context.Context) error { return nil }, func(*Step) {}, func(s *Step, c *module.Change) {
 			b.WriteString(applied(s, c))
 		})
 		if err != nil {
@@ -1057,7 +1057,7 @@ func TestStepsOfProgress(t *testing.T) {
 		t.Errorf("the plan: got %s", got)
 	}
 	at = nil
-	if _, err := p.Apply(context.Background(), h, stages[1], add, func(*Step, *module.Change) {}); err != nil {
+	if _, err := p.Apply(context.Background(), h, stages[1], func(context.Context) error { return nil }, add, func(*Step, *module.Change) {}); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(at, "|"); got != "web: nginx: file /etc/nginx.conf|web: file /etc/app.conf|web: cmd reload" {
@@ -1084,7 +1084,7 @@ func TestHandlerInProgress(t *testing.T) {
 		t.Errorf("the plan: got %s", got)
 	}
 	at = nil
-	_, err = p.Apply(context.Background(), h, stages[0], add, func(*Step, *module.Change) {})
+	_, err = p.Apply(context.Background(), h, stages[0], func(context.Context) error { return nil }, add, func(*Step, *module.Change) {})
 	if err == nil || err.Error() != "web: nginx: handler reload: cmd check: exit status 1" {
 		t.Errorf("apply: got %v", err)
 	}

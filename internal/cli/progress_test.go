@@ -68,6 +68,20 @@ func TestStillRunning(t *testing.T) {
 	step(0, "db1.shop.com: postgres: + pkg postgresql\n")
 }
 
+// Order on a host: after the line of the second Ctrl-C, winch prints
+// nothing more.
+func TestNoLineAfterTheEnd(t *testing.T) {
+	p, buf, now := testProgress("db1.shop.com")
+	p.at("db1.shop.com", "postgres: pkg postgresql")
+	p.end("interrupted again\n")
+	*now = now.Add(time.Minute)
+	p.tick()
+	p.print(p.stdout, "db1.shop.com: login test passed\n")
+	if got := buf.String(); got != "interrupted again\n" {
+		t.Errorf("got %q", got)
+	}
+}
+
 // Output: the "still running" line ends with the last line that the
 // command printed. Text from a host is cleaned, and a secret in it
 // shows as (secret).
@@ -307,7 +321,7 @@ stages:
 	web1.Commands["deploy"] = modtest.Result{Code: 1, Output: "no\nline two\n"}
 	web2.Commands["echo "+canary] = modtest.Result{Code: 1}
 	all := []*hostRun{{host: hosts[0], conn: web1}, {host: hosts[1], conn: web2}}
-	planHosts(t.Context(), "apply", p, all, hosts, stages, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
+	planHosts(t.Context(), "apply", p, all, hosts, stages, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts), func() {})
 	const b, g, r, y, c, x = "\x1b[1m", "\x1b[32m", "\x1b[31m", "\x1b[33m", "\x1b[36m", "\x1b[m"
 	wantPlan := b + "web1" + x + `
   ` + b + "web" + x + `
@@ -360,7 +374,7 @@ func colorRun(t *testing.T, color bool) (string, string) {
 	web1.Put("/etc/nginx.conf", "listen 80;\n")
 	web1.Commands["deploy"] = modtest.Result{Code: 1, Output: "no\n"}
 	all := []*hostRun{{host: hosts[0], conn: web1}}
-	planHosts(t.Context(), "apply", p, all, hosts, stages, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts))
+	planHosts(t.Context(), "apply", p, all, hosts, stages, options{yes: true}, strings.NewReader(""), newProgress(stdout, stderr, hosts), func() {})
 	return out.String(), errOut.String()
 }
 

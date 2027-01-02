@@ -318,23 +318,25 @@ type applier struct {
 	ctx     context.Context
 	p       *Plan
 	h       module.Host
+	before  func(context.Context) error
 	health  *Handler // the health check of the stage, or nil
 	changes int
 }
 
 // Apply runs the steps of one stage on the host, then the handlers that
 // are due in it, and then its health check when that is due. It checks
-// each step again right before it changes it. It calls at before it
-// checks a step, and line for each line of output. line gets the step
-// and its change. The change is nil for a planned step that is already
-// in place, and for a health check that passed.
+// each step again right before it changes it. It calls before ahead of
+// each change of the host, at before it checks a step, and line for
+// each line of output. line gets the step and its change. The change
+// is nil for a planned step that is already in place, and for a health
+// check that passed.
 //
 // Apply first removes the records of the pending handlers and health
 // checks that cannot run. It calls line with a nil change for each of
 // them; the step of such a line has only a title.
 //
 // Apply returns the number of changes and the error that stopped the host.
-func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, at func(*Step), line func(*Step, *module.Change)) (int, error) {
+func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, before func(context.Context) error, at func(*Step), line func(*Step, *module.Change)) (int, error) {
 	if gone := p.pending.gone; len(gone) > 0 {
 		for _, g := range gone {
 			p.pending.records = slices.DeleteFunc(p.pending.records, g.equal)
@@ -347,7 +349,7 @@ func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, a
 			line(&Step{Title: "pending " + g.name + " removed"}, nil)
 		}
 	}
-	a := &applier{ctx: ctx, p: p, h: h}
+	a := &applier{ctx: ctx, p: p, h: h, before: before}
 	for _, s := range p.steps {
 		if s.Stage == stage && s.Health() {
 			a.health = s.Handler
@@ -398,7 +400,14 @@ func (p *Plan) Apply(ctx context.Context, h module.Host, stage *project.Stage, a
 // records the handler that the step triggers and the health check of
 // the stage. It returns a nil change when the step is already in place.
 func (a *applier) step(s *Step) (*module.Change, error) {
+	// A step without a command does not see Ctrl-C.
+	if err := a.ctx.Err(); err != nil {
+		return nil, err
+	}
 	c, err := s.Check(a.ctx, a.h)
+	if err == nil && c != nil {
+		err = a.before(a.ctx)
+	}
 	if err == nil && c != nil {
 		err = a.trigger(s.OnChange, a.health)
 	}

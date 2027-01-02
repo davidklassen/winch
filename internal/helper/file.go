@@ -52,6 +52,9 @@ var (
 	ErrLimit   = errors.New("timed out")
 	ErrEnded   = errors.New("stopped because the winch helper on the host was killed")
 	ErrLink    = errors.New("the path contains a symbolic link that a non-root user can change")
+	// ErrInterrupted is the error of a command that a Cancel request
+	// stopped.
+	ErrInterrupted = errors.New("interrupted")
 )
 
 var (
@@ -61,7 +64,7 @@ var (
 
 // known lists the errors that a reply carries as their index in this
 // slice. New ones go at the end.
-var known = []error{nil, ErrNoUser, ErrNoGroup, ErrNoDir, ErrNotDir, ErrLimit, ErrLink, ErrEnded}
+var known = []error{nil, ErrNoUser, ErrNoGroup, ErrNoDir, ErrNotDir, ErrLimit, ErrLink, ErrEnded, ErrInterrupted}
 
 func (r *Reply) fail(err error) {
 	if err == nil {

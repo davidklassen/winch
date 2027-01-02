@@ -26,7 +26,7 @@ func TestDocTopics(t *testing.T) {
 		topic string
 		has   []string
 	}{
-		{"plan", []string{"  +  ", "  ~  ", "  -  ", "  ?  ", "  !  ", "known after", "runs every time",
+		{"plan", []string{"  +  ", "  ~  ", "  -  ", "  ?  ", "  !  ", "! login test", "known after", "runs every time",
 			"3 hosts: 2 to change, 1 unchanged", "1 failed", "--exit-code", "! handler reload",
 			"will not run: it is no longer in the project", "waits for stage web, which is not selected",
 			"interrupted", "still running (30s)", "connecting", "sending the helper", "NO_COLOR", "TERM=dumb"}},
@@ -34,7 +34,11 @@ func TestDocTopics(t *testing.T) {
 			"already in place", "failed after 2 changes", "failed, no changes",
 			"unreachable", "interrupted", "3 hosts: 1 changed, 2 unchanged",
 			"apply did not start: 2 hosts failed in the plan", "--hosts", "not started",
-			"still running (60s): CC main.o", "! handler reload", "pending handler reload removed"}},
+			"still running (60s): CC main.o", "! handler reload", "pending handler reload removed",
+			"web1.shop.com: login test passed", "web1.shop.com: put the access files back", "web1.shop.com: login test: ",
+			"the login still fails after winch put the access files back: ",
+			"sshd no longer listens on port 22, which your SSH config uses.\n    List both ports in sshd's config for one run, then change the port in your SSH config.",
+			"! login test", "not started: web1.shop.com failed in the login test", "interrupted again: the timer puts the access files back on web1.shop.com"}},
 		{"file", []string{"content", "template", "source", "owner", "group", "mode", "validate", "absent"}},
 		{"cmd", []string{"command", "creates", "unless", "user", "dir", "timeout"}},
 		{"project", []string{"!include", "name", "hosts", "groups", "vars", "steps", "stages", "handlers", "recipients", "ssh_config"}},
@@ -43,7 +47,7 @@ func TestDocTopics(t *testing.T) {
 			"web1.shop.com: web: health check passed", "! health check", "health check: did not pass within 60s: exit status 7",
 			"stage web no longer has a health check", "passed, but not for 10s within 60s",
 			"health check waits for stage web, which is not selected", "pending health check removed"}},
-		{"hosts", []string{"address", "user", "groups", "vars", "--user", "--hosts", "ssh_config", "/var/lib/winch"}},
+		{"hosts", []string{"address", "user", "groups", "vars", "--user", "--hosts", "ssh_config", "/var/lib/winch", "login test"}},
 		{"recipes", []string{"recipe: !include", "handlers", "vars"}},
 		{"steps", []string{"name", "hosts", "when", "loop", "on_change", "item", "vars"}},
 		{"values", []string{"--set vars.<name>=<value>", "!expr", "!tpl"}},
