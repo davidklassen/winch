@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -829,7 +830,8 @@ func TestRunEnded(t *testing.T) {
 	started := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Run(t.Context(), "echo started >&2; sleep 60", time.Minute, strings.NewReader(""), io.Discard, writerFunc(func() { close(started) }))
+		// The output can arrive in more than one write.
+		_, err := c.Run(t.Context(), "echo started >&2; sleep 60", time.Minute, strings.NewReader(""), io.Discard, writerFunc(sync.OnceFunc(func() { close(started) })))
 		done <- err
 	}()
 	<-started
