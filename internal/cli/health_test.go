@@ -68,14 +68,15 @@ web1: web: + file /etc/web
 web1: web: ! handler reload
 web1: web: health check passed
 web1: last: + file /etc/last
+web1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
 		if code != exitOK || applied != want || stderr != "" || strings.Contains(plan, "health check") {
 			t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 		}
-		wantDid := []string{"write /etc/base", "write " + pendingPath, "write /etc/web", "run reload", "write " + pendingPath,
-			"run check", "write " + pendingPath, "write /etc/last"}
+		wantDid := []string{"snapshot", "write /etc/base", "write " + pendingPath, "write /etc/web", "run reload", "write " + pendingPath,
+			"run check", "write " + pendingPath, "write /etc/last", "load sshd", "login", "stop timer"}
 		if !slices.Equal(did, wantDid) {
 			t.Errorf("the host did:\n%s", strings.Join(did, "\n"))
 		}
@@ -193,10 +194,10 @@ func TestHealthcheckWaits(t *testing.T) {
 			var starts []time.Duration
 			web1 := checkHost(tt.results, tt.then, &starts)
 			code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, map[string]memHost{"web1": web1})
-			wantCode, wantOut, wantErr := exitOK, "\nweb1: web: ! cmd deploy\nweb1: web: health check passed\n\n1 host: 1 changed, 0 unchanged\n", ""
+			wantCode, wantOut, wantErr := exitOK, "\nweb1: web: ! cmd deploy\nweb1: web: health check passed\nweb1: login test passed\n\n1 host: 1 changed, 0 unchanged\n", ""
 			wantRecord := `{"version":1,"pending":[]}`
 			if tt.wantErr != "" {
-				wantCode, wantOut = exitFailed, "\nweb1: web: ! cmd deploy\n\n1 host: 0 changed, 0 unchanged, 1 failed\n"
+				wantCode, wantOut = exitFailed, "\nweb1: web: ! cmd deploy\nweb1: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n"
 				wantErr = "web1: web: health check: " + tt.wantErr + "\nweb1: failed after 1 change\n"
 				wantRecord = pendingHealth
 			}
@@ -227,7 +228,7 @@ func TestHealthcheckCommandLimit(t *testing.T) {
 		var starts []time.Duration
 		web1 := checkHost([]modtest.Result{{Code: 1}, {Code: 1}}, modtest.Result{}, &starts)
 		code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, map[string]memHost{"web1": web1})
-		if code != exitOK || !strings.HasSuffix(stdout, "\nweb1: 1: ! cmd deploy\nweb1: 1: health check passed\n\n1 host: 0 changed, 1 unchanged\n") || stderr != "" {
+		if code != exitOK || !strings.HasSuffix(stdout, "\nweb1: 1: ! cmd deploy\nweb1: 1: health check passed\nweb1: login test passed\n\n1 host: 0 changed, 1 unchanged\n") || stderr != "" {
 			t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 		}
 		var limits []time.Duration
@@ -251,7 +252,7 @@ func TestPendingHealthcheck(t *testing.T) {
 		web1.Commands["check"] = modtest.Result{Code: 127, Output: "sh: 1: check: not found\n"}
 		hosts := map[string]memHost{"web1": web1}
 		code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, hosts)
-		if code != exitFailed || !strings.HasSuffix(stdout, "\nweb1: web: ! handler reload\n\n1 host: 0 changed, 0 unchanged, 1 failed\n") ||
+		if code != exitFailed || !strings.HasSuffix(stdout, "\nweb1: web: ! handler reload\nweb1: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n") ||
 			stderr != "web1: web: health check: exit status 127: sh: 1: check: not found\nweb1: failed after 3 changes\n" {
 			t.Errorf("the first run: got %d\n%s\n%s", code, stdout, stderr)
 		}
@@ -277,7 +278,7 @@ func TestPendingHealthcheck(t *testing.T) {
 
 		delete(web1.Commands, "check")
 		code, stdout, stderr = memRun(t.Context(), t, "apply", options{yes: true}, hosts)
-		if code != exitOK || stdout != plan+"\nweb1: web: health check passed\nweb1: last: + file /etc/last\n\n1 host: 1 changed, 0 unchanged\n" || stderr != "" {
+		if code != exitOK || stdout != plan+"\nweb1: web: health check passed\nweb1: last: + file /etc/last\nweb1: login test passed\n\n1 host: 1 changed, 0 unchanged\n" || stderr != "" {
 			t.Errorf("the resume: got %d\n%s\n%s", code, stdout, stderr)
 		}
 		if code, stdout, _ := memRun(t.Context(), t, "plan", options{}, hosts); code != exitOK || stdout != "1 host: 0 to change, 1 unchanged\n" {
@@ -482,7 +483,7 @@ web1: not started after 1 change
 web2: failed after 1 change
 web3: not started
 `
-		if code != exitFailed || stderr != wantErr || !strings.HasSuffix(stdout, "\nweb1: web: health check passed\nweb2: web: ! cmd deploy\n\n3 hosts: 0 changed, 0 unchanged, 3 failed\n") {
+		if code != exitFailed || stderr != wantErr || !strings.HasSuffix(stdout, "\nweb1: web: health check passed\nweb2: web: ! cmd deploy\nweb1: login test passed\nweb2: login test passed\n\n3 hosts: 0 changed, 0 unchanged, 3 failed\n") {
 			t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 		}
 		if got := strings.Join(ev.list, " "); got != "web1:deploy web1:check web2:deploy web2:check web2:check web2:check" {
@@ -616,7 +617,7 @@ func TestHealthcheckProgress(t *testing.T) {
 			check(script)
 			pr.tick()
 		}
-		planHosts(t.Context(), "apply", p, []*hostRun{{host: selected[0], conn: web1}}, selected, stages, options{yes: true}, strings.NewReader(""), pr)
+		planHosts(t.Context(), "apply", p, []*hostRun{{host: selected[0], conn: web1}}, selected, stages, options{yes: true}, strings.NewReader(""), pr, func() {})
 		want := "web1: web: health check: still running (30s)\nweb1: web: health check: did not pass within 45s: exit status 1: down\nweb1: failed after 3 changes\n"
 		if errOut.String() != want {
 			t.Errorf("got %q", errOut.String())
@@ -713,11 +714,11 @@ stages:
 		}
 		code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, map[string]memHost{"web1": web1})
 		want := "web1\n  1\n    ! cmd setup\n\n1 host: 1 to change, 0 unchanged\n\n" +
-			"web1: 1: ! cmd setup\nweb1: web: ~ file /etc/web\nweb1: web: health check passed\n\n1 host: 1 changed, 0 unchanged\n"
+			"web1: 1: ! cmd setup\nweb1: web: ~ file /etc/web\nweb1: web: health check passed\nweb1: login test passed\n\n1 host: 1 changed, 0 unchanged\n"
 		if code != exitOK || stdout != want || stderr != "" {
 			t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 		}
-		if got := strings.Join(did, ", "); got != "run setup, write "+pendingPath+", write /etc/web, run check, write "+pendingPath {
+		if got := strings.Join(did, ", "); got != "snapshot, run setup, write "+pendingPath+", write /etc/web, run check, write "+pendingPath+", load sshd, login, stop timer" {
 			t.Errorf("the host did: %s", got)
 		}
 	})

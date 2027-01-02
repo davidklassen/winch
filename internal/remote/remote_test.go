@@ -3,6 +3,7 @@ package remote
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/gob"
 	"errors"
 	"fmt"
@@ -34,7 +35,7 @@ func serve(t *testing.T, dir string) *Conn {
 	repR, repW := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		done <- helper.Serve(dir, grace, reqR, repW)
+		done <- helper.Server{Dir: dir, Grace: grace}.Serve(reqR, repW)
 		repW.Close() //nolint:errcheck // a pipe close does not fail
 	}()
 	c := newConn(reqW, repR, noHide, func() error { return <-done })
@@ -226,7 +227,7 @@ func TestRunStdinSpeed(t *testing.T) {
 	done := make(chan error, 1)
 	dir := t.TempDir()
 	go func() {
-		done <- helper.Serve(dir, grace, reqR, repW)
+		done <- helper.Server{Dir: dir, Grace: grace}.Serve(reqR, repW)
 		repW.Close() //nolint:errcheck // a pipe close does not fail
 	}()
 	c := newConn(reqW, repR, noHide, func() error { return <-done })
@@ -309,17 +310,17 @@ func TestRunOpenStdin(t *testing.T) {
 func TestLock(t *testing.T) {
 	dir := t.TempDir()
 	first := serve(t, dir)
-	if err := first.Lock(t.Context(), "winch apply by alice"); err != nil {
+	if _, err := first.Lock(t.Context(), "winch apply by alice"); err != nil {
 		t.Fatal(err)
 	}
 	second := serve(t, dir)
-	err := second.Lock(t.Context(), "winch plan by bob")
+	_, err := second.Lock(t.Context(), "winch plan by bob")
 	want := fmt.Sprintf("another run holds the lock: winch apply by alice. If that run has ended, run sudo kill %d on the host.", os.Getpid())
 	if err == nil || err.Error() != want {
 		t.Errorf("the second run: got %v, want %s", err, want)
 	}
 	first.Close()
-	if err := serve(t, dir).Lock(t.Context(), "winch plan by bob"); err != nil {
+	if _, err := serve(t, dir).Lock(t.Context(), "winch plan by bob"); err != nil {
 		t.Errorf("after the first run ended: %v", err)
 	}
 	// Security: winch's files are readable by root only.
@@ -346,7 +347,7 @@ func TestAddressWithPercent(t *testing.T) {
 func TestLockOutlivesCommand(t *testing.T) {
 	dir := t.TempDir()
 	first := serve(t, dir)
-	if err := first.Lock(t.Context(), "first"); err != nil {
+	if _, err := first.Lock(t.Context(), "first"); err != nil {
 		t.Fatal(err)
 	}
 	pr, pw := io.Pipe()
@@ -357,7 +358,10 @@ func TestLockOutlivesCommand(t *testing.T) {
 	}
 	go io.Copy(io.Discard, pr) //nolint:errcheck // a pipe
 	go first.Close()
-	for serve(t, dir).Lock(t.Context(), "second") != nil {
+	for {
+		if _, err := serve(t, dir).Lock(t.Context(), "second"); err == nil {
+			break
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	if n, _ := strconv.Atoi(strings.TrimSpace(pid)); !errors.Is(syscall.Kill(n, 0), syscall.ESRCH) {
@@ -373,7 +377,10 @@ func TestLockRace(t *testing.T) {
 		errs := make(chan error)
 		for _, name := range []string{"a", "b"} {
 			c := serve(t, dir)
-			go func() { errs <- c.Lock(t.Context(), name) }()
+			go func() {
+				_, err := c.Lock(t.Context(), name)
+				errs <- err
+			}()
 		}
 		first, second := <-errs, <-errs
 		if first == nil {
@@ -847,12 +854,12 @@ func (w writerFunc) Write(p []byte) (int, error) {
 func TestErrorsPassHide(t *testing.T) {
 	hide := strings.NewReplacer("hunter2", "(secret)", "denied", "(secret)", "tail ", "(secret)").Replace
 	dir := t.TempDir()
-	if err := serve(t, dir).Lock(t.Context(), "winch apply of hunter2"); err != nil {
+	if _, err := serve(t, dir).Lock(t.Context(), "winch apply of hunter2"); err != nil {
 		t.Fatal(err)
 	}
 	second := serve(t, dir)
 	second.hide = hide
-	err := second.Lock(t.Context(), "winch plan")
+	_, err := second.Lock(t.Context(), "winch plan")
 	want := fmt.Sprintf("another run holds the lock: winch apply of (secret). If that run has ended, run sudo kill %d on the host.", os.Getpid())
 	if err == nil || err.Error() != want {
 		t.Errorf("an error of the host: got %v, want %s", err, want)
@@ -893,3 +900,93 @@ func TestErrorsPassHide(t *testing.T) {
 type nopCloser struct{ io.Writer }
 
 func (nopCloser) Close() error { return nil }
+
+// Order on a host: Ctrl-C stops the command of a step, and the session
+// stays open for the login test. A Ctrl-C that comes when the command has
+// ended does not stop the next command.
+func TestCancelKeepsConnection(t *testing.T) {
+	c := serve(t, t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Run(ctx, "echo started >&2; sleep 60", time.Minute, strings.NewReader(""), io.Discard, writerFunc(func() { close(started) }))
+		done <- err
+	}()
+	<-started
+	start := time.Now()
+	cancel()
+	if err := <-done; err == nil || err.Error() != "interrupted" || time.Since(start) > 30*time.Second {
+		t.Fatalf("got %v after %s", err, time.Since(start))
+	}
+	if c.Lost() != nil {
+		t.Fatalf("the connection is lost: %v", c.Lost())
+	}
+	// Ctrl-C comes when the command ends. It stops that command or
+	// nothing, and never the next one.
+	for range 20 {
+		ctx, cancel := context.WithCancel(t.Context())
+		_, err := c.Run(ctx, "echo first", time.Minute, strings.NewReader(""), writerFunc(cancel), io.Discard)
+		if err != nil && err.Error() != "interrupted" {
+			t.Fatalf("a command that Ctrl-C meets at its end: %v", err)
+		}
+		if code, stdout, _ := run(t, c, "echo next", ""); code != 0 || stdout != "next\n" {
+			t.Fatalf("the next command: got %d %q", code, stdout)
+		}
+	}
+}
+
+// Access: the login test logs in over a new SSH connection and, as root,
+// reads a value that the open session wrote on the host. Secrets in
+// output: the error of ssh or of the host passes the filter.
+func TestLogin(t *testing.T) {
+	hide := strings.NewReplacer("hunter2", "(secret)").Replace
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	// The fake ssh runs the command that winch gives it on this machine,
+	// and the fake sudo runs its command.
+	const runs = `for a; do command=$a; done; exec sh -c "$command"`
+	const root = `shift; exec "$@"`
+	const hangs = "exec sleep 60"
+	t.Cleanup(func() { loginTimeout = time.Minute })
+	file := filepath.Join(t.TempDir(), "login")
+	if err := os.WriteFile(file, []byte("k7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, ssh, sudo, want string
+	}{
+		{name: "the login hangs", ssh: hangs, sudo: root, want: "timed out after 1s"},
+		{name: "the login works", ssh: runs, sudo: root},
+		{name: "sudo runs no program", ssh: runs, sudo: "exit 0", want: "ssh logged in, but the host did not run winch's command"},
+		{name: "the login reaches another host", ssh: "echo k8", sudo: root,
+			want: "ssh logged in, but the host did not run winch's command. Output: k8"},
+		{name: "ssh cannot log in", ssh: "echo 'admin@hunter2: Permission denied (publickey).' >&2; exit 255", sudo: "exit 0",
+			want: "admin@(secret): Permission denied (publickey)."},
+		{name: "sudo asks for a password", ssh: runs, sudo: "echo 'sudo: a password is required' >&2; exit 1", want: "sudo: a password is required"},
+		{name: "the login runs another command", ssh: "echo hello hunter2; echo more", sudo: "exit 0",
+			want: "ssh logged in, but the host did not run winch's command. Output: hello (secret)"},
+		{name: "the login prints nothing", ssh: "exit 0", sudo: "exit 0", want: "ssh logged in, but the host did not run winch's command"},
+		{name: "the command fails without a message", ssh: "exit 3", sudo: "exit 0", want: "exit status 3"},
+	}
+	for _, tt := range tests {
+		// root does not call sudo.
+		if os.Getuid() == 0 && strings.HasPrefix(tt.want, "sudo:") {
+			continue
+		}
+		for name, script := range map[string]string{"ssh": tt.ssh, "sudo": tt.sudo} {
+			if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Only the login that hangs reaches the timeout.
+		loginTimeout = time.Minute
+		if tt.ssh == hangs {
+			loginTimeout = time.Second
+		}
+		err := Login(t.Context(), Target{Name: "web1", Address: "web1"}, file, "k7", hide)
+		if tt.want == "" && err != nil || tt.want != "" && (err == nil || err.Error() != tt.want) {
+			t.Errorf("%s: got %v, want %q", tt.name, err, tt.want)
+		}
+	}
+}

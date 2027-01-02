@@ -272,6 +272,16 @@ passphrase, or host key confirmation. Before the first run:
   - add the host key of each host to known_hosts: run ssh <host> once
   - add a key that has a passphrase to the SSH agent: run ssh-add
 
+After a run that changes a host, winch apply logs in once more over
+a new SSH connection, to test that the login still works. The
+login test uses the same SSH config, so at the end of the run:
+
+  - sshd must still listen on the port in your SSH config
+  - your key must still be in the SSH agent. A key added with
+    ssh-add -t must not expire during the run.
+
+See winch doc apply.
+
 Connecting to a host times out after 15 seconds. A connection that
 stops responding is closed after 45 seconds. ControlMaster,
 forwarding, and RemoteCommand in your SSH config are ignored.
@@ -759,8 +769,12 @@ Each step is preceded by a symbol that indicates what apply would do:
   +  create
   ~  change
   -  remove
-  !  run a command, a handler, or a pending health check
+  !  run a command, a handler, a pending health check, or a
+     pending login test
   ?  unknown until apply; see Commands
+
+A login test that an earlier run did not finish is shown as
+! login test. winch apply runs it first. See winch doc apply.
 
 Handlers
 
@@ -883,6 +897,7 @@ the changes on the hosts.
   Apply these changes? [y/N] y
   web1.shop.com: nginx: + file /etc/nginx/conf.d/tune.conf
   web1.shop.com: nginx: ! handler reload
+  web1.shop.com: login test passed
 
   3 hosts: 1 changed, 2 unchanged
 
@@ -937,6 +952,119 @@ passes. See winch doc stages.
 
   web1.shop.com: web: health check passed
 
+The login test
+
+A change to sshd, sudo, PAM, or the keys of the login user can lock
+you out of a host. After every run that changes a host, winch tests
+that you can still log in. If the login fails, the files that a login
+needs are restored.
+
+Before the first change on a host, winch copies the access files, the
+files that a login needs:
+
+  /etc/ssh and /etc/default/ssh
+  the unit files and drop-ins of ssh.service and ssh.socket in
+    /etc/systemd/system
+  ~/.ssh of the login user
+  the owner and mode of the home directory of the login user
+  /etc/sudoers and /etc/sudoers.d
+  /etc/pam.d, /var/lib/pam, and /etc/security
+  /etc/nologin, /etc/hosts.allow, and /etc/hosts.deny
+
+When the steps of the host are done, winch reloads sshd if one of
+its files changed. Then winch logs in over a new SSH connection and
+runs a command as root, so the test covers the login and sudo:
+
+  web1.shop.com: login test passed
+
+If the login fails, winch restores the access files, reloads sshd,
+and logs in once more. The host fails, and the error of the failed
+login is printed:
+
+  web1.shop.com: put the access files back
+  web1.shop.com: login test: admin@web1.shop.com: Permission denied (publickey).
+
+A config that sshd rejects is not loaded. The access files are
+restored in the same way, and the host fails with the message of
+sshd -t.
+
+Only the access files are restored. The other changes of the run
+stay on the host.
+
+The login test also runs on a host where a step failed, and after
+Ctrl-C. If winch is killed or loses the connection to the host, a
+timer on the host restores the access files and reloads sshd. It
+does so immediately when the SSH session ends, and after 90 seconds
+when the session hangs. A run that starts while the timer is working
+waits until it is done.
+
+A run that changes nothing on a host copies no files and does not
+test the login.
+
+If the host reboots during a run, or the timer process is killed,
+the copy of the access files stays on the host and the login test of
+that run is pending. winch plan shows it and changes nothing:
+
+  web1.shop.com
+    ! login test
+        an earlier run did not finish
+
+If winch can still connect, the next winch apply runs that login
+test before the first step. If the login works, the files on the
+host stay as they are. If it fails, the access files are restored,
+no stage starts, and the other hosts fail with:
+
+  web2.shop.com: not started: web1.shop.com failed in the login test
+
+Ctrl-C before the test starts leaves it pending.
+
+The login test does not cover every case. You can still lose access
+when:
+
+  - a firewall rule or a network setting blocks SSH
+  - a cmd step breaks the login in a way that the access files do
+    not cover, such as stopping sshd or changing the shell of the
+    login user
+  - the host reboots during the run
+  - someone changed sshd's config outside winch, and sshd has not
+    loaded it yet. winch loads it with the next change to sshd's
+    files.
+
+If the login still fails, the cause is not in the access files.
+Check the firewall and the network, and use a session that is still
+open or the console of your provider:
+
+  web1.shop.com: the login still fails after winch put the access files back: ssh: connect to host web1.shop.com port 22: Connection timed out
+
+Changing the SSH port
+
+The login test uses the port of your SSH config. If sshd no longer
+listens on that port, the access files are restored, and the host
+fails with:
+
+  web1.shop.com: sshd no longer listens on port 22, which your SSH config uses.
+    List both ports in sshd's config for one run, then change the port in your SSH config.
+
+To move sshd from port 22 to port 2222:
+
+  1. List both ports in a step, and run winch apply:
+
+       steps:
+         - file:
+             path: /etc/ssh/sshd_config.d/port.conf
+             content: |
+               Port 22
+               Port 2222
+
+  2. Set the new port for the host in your SSH config:
+
+       Host web1.shop.com
+         Port 2222
+
+  3. Remove "Port 22" from the step, and run winch apply again.
+
+If a firewall protects the host, open port 2222 first.
+
 Failures
 
 When a step fails, winch stops executing steps on that host and
@@ -970,7 +1098,16 @@ If apply is interrupted with Ctrl-C, the commands that are running on
 the hosts are stopped, and hosts that are waiting for their turn or
 for the next stage are not started. Each of these hosts is listed as
 interrupted. SIGTERM and SIGHUP are handled the same way as Ctrl-C,
-so a cancelled CI job ends the same way. If apply is interrupted
+so a cancelled CI job ends the same way. The login test still runs
+on each host that the run changed. If apply is interrupted
 while the plan is being made, winch prints "interrupted, nothing
 changed".
+
+A second Ctrl-C ends winch immediately, and it exits with code 1. On
+each host whose login test has not ended, the timer restores the
+access files and reloads sshd. These hosts are listed:
+
+  interrupted again: the timer puts the access files back on web1.shop.com
+
+Run winch apply again when you are ready.
 `

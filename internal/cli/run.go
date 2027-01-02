@@ -5,16 +5,19 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"os/user"
 	"path"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -31,6 +34,16 @@ type conn interface {
 	module.Host
 	Lost() error
 	Close()
+	Snapshot(ctx context.Context) error
+	// PendingLogin reports whether an earlier run left a snapshot.
+	PendingLogin() bool
+	// Resume starts a timer for the snapshot of an earlier run.
+	Resume(ctx context.Context) error
+	LoadSSHD(ctx context.Context) error
+	// Login logs in over a new connection.
+	Login(ctx context.Context) error
+	PutBack(ctx context.Context) (port int, err error)
+	StopTimer(ctx context.Context) error
 }
 
 type hostRun struct {
@@ -46,12 +59,41 @@ type hostRun struct {
 	err     error
 	changes int
 	started int // the number of stages that the host started in apply
+	// protected means that the run took a snapshot on the host.
+	protected bool
+	// timer means that a timer runs on the host: the login test has
+	// not ended.
+	timer atomic.Bool
 }
 
 var (
 	errInterrupted = errors.New("interrupted")
 	errNotStarted  = errors.New("not started")
 )
+
+type secondInterruptKey struct{}
+
+// withSecondInterrupt returns a context with the channel that closes
+// at the second Ctrl-C.
+func withSecondInterrupt(ctx context.Context, again <-chan struct{}) context.Context {
+	return context.WithValue(ctx, secondInterruptKey{}, again)
+}
+
+// Interrupts returns a context that ends at the first Ctrl-C, SIGTERM,
+// or SIGHUP. At the second one, winch apply ends at once.
+func Interrupts(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	again := make(chan struct{})
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	go func() {
+		<-signals
+		cancel()
+		<-signals
+		close(again)
+	}()
+	return withSecondInterrupt(ctx, again), cancel
+}
 
 func (r *hostRun) fail(ctx context.Context, err error) {
 	if ctx.Err() != nil {
@@ -74,6 +116,12 @@ func (r *hostRun) failed() string {
 		return "not started"
 	}
 	return "failed"
+}
+
+// pendingLogin reports whether an earlier run left a snapshot on the
+// host, so its login test is pending.
+func (r *hostRun) pendingLogin() bool {
+	return r.conn != nil && r.conn.PendingLogin()
 }
 
 func (r *hostRun) close() {
@@ -116,9 +164,30 @@ func (t *tail) text() string {
 
 type connHost struct {
 	*remote.Conn
-	state string
-	texts []string  // the values of the secrets
-	last  io.Writer // gets the output of each command, for the progress
+	target remote.Target
+	state  string
+	texts  []string  // the values of the secrets
+	last   io.Writer // gets the output of each command, for the progress
+	login  string    // the value that the login test reads on the host
+	// pending means that an earlier run left a snapshot, which has no
+	// timer.
+	pending bool
+}
+
+func (h *connHost) PendingLogin() bool { return h.pending }
+
+func (h *connHost) Resume(ctx context.Context) error {
+	h.login, h.pending = rand.Text(), false
+	return h.Conn.Resume(ctx, h.login)
+}
+
+func (h *connHost) Snapshot(ctx context.Context) error {
+	h.login = rand.Text()
+	return h.Conn.Snapshot(ctx, h.login)
+}
+
+func (h *connHost) Login(ctx context.Context) error {
+	return remote.Login(ctx, h.target, helper.LoginFile(helper.Dir), h.login, h.Hide)
 }
 
 func (h *connHost) StateDir() string { return h.state }
@@ -171,20 +240,24 @@ func printPlan(stdout, stderr *stream, runs []*hostRun) {
 	}
 	change, unchanged, failed := 0, 0, 0
 	for _, r := range runs {
+		pending := r.pendingLogin()
 		switch {
 		case r.failed() != "":
 			failed++
 			continue
-		case r.plan.Changes():
+		case pending || r.plan.Changes():
 			change++
 		default:
 			unchanged++
 		}
-		if len(r.plan.Lines) == 0 {
+		if len(r.plan.Lines) == 0 && !pending {
 			continue
 		}
 		var b strings.Builder
 		b.WriteString(stdout.paint(bold, r.host.Name) + "\n")
+		if pending {
+			b.WriteString("  " + stdout.paint(markColors['!'], "!") + " login test\n      an earlier run did not finish\n")
+		}
 		r.plan.Text(func(indent, name string) {
 			b.WriteString(indent + stdout.paint(bold, one(name)) + "\n")
 		}, func(indent string, l plan.Line) {
@@ -290,7 +363,8 @@ func isTerminal(f any) bool {
 
 // connect dials all hosts in parallel, locks the selected ones, and reads the
 // facts of each. It returns one hostRun per host, in the order of hosts.
-func connect(ctx context.Context, name string, p *project.Project, hosts, selected []*project.Host, o options, helpers map[string]remote.Helper, pr *progress) []*hostRun {
+// The connections last until dial is cancelled.
+func connect(ctx, dial context.Context, name string, p *project.Project, hosts, selected []*project.Host, o options, helpers map[string]remote.Helper, pr *progress) []*hostRun {
 	who, _ := os.Hostname()
 	if u, err := user.Current(); err == nil {
 		who = u.Username + "@" + who
@@ -308,16 +382,18 @@ func connect(ctx context.Context, name string, p *project.Project, hosts, select
 		wg.Go(func() {
 			pr.at(h.Name, "connecting")
 			defer pr.at(h.Name, "")
-			c, err := remote.Dial(ctx, target(p, h, o), helpers, func(s string) string { return hide(texts, s) }, func() { pr.at(h.Name, "sending the helper") })
+			t := target(p, h, o)
+			c, err := remote.Dial(dial, t, helpers, func(s string) string { return hide(texts, s) }, func() { pr.at(h.Name, "sending the helper") })
 			if err != nil {
 				r.fail(ctx, err)
 				return
 			}
-			r.conn = &connHost{Conn: c, state: state, texts: texts, last: pr.output(h.Name)}
+			ch := &connHost{Conn: c, target: t, state: state, texts: texts, last: pr.output(h.Name)}
+			r.conn = ch
 			// A host outside --hosts is read only for its facts, so it
 			// is not locked.
 			if slices.Contains(selected, h) {
-				err = c.Lock(ctx, lock)
+				ch.pending, err = c.Lock(ctx, lock)
 			}
 			if err == nil {
 				r.facts, err = c.Facts(ctx)
@@ -465,7 +541,7 @@ func applyStage(ctx context.Context, st *project.Stage, runs []*hostRun, pr *pro
 
 func applyHost(ctx context.Context, st *project.Stage, r *hostRun, pr *progress) {
 	name := r.host.Name
-	changes, err := r.plan.Apply(ctx, r.conn, st, func(s *plan.Step) { pr.at(name, s.Prefix()+s.Title) },
+	changes, err := r.plan.Apply(ctx, r.conn, st, r.protect, func(s *plan.Step) { pr.at(name, s.Prefix()+s.Title) },
 		func(s *plan.Step, c *module.Change) { pr.print(pr.stdout, applyLine(pr.stdout, name, s, c)) })
 	pr.at(name, "")
 	r.changes += changes
@@ -475,6 +551,107 @@ func applyHost(ctx context.Context, st *project.Stage, r *hostRun, pr *progress)
 	if err != nil {
 		r.fail(ctx, err)
 	}
+}
+
+// protect takes the snapshot and starts the timer, before the first
+// change of the run on the host.
+func (r *hostRun) protect(ctx context.Context) error {
+	if r.protected {
+		return nil
+	}
+	// The timer can run from the start of the request on.
+	r.timer.Store(true)
+	if err := r.conn.Snapshot(ctx); err != nil {
+		r.timer.Store(false)
+		return fmt.Errorf("copy the access files: %w", err)
+	}
+	r.protected = true
+	return nil
+}
+
+// testLogins ends the run on each host that changed something, also on
+// a host that a failed step or Ctrl-C stopped. On a host whose
+// connection is lost, the timer puts the snapshot back. With pending,
+// it ends the earlier run on each host where that run left a snapshot.
+// The hosts run in parallel, and their lines print in host order.
+func testLogins(ctx context.Context, runs []*hostRun, pr *progress, pending bool) {
+	ctx = context.WithoutCancel(ctx)
+	type result struct {
+		line string
+		err  error
+	}
+	results := make([]result, len(runs))
+	var wg sync.WaitGroup
+	for i, r := range runs {
+		if r.conn.Lost() != nil || pending != r.pendingLogin() || !pending && !r.protected {
+			continue
+		}
+		wg.Go(func() {
+			if pending {
+				r.timer.Store(true)
+				if err := r.conn.Resume(ctx); err != nil {
+					r.timer.Store(false)
+					results[i].err = err
+					return
+				}
+			}
+			results[i].line, results[i].err = r.testLogin(ctx)
+			r.timer.Store(false)
+		})
+	}
+	wg.Wait()
+	for i, r := range runs {
+		if line := results[i].line; line != "" {
+			pr.print(pr.stdout, r.host.Name+": "+line+"\n")
+		}
+		err := results[i].err
+		if err == nil {
+			continue
+		}
+		if lost := r.conn.Lost(); lost != nil {
+			// A step that failed because the session ended has said so.
+			if r.err != nil {
+				continue
+			}
+			err = lost
+		}
+		pr.fail(r.host.Name, err)
+		if r.err == nil {
+			r.err = err
+		}
+	}
+}
+
+// testLogin loads sshd's config when its files changed, and logs in
+// over a new connection. When sshd rejects the config or the login
+// fails, it puts the snapshot back, loads sshd, and logs in once more.
+// Then it stops the timer. It returns the line that apply prints.
+func (r *hostRun) testLogin(ctx context.Context) (string, error) {
+	c := r.conn
+	err := c.LoadSSHD(ctx)
+	loaded := err == nil
+	if loaded {
+		if err = c.Login(ctx); err != nil {
+			err = fmt.Errorf("login test: %w", err)
+		}
+	}
+	if err == nil {
+		if err := c.StopTimer(ctx); err != nil {
+			return "", err
+		}
+		return "login test passed", nil
+	}
+	port, back := c.PutBack(ctx)
+	if back != nil {
+		return "", fmt.Errorf("%w\ncannot put the access files back: %w. Keep your open sessions to the host.", err, back)
+	}
+	if again := c.Login(ctx); again != nil {
+		err = fmt.Errorf("the login still fails after winch put the access files back: %w", again)
+	} else if loaded && port != 0 {
+		err = fmt.Errorf("sshd no longer listens on port %d, which your SSH config uses.\nList both ports in sshd's config for one run, then change the port in your SSH config.", port)
+	}
+	c.StopTimer(ctx) //nolint:errcheck // the host has its error
+	return "put the access files back", err
 }
 
 // applyLine returns the line that apply prints for a step: its mark and
@@ -505,13 +682,20 @@ func runPlan(ctx context.Context, name string, p *project.Project, selected []*p
 	pr := newProgress(stdout, stderr, hosts)
 	pr.start()
 	defer pr.stop()
-	all := connect(ctx, name, p, hosts, selected, o, helpers, pr)
-	return planHosts(ctx, name, p, all, selected, stages, o, stdin, pr)
+	// Ctrl-C ends the connections until apply starts. From then on it
+	// stops the commands, and the login test uses the connections.
+	dial, end := context.WithCancel(context.WithoutCancel(ctx))
+	defer end()
+	stop := context.AfterFunc(ctx, end)
+	all := connect(ctx, dial, name, p, hosts, selected, o, helpers, pr)
+	return planHosts(ctx, name, p, all, selected, stages, o, stdin, pr, func() { stop() })
 }
 
 // planHosts makes and prints the plans of the selected hosts, and applies them
-// for winch apply. all holds every host that connect dialed.
-func planHosts(ctx context.Context, name string, p *project.Project, all []*hostRun, selected []*project.Host, stages []*project.Stage, o options, stdin io.Reader, pr *progress) int {
+// for winch apply. all holds every host that connect dialed. It calls keep
+// before apply changes a host: from then on, Ctrl-C must not end the
+// connections.
+func planHosts(ctx context.Context, name string, p *project.Project, all []*hostRun, selected []*project.Host, stages []*project.Stage, o options, stdin io.Reader, pr *progress, keep func()) int {
 	stdout, stderr := pr.stdout, pr.stderr
 	var runs []*hostRun
 	for _, r := range all {
@@ -521,9 +705,13 @@ func planHosts(ctx context.Context, name string, p *project.Project, all []*host
 			r.close()
 		}
 	}
+	// After a second Ctrl-C winch does not wait for the hosts.
+	wait := true
 	defer func() {
 		for _, r := range runs {
-			r.close()
+			if wait {
+				r.close()
+			}
 		}
 	}()
 
@@ -544,8 +732,8 @@ func planHosts(ctx context.Context, name string, p *project.Project, all []*host
 			failed++
 			continue
 		}
-		lines = lines || r.plan.Work()
-		changes = changes || r.plan.Changes()
+		lines = lines || r.plan.Work() || r.pendingLogin()
+		changes = changes || r.plan.Changes() || r.pendingLogin()
 	}
 	switch {
 	case failed > 0:
@@ -562,7 +750,44 @@ func planHosts(ctx context.Context, name string, p *project.Project, all []*host
 		return code
 	}
 
-	applyStages(ctx, stages, runs, pr)
+	keep()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if ctx.Err() == nil {
+			testLogins(ctx, runs, pr, true)
+		}
+		if at := slices.IndexFunc(runs, func(r *hostRun) bool { return r.failed() != "" }); at >= 0 {
+			for _, r := range runs {
+				if r.failed() == "" && r.plan.Work() {
+					r.fail(ctx, fmt.Errorf("%w: %s failed in the login test", errNotStarted, runs[at].host.Name))
+					pr.fail(r.host.Name, r.err)
+				}
+			}
+		} else {
+			applyStages(ctx, stages, runs, pr)
+		}
+		testLogins(ctx, runs, pr, false)
+	}()
+	again, _ := ctx.Value(secondInterruptKey{}).(<-chan struct{})
+	select {
+	case <-done:
+	case <-again:
+		// The sessions end with winch, and the timers fire.
+		var names []string
+		for _, r := range runs {
+			if r.timer.Load() {
+				names = append(names, r.host.Name)
+			}
+		}
+		line := ""
+		if len(names) > 0 {
+			line = stderr.paint(red, "interrupted again: the timer puts the access files back on "+strings.Join(names, ", ")) + "\n"
+		}
+		pr.end(line)
+		wait = false
+		return exitFailed
+	}
 	printApplied(stdout, stderr, runs)
 	if slices.ContainsFunc(runs, func(r *hostRun) bool { return r.failed() != "" }) {
 		return exitFailed

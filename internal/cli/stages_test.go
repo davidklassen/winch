@@ -43,7 +43,7 @@ func memRunTo(ctx context.Context, t *testing.T, name string, o options, hosts m
 		}
 		all = append(all, r)
 	}
-	code = planHosts(ctx, name, p, all, selected, stages, o, strings.NewReader(""), newProgress(fout, ferr, selected))
+	code = planHosts(ctx, name, p, all, selected, stages, o, strings.NewReader(""), newProgress(fout, ferr, selected), func() {})
 	return code, out.String(), errOut.String()
 }
 
@@ -125,7 +125,7 @@ web2
 	}
 	hasLines(t, "stdout", applied, "web1: 1: + file /etc/base", "web1: 1: ! cmd setup", "web1: web: + file /etc/web", "web1: web: ! cmd reload",
 		"web2: 1: + file /etc/base", "web2: 1: ! cmd setup", "web2: web: ! cmd reload")
-	if !strings.HasSuffix(applied, "\n\n2 hosts: 2 changed, 0 unchanged\n") || strings.Count(applied, "\n") != 9 {
+	if !strings.HasSuffix(applied, "\nweb1: login test passed\nweb2: login test passed\n\n2 hosts: 2 changed, 0 unchanged\n") || strings.Count(applied, "\n") != 11 {
 		t.Errorf("stdout after the plan:\n%s", applied)
 	}
 	if code != exitOK || stderr != "" {
@@ -171,6 +171,7 @@ stages:
 
 web1: base: + file /etc/base
 web1: web: + file /etc/web
+web1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
@@ -299,7 +300,7 @@ func TestFailedStageStopsRun(t *testing.T) {
 		t.Errorf("the hosts ran %s", got)
 	}
 	hasLines(t, "stdout", applied, "web2: base: ! cmd setup", "web3: base: ! cmd setup")
-	if !strings.HasSuffix(applied, "\n\n5 hosts: 0 changed, 1 unchanged, 4 failed\n") || strings.Count(applied, "\n") != 4 {
+	if !strings.HasSuffix(applied, "\nweb1: login test passed\nweb2: login test passed\nweb3: login test passed\n\n5 hosts: 0 changed, 1 unchanged, 4 failed\n") || strings.Count(applied, "\n") != 7 {
 		t.Errorf("stdout after the plan:\n%s", applied)
 	}
 	// web3 has only a command that runs every time in the stage web, and
@@ -383,7 +384,7 @@ web4: not started
 		if code != exitFailed || stderr != wantErr {
 			t.Fatalf("got %d, stderr:\n%s\nwant:\n%s", code, stderr, wantErr)
 		}
-		if !strings.HasSuffix(stdout, "\nweb2: web: ! cmd deploy\n\n5 hosts: 1 changed, 1 unchanged, 3 failed\n") {
+		if !strings.HasSuffix(stdout, "\nweb2: web: ! cmd deploy\nweb1: login test passed\nweb2: login test passed\n\n5 hosts: 1 changed, 1 unchanged, 3 failed\n") {
 			t.Fatalf("stdout:\n%s", stdout)
 		}
 	}
@@ -466,7 +467,7 @@ web5: interrupted, no changes
 	if code != exitFailed || stderr != wantErr {
 		t.Errorf("got %d, stderr:\n%s\nwant:\n%s", code, stderr, wantErr)
 	}
-	if !strings.HasSuffix(stdout, "\nweb1: web: ! cmd deploy\n\n5 hosts: 1 changed, 0 unchanged, 4 failed\n") {
+	if !strings.HasSuffix(stdout, "\nweb1: web: ! cmd deploy\nweb1: login test passed\nweb2: login test passed\n\n5 hosts: 1 changed, 0 unchanged, 4 failed\n") {
 		t.Errorf("stdout:\n%s", stdout)
 	}
 	if len(hosts["web3"].Ran)+len(hosts["web5"].Ran) != 0 {

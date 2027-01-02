@@ -194,6 +194,7 @@ steps:
 pa: app: + file /etc/app/app.conf
 pa: app: ! cmd touch /var/lib/app-init
 pa: ~ file /etc/app-other
+pa: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
@@ -238,6 +239,7 @@ pa: ~ file /etc/app-other
 1 host: 1 to change, 0 unchanged
 
 pa: app: ~ file /etc/app/app.conf
+pa: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -259,7 +261,7 @@ steps:
 		_, answer := atTerminal(t, dir, "apply")
 		host("echo one >/etc/b1; echo other >/etc/b2")
 		rest, code := answer("y")
-		want := "pa: file /etc/b1: already in place\npa: ~ file /etc/b2\npa: + file /etc/b3\n\n1 host: 1 changed, 0 unchanged\n"
+		want := "pa: file /etc/b1: already in place\npa: ~ file /etc/b2\npa: + file /etc/b3\npa: login test passed\n\n1 host: 1 changed, 0 unchanged\n"
 		if rest != want || code != 0 {
 			t.Errorf("got %q, exit %d", rest, code)
 		}
@@ -296,6 +298,7 @@ steps:
 pa: + file /etc/k1
 pa: ! note the run
 pa: + file /etc/k2
+pa: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -303,7 +306,7 @@ pa: + file /etc/k2
 		code, stdout, stderr = winch(t, dir, "", "plan", "--exit-code")
 		check(t, code, stdout, stderr, 0, every, "")
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
-		check(t, code, stdout, stderr, 0, every+"\npa: ! note the run\n\n1 host: 0 changed, 1 unchanged\n", "")
+		check(t, code, stdout, stderr, 0, every+"\npa: ! note the run\npa: login test passed\n\n1 host: 0 changed, 1 unchanged\n", "")
 		if got := host("wc -l </var/log/k-runs"); got != "2\n" {
 			t.Errorf("the command ran %s times, want 2", strings.TrimSpace(got))
 		}
@@ -383,7 +386,7 @@ steps:
 1 host: 1 to change, 0 unchanged
 `
 		code, stdout, stderr := winch(t, dir, "", "apply", "--yes")
-		check(t, code, stdout, stderr, 1, plan+"\npa: + file /etc/c1\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
+		check(t, code, stdout, stderr, 1, plan+"\npa: + file /etc/c1\npa: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
 			"pa: tools: build: exit status 3: out\n  err\n  a?[1mb\npa: failed after 1 change\n")
 		if got := host("ls /etc/c1 /etc/c2 2>/dev/null || true"); got != "/etc/c1\n" {
 			t.Errorf("the files: %q", got)
@@ -429,7 +432,7 @@ steps:
 			t.Errorf("the old file is not back: %q", got)
 		}
 		code, stdout, stderr := winch(t, dir, "", "apply", "--yes", "--set", "vars.check=grep -q new /etc/v.conf")
-		if code != 0 || stderr != "" || !strings.HasSuffix(stdout, "\npa: ~ file /etc/v.conf\n\n1 host: 1 changed, 0 unchanged\n") {
+		if code != 0 || stderr != "" || !strings.HasSuffix(stdout, "\npa: ~ file /etc/v.conf\npa: login test passed\n\n1 host: 1 changed, 0 unchanged\n") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		if got := host("cat /etc/v.conf; stat -c '%U %G %a' /etc/v.conf; ls -A /etc | grep -c '^\\.\\?v\\.conf'"); got != "new\nroot root 644\n1\n" {
@@ -501,6 +504,7 @@ pa: + file /etc/m//./one/
 pa: - file /etc/m-old
 pa: ! cmd { id -un; pwd; echo $HOME $USER $LOGNAME; } >m-ran
 pa: ! cmd touch /tmp/m-dir/m-unless
+pa: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -590,6 +594,7 @@ pa: ~ file /usr/local/bin/f-tool
 pa: ~ file /etc/f-same.conf
 pa: + file /srv/f-sg/a/b/new.conf
 pa: ! cmd touch /tmp/f-created
+pa: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -623,7 +628,7 @@ steps:
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		host("until test -e /tmp/f-validating; do sleep 0.1; done; cat /proc/$(pgrep -f '^/var/lib/winch/bin/' | head -n 1)/comm >/dev/null; pkill -KILL -f '^/var/lib/winch/bin/'")
+		host("until test -e /tmp/f-validating; do sleep 0.1; done; cat /proc/$(pgrep -f '^/var/lib/winch/bin/[^ ]+ serve ' | head -n 1)/comm >/dev/null; pkill -KILL -f '^/var/lib/winch/bin/[^ ]+ serve '")
 		cmd.Wait() //nolint:errcheck // the exit code is read below
 		if code := cmd.ProcessState.ExitCode(); code != 1 {
 			t.Errorf("after the helper was killed: exit %d", code)
@@ -744,6 +749,7 @@ steps:
 
 pa: ! cmd mkdir -p /srv/u-app
 pa: ! cmd touch ran
+pa: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -758,7 +764,7 @@ steps:
     name: as a user that does not exist
 `)
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
-		check(t, code, stdout, stderr, 1, "pa\n  ! as a user that does not exist\n      user: u-ghost\n      touch /tmp/u-ghost\n\n1 host: 1 to change, 0 unchanged\n\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
+		check(t, code, stdout, stderr, 1, "pa\n  ! as a user that does not exist\n      user: u-ghost\n      touch /tmp/u-ghost\n\n1 host: 1 to change, 0 unchanged\n\npa: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
 			"pa: as a user that does not exist: user \"u-ghost\" does not exist on the host\npa: failed, no changes\n")
 		// At apply, a dir that still does not exist fails the step.
 		write(t, dir, "winch.yaml", `name: it
@@ -768,7 +774,7 @@ steps:
   - cmd: {command: touch ran, dir: /srv/u-none, unless: test -e ran}
 `)
 		code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
-		check(t, code, stdout, stderr, 1, "pa\n  ! cmd touch ran\n      dir: /srv/u-none\n\n1 host: 1 to change, 0 unchanged\n\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
+		check(t, code, stdout, stderr, 1, "pa\n  ! cmd touch ran\n      dir: /srv/u-none\n\n1 host: 1 to change, 0 unchanged\n\npa: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
 			"pa: cmd touch ran: cannot change to directory /srv/u-none: no such file or directory\npa: failed, no changes\n")
 	})
 
@@ -810,7 +816,7 @@ echo keep >/srv/l-target/old`)
 			code, stdout, stderr := steps("  - " + tt.step + "\n")
 			if strings.Contains(tt.step, "creates: /srv/l-none") {
 				// Only apply runs the command of this step.
-				check(t, code, stdout, stderr, 1, "pa\n  ! cmd touch l-made\n      dir: /srv/l-app/conf/default\n\n1 host: 1 to change, 0 unchanged\n\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
+				check(t, code, stdout, stderr, 1, "pa\n  ! cmd touch l-made\n      dir: /srv/l-app/conf/default\n\n1 host: 1 to change, 0 unchanged\n\npa: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n",
 					"pa: "+tt.want+"\npa: failed, no changes\n")
 				continue
 			}
@@ -842,7 +848,7 @@ echo keep >/srv/l-target/old`)
   - file: {path: /srv/l-root/relative/old, absent: true}
   - cmd: {command: touch /tmp/l-ran, creates: /srv/l-root/followed/new/f}
 `)
-		if code != 0 || stderr != "" || !strings.HasSuffix(stdout, "\npa: + file /srv/l-root/followed/new/f\npa: - file /srv/l-root/relative/old\n\n1 host: 1 changed, 0 unchanged\n") {
+		if code != 0 || stderr != "" || !strings.HasSuffix(stdout, "\npa: + file /srv/l-root/followed/new/f\npa: - file /srv/l-root/relative/old\npa: login test passed\n\n1 host: 1 changed, 0 unchanged\n") {
 			t.Errorf("got exit %d, stdout %q, stderr %q", code, stdout, stderr)
 		}
 		if got := host("cat /srv/l-target/new/f; ls /srv/l-target /tmp/l-ran 2>&1 | cat"); got != "x\nnew\nls: cannot access '/tmp/l-ran': No such file or directory\n/srv/l-target:\n" && got != "x\nls: cannot access '/tmp/l-ran': No such file or directory\n/srv/l-target:\nnew\n" {
@@ -878,6 +884,7 @@ steps:
 1 host: 1 to change, 0 unchanged
 
 pa: + file /etc/t-tr?[2Jix
+pa: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -1015,7 +1022,7 @@ func TestApplySecrets(t *testing.T) {
 		}
 		return code, stdout, stderr
 	}
-	const applied = "\n1 host: 1 to change, 0 unchanged\n\nsec: ~ file /etc/app.env\n\n1 host: 1 changed, 0 unchanged\n"
+	const applied = "\n1 host: 1 to change, 0 unchanged\n\nsec: ~ file /etc/app.env\nsec: login test passed\n\n1 host: 1 changed, 0 unchanged\n"
 	file := func(content string) string {
 		return "  - file: {path: /etc/app.env, mode: \"0600\", content: !tpl \"" + content + "\"}\n"
 	}
@@ -1033,6 +1040,7 @@ func TestApplySecrets(t *testing.T) {
 1 host: 1 to change, 0 unchanged
 
 sec: + file /etc/app.env
+sec: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -1124,7 +1132,7 @@ sec: + file /etc/app.env
 
 sec: ~ file /etc/app-root
 sec: ~ file /etc/app-plain
-`+"\n1 host: 0 changed, 0 unchanged, 1 failed\n", "sec: fail: exit status 1: the user is root\nsec: failed after 2 changes\n")
+`+"sec: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n", "sec: fail: exit status 1: the user is root\nsec: failed after 2 changes\n")
 
 	// The filter runs only on text from the host. A value that is written in
 	// plain shows as it is, even when a secret has the same text. The output
@@ -1145,6 +1153,7 @@ sec: ~ file /etc/app-plain
 1 host: 1 to change, 0 unchanged
 
 sec: ~ file /etc/app-old
+sec: login test passed
 
 1 host: 1 changed, 0 unchanged
 `, "")
@@ -1272,7 +1281,7 @@ west
 	rest, ok := strings.CutPrefix(stdout, plan+"2 hosts: 2 to change, 0 unchanged\n\n")
 	lines := strings.SplitAfter(rest, "\n")
 	slices.Sort(lines[:min(len(lines), 3)])
-	if got := strings.Join(lines, ""); !ok || got != "east: + file /etc/h1\neast: + file /etc/h2\nwest: + file /etc/h1\n\n2 hosts: 1 changed, 0 unchanged, 1 failed\n" {
+	if got := strings.Join(lines, ""); !ok || got != "east: + file /etc/h1\neast: + file /etc/h2\nwest: + file /etc/h1\neast: login test passed\nwest: login test passed\n\n2 hosts: 1 changed, 0 unchanged, 1 failed\n" {
 		t.Errorf("stdout:\n%s", stdout)
 	}
 	if code != 1 || stderr != "west: break: exit status 1: broken\nwest: failed after 1 change\n" {
@@ -1364,12 +1373,12 @@ stages:
 	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
 	rest, ok := strings.CutPrefix(stdout, block("s1")+block("s2")+plan+"\n")
 	lines := strings.SplitAfter(rest, "\n")
-	if len(lines) == 9 {
+	if len(lines) == 11 {
 		slices.Sort(lines[:2])
 		slices.Sort(lines[4:6])
 	}
 	if got := strings.Join(lines, ""); !ok || got != "s1: base: + file /etc/s-base\ns2: base: + file /etc/s-base\ns1: 2: ! deploy\ns2: 2: ! deploy\n"+
-		"s1: last: + file /etc/s-last\ns2: last: + file /etc/s-last\n\n2 hosts: 2 changed, 0 unchanged\n" {
+		"s1: last: + file /etc/s-last\ns2: last: + file /etc/s-last\ns1: login test passed\ns2: login test passed\n\n2 hosts: 2 changed, 0 unchanged\n" {
 		t.Errorf("stdout:\n%s", stdout)
 	}
 	if code != 0 || stderr != "" {
@@ -1406,7 +1415,7 @@ stages:
       - file: {path: /etc/s-last2, content: "l\n"}
 `)
 	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
-	if !strings.HasSuffix(stdout, "\n2 hosts: 2 to change, 0 unchanged\n\ns2: base: + file /etc/s-base2\n\n2 hosts: 0 changed, 0 unchanged, 2 failed\n") {
+	if !strings.HasSuffix(stdout, "\n2 hosts: 2 to change, 0 unchanged\n\ns2: base: + file /etc/s-base2\ns1: login test passed\ns2: login test passed\n\n2 hosts: 0 changed, 0 unchanged, 2 failed\n") {
 		t.Errorf("stdout:\n%s", stdout)
 	}
 	if code != 1 || stderr != "s1: roll: deploy: exit status 3: no space left\ns2: not started: s1 failed in stage roll\ns1: failed, no changes\ns2: not started after 1 change\n" {
@@ -1463,7 +1472,7 @@ stages:
 	rest, code = answer("y")
 	if code != 0 || !strings.Contains(rest, "s1: web: "+green+"+"+off+" file /etc/s-color\n") ||
 		!strings.Contains(rest, " s1: web: install (0:01)  \x1b[2munpacking"+off+"\n") ||
-		!strings.HasSuffix(rest, "\x1b[1A\x1b[J\n2 hosts: 1 changed, 1 unchanged\n") {
+		!strings.HasSuffix(rest, "\x1b[1A\x1b[Js1: login test passed\n\n2 hosts: 1 changed, 1 unchanged\n") {
 		t.Errorf("apply at a terminal: exit %d, %q", code, rest)
 	}
 }
@@ -1512,7 +1521,7 @@ steps:
 	code, stdout, stderr := winch(t, dir, "", "plan", "--exit-code")
 	check(t, code, stdout, stderr, 2, plan, "")
 	code, stdout, stderr = winch(t, dir, "", "apply", "--yes")
-	check(t, code, stdout, stderr, 0, plan+"\nhd: ! handler reload\n\n1 host: 1 changed, 0 unchanged\n", "")
+	check(t, code, stdout, stderr, 0, plan+"\nhd: ! handler reload\nhd: login test passed\n\n1 host: 1 changed, 0 unchanged\n", "")
 	if got := vm.MustRun(t, "wc -l </tmp/hd-reloaded"); strings.TrimSpace(got) != "1" {
 		t.Errorf("the handler ran %s times", got)
 	}
@@ -1563,7 +1572,7 @@ func TestHealthcheck(t *testing.T) {
 
 	// The shell cannot find the command: the host fails at once.
 	code, stdout, stderr := run(`{command: !tpl "hc-probe {{ vars.token }}"}`, "apply", "--yes")
-	if !strings.HasSuffix(stdout, "\nhc: web: + file /etc/hc.conf\n\n1 host: 0 changed, 0 unchanged, 1 failed\n") {
+	if !strings.HasSuffix(stdout, "\nhc: web: + file /etc/hc.conf\nhc: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n") {
 		t.Errorf("stdout:\n%s", stdout)
 	}
 	if code != 1 || stderr != "hc: web: health check: exit status 127: /dev/fd/3: 1: hc-probe: not found\nhc: failed after 1 change\n" {

@@ -111,6 +111,7 @@ web1: + file /etc/b
 web1: ! cmd sync
 web1: ! handler restart
 web1: ! handler notify
+web1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
@@ -134,6 +135,7 @@ web1: ! handler notify
 
 web1: ! cmd sync
 web1: ! handler notify
+web1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
@@ -167,7 +169,7 @@ handlers:
 	code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, map[string]memHost{"web1": web1})
 	plan, applied, _ := strings.Cut(stdout, "\n1 host: 1 to change, 0 unchanged\n\n")
 	hasLines(t, "the plan", plan, "    + file /etc/web", "    ! handler reload", "        ! cmd reload")
-	if applied != "web1: 1: ! cmd setup\nweb1: web: file /etc/web: already in place\n\n1 host: 1 changed, 0 unchanged\n" || code != exitOK || stderr != "" {
+	if applied != "web1: 1: ! cmd setup\nweb1: web: file /etc/web: already in place\nweb1: login test passed\n\n1 host: 1 changed, 0 unchanged\n" || code != exitOK || stderr != "" {
 		t.Errorf("got %d\n%s\n%s", code, stdout, stderr)
 	}
 	if len(web1.Ran) != 1 || web1.Text(pendingPath) != "(no file)" {
@@ -204,7 +206,7 @@ func TestPendingHandler(t *testing.T) {
 	web1.Commands["reload"] = modtest.Result{Code: 1, Output: "bad config\n"}
 	hosts := map[string]memHost{"web1": web1}
 	code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, hosts)
-	if code != exitFailed || !strings.HasSuffix(stdout, "\nweb1: nginx: + file /etc/nginx.conf\n\n1 host: 0 changed, 0 unchanged, 1 failed\n") ||
+	if code != exitFailed || !strings.HasSuffix(stdout, "\nweb1: nginx: + file /etc/nginx.conf\nweb1: login test passed\n\n1 host: 0 changed, 0 unchanged, 1 failed\n") ||
 		stderr != "web1: nginx: handler reload: cmd reload: exit status 1: bad config\nweb1: failed after 1 change\n" {
 		t.Errorf("the first run: got %d\n%s\n%s", code, stdout, stderr)
 	}
@@ -243,13 +245,13 @@ func TestPendingHandler(t *testing.T) {
 		return nil
 	}
 	code, stdout, stderr = memRun(t.Context(), t, "apply", options{yes: true}, hosts)
-	if code != exitOK || stderr != "" || !strings.HasSuffix(stdout, "\nweb1: nginx: ~ file /etc/nginx.conf\nweb1: nginx: ! handler reload\n\n1 host: 1 changed, 0 unchanged\n") {
+	if code != exitOK || stderr != "" || !strings.HasSuffix(stdout, "\nweb1: nginx: ~ file /etc/nginx.conf\nweb1: nginx: ! handler reload\nweb1: login test passed\n\n1 host: 1 changed, 0 unchanged\n") {
 		t.Errorf("the resume: got %d\n%s\n%s", code, stdout, stderr)
 	}
 	hasLines(t, "the plan of the resume", stdout, "    ~ file /etc/nginx.conf", "    ! handler reload", "        ! cmd restart")
 	// The record is there, so winch does not write it again. It removes
 	// the record after the handler.
-	if got := strings.Join(did, ", "); got != "write /etc/nginx.conf, run restart, write "+pendingPath {
+	if got := strings.Join(did, ", "); got != "snapshot, write /etc/nginx.conf, run restart, write "+pendingPath+", load sshd, login, stop timer" {
 		t.Errorf("the host did: %s", got)
 	}
 	code, stdout, _ = memRun(t.Context(), t, "plan", options{}, hosts)
@@ -431,6 +433,7 @@ web1: pending handler restart removed
 web1: pending handler reload removed
 web1: pending handler restart removed
 web1: web: nginx: ! handler reload
+web1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
@@ -450,6 +453,7 @@ web1: web: nginx: ! handler reload
 1 host: 1 to change, 0 unchanged
 
 web1: base: ! handler restart
+web1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
@@ -663,7 +667,7 @@ handlers:
 		t.Errorf("the records are %s", got)
 	}
 	code, stdout, stderr := memRun(t.Context(), t, "apply", options{yes: true}, hosts)
-	if code != exitOK || stderr != "" || !strings.HasSuffix(stdout, "\nweb1: ! handler reload\n\n1 host: 1 changed, 0 unchanged\n") || len(web1.Ran) != 2 {
+	if code != exitOK || stderr != "" || !strings.HasSuffix(stdout, "\nweb1: ! handler reload\nweb1: login test passed\n\n1 host: 1 changed, 0 unchanged\n") || len(web1.Ran) != 2 {
 		t.Errorf("the next run: got %d\n%s\n%s", code, stdout, stderr)
 	}
 }
@@ -690,6 +694,7 @@ handlers:
 1 host: 1 to change, 0 unchanged
 
 h1: + file /etc/app.env
+h1: login test passed
 
 1 host: 0 changed, 0 unchanged, 1 failed
 `
@@ -746,6 +751,7 @@ web1: base: + file /etc/base
 web1: base: ! handler restart
 web1: web: + file /etc/web
 web1: web: ! handler restart
+web1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `

@@ -27,6 +27,7 @@ func TestOwnWordsPassNoFilter(t *testing.T) {
 1 host: 1 to change, 0 unchanged
 
 h1: + file /etc/motd
+h1: login test passed
 
 1 host: 1 changed, 0 unchanged
 `
@@ -49,6 +50,7 @@ func TestPlainValuePassesNoFilter(t *testing.T) {
 
 1 host: 0 to change, 1 unchanged
 
+h1: login test passed
 
 1 host: 0 changed, 0 unchanged, 1 failed
 `

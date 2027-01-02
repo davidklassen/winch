@@ -313,11 +313,203 @@ func TestFilterKnowsOnlyProjectSecrets(t *testing.T) {
 	}
 }
 
+// memHost is a host in memory. It keeps what the access protection
+// needs as files of the host: the snapshot, a mark while the timer runs,
+// and the config that sshd has loaded.
 type memHost struct{ *modtest.Host }
 
-func (memHost) Lost() error { return nil }
+const (
+	memSnapshot = "/var/lib/winch/snapshot"
+	memTimer    = "/var/lib/winch/timer"
+	memDead     = "/var/lib/winch/dead"
+	memFired    = "/var/lib/winch/fired"
+	memSSHD     = "/run/sshd"
+	sshdConfig  = "/etc/ssh/sshd_config"
+)
 
-func (memHost) Close() {}
+var errDead = fmt.Errorf("%w: ssh: connect to host port 22: Connection timed out", remote.ErrUnreachable)
+
+// die ends the session of the host: every later call fails.
+func (m memHost) die() {
+	m.Put(memDead, "")
+	m.Fail = func(string, bool) error { return errDead }
+}
+
+func (m memHost) Lost() error {
+	if _, dead := m.Files[memDead]; dead {
+		return errDead
+	}
+	return nil
+}
+
+// Close ends the session. A timer that still runs then fires.
+func (m memHost) Close() {
+	if _, running := m.Files[memTimer]; running {
+		m.fire()
+	}
+}
+
+// accessFile reports whether the snapshot holds the path.
+func accessFile(path string) bool {
+	for _, dir := range []string{"/etc/ssh/", "/etc/sudoers.d/", "/etc/pam.d/", "/home/admin/.ssh/"} {
+		if strings.HasPrefix(path, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// op calls do between the two calls of Fail, as the host does for a
+// write. It fails on a host whose session is dead.
+func (m memHost) op(name string, do func() error) error {
+	if err := m.Lost(); err != nil {
+		return err
+	}
+	if m.Fail == nil {
+		return do()
+	}
+	if err := m.Fail(name, false); err != nil {
+		return err
+	}
+	if err := do(); err != nil {
+		return err
+	}
+	return m.Fail(name, true)
+}
+
+func (m memHost) Snapshot(context.Context) error {
+	return m.op("snapshot", func() error {
+		for path, f := range m.Files {
+			if accessFile(path) {
+				m.Files[memSnapshot+path] = f
+			}
+		}
+		m.Put(memSnapshot, "")
+		m.Put(memTimer, "")
+		return nil
+	})
+}
+
+// PendingLogin reports whether an earlier run left a snapshot.
+func (m memHost) PendingLogin() bool {
+	_, snapshot := m.Files[memSnapshot]
+	_, timer := m.Files[memTimer]
+	return snapshot && !timer
+}
+
+func (m memHost) Resume(context.Context) error {
+	return m.op("resume", func() error {
+		m.Put(memTimer, "")
+		return nil
+	})
+}
+
+// sshdFilesChanged reports whether a file in /etc/ssh differs from the
+// snapshot.
+func (m memHost) sshdFilesChanged() bool {
+	for path, f := range m.Files {
+		if strings.HasPrefix(path, "/etc/ssh/") && m.Files[memSnapshot+path] != f {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(path, memSnapshot); ok && strings.HasPrefix(rest, "/etc/ssh/") && m.Files[rest] == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// load makes sshd run with the config on disk. sshd -t rejects a config
+// with the word Bad.
+func (m memHost) load() error {
+	if strings.Contains(m.Text(sshdConfig), "Bad") {
+		return errors.New("sshd -t: exit status 255: /etc/ssh/sshd_config: line 1: Bad configuration option: Bad")
+	}
+	m.Put(memSSHD, m.Text(sshdConfig))
+	return nil
+}
+
+func (m memHost) LoadSSHD(context.Context) error {
+	return m.op("load sshd", func() error {
+		if !m.sshdFilesChanged() {
+			return nil
+		}
+		return m.load()
+	})
+}
+
+// Login fails when the config that sshd has loaded denies the user or
+// has another port, when the keys of the login user or /etc/passwd do
+// not name admin, and when a file in /etc/sudoers.d is broken.
+func (m memHost) Login(context.Context) error {
+	return m.op("login", func() error {
+		denied := errors.New("admin@web1: Permission denied (publickey).")
+		switch loaded := m.Text(memSSHD); {
+		case strings.Contains(loaded, "DenyUsers"):
+			return denied
+		case strings.Contains(loaded, "Port 2222"):
+			return errors.New("ssh: connect to host web1 port 22: Connection refused")
+		}
+		for _, path := range []string{"/home/admin/.ssh/authorized_keys", "/etc/passwd"} {
+			if f, ok := m.Files[path]; ok && !strings.Contains(string(f.Content), "admin") {
+				return denied
+			}
+		}
+		for path, f := range m.Files {
+			if strings.HasPrefix(path, "/etc/sudoers.d/") && strings.Contains(string(f.Content), "broken") {
+				return errors.New("sudo: a password is required")
+			}
+		}
+		return nil
+	})
+}
+
+// restore is what PutBack and a timer that fires do.
+func (m memHost) restore() {
+	for path := range m.Files {
+		if accessFile(path) {
+			delete(m.Files, path)
+		}
+	}
+	for path, f := range m.Files {
+		if rest, ok := strings.CutPrefix(path, memSnapshot); ok && rest != "" {
+			m.Files[rest] = f
+		}
+	}
+	m.load() //nolint:errcheck // the login test judges the result
+}
+
+func (m memHost) PutBack(context.Context) (port int, err error) {
+	err = m.op("put back", func() error {
+		if strings.Contains(m.Text(memSSHD), "Port 2222") {
+			port = 22
+		}
+		m.restore()
+		return nil
+	})
+	return port, err
+}
+
+func (m memHost) deleteSnapshot() {
+	for path := range m.Files {
+		if strings.HasPrefix(path, memSnapshot) || path == memTimer {
+			delete(m.Files, path)
+		}
+	}
+}
+
+func (m memHost) StopTimer(context.Context) error {
+	return m.op("stop timer", func() error {
+		m.deleteSnapshot()
+		return nil
+	})
+}
+
+// fire is what the timer does when the session of the host has ended.
+func (m memHost) fire() {
+	m.restore()
+	m.deleteSnapshot()
+	m.Put(memFired, "")
+}
 
 // Apply: winch apply --yes prints the plan and applies it. Failures: a
 // host that fails stops, and the other hosts go on. Commands: the exit
@@ -350,6 +542,8 @@ web2
 2 hosts: 2 to change, 0 unchanged
 
 web1: + file /etc/motd
+web1: login test passed
+web2: login test passed
 
 2 hosts: 1 changed, 0 unchanged, 1 failed
 `

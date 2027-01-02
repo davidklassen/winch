@@ -555,7 +555,7 @@ ip -6 route get 2001:db8::1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | g
 	// not stop the other hosts.
 	t.Run("another run holds the host", func(t *testing.T) {
 		peer.MustRun(t, "rm -r /var/lib/winch")
-		if err := conn.Lock(t.Context(), "the run of a test\x1b[31m"); err != nil {
+		if _, err := conn.Lock(t.Context(), "the run of a test\x1b[31m"); err != nil {
 			t.Fatal(err)
 		}
 		code, stdout, stderr := winch(t, dir, "", "plan")

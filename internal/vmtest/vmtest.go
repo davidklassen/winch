@@ -460,6 +460,15 @@ func (vm *VM) Thaw() error {
 	return vm.cmd.Process.Signal(syscall.SIGCONT)
 }
 
+// SetLink plugs the network cable of the VM in or out. Without the link,
+// the VM runs, and nothing reaches it or leaves it.
+func (vm *VM) SetLink(up bool) error {
+	// Nothing reads the answer: the lab discards what QEMU sends after
+	// the start.
+	_, err := fmt.Fprintf(vm.qmp.w, `{"execute":"set_link","arguments":{"name":"net0","up":%t}}`+"\n", up)
+	return err
+}
+
 // Stop ends the VM. Its files stay in the lab directory.
 func (vm *VM) Stop() {
 	if vm.watch != nil {
